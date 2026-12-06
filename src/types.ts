@@ -1,0 +1,228 @@
+export type UserRole =
+  | 'superadmin'
+  | 'admin'
+  | 'owner'
+  | 'marketing_coordinator'
+  | 'sales_manager'
+  | 'sales_rep'
+  | 'production'
+  | 'delivery';
+
+export type CustomerTier = 'retailer' | 'wholesaler' | 'distributor';
+export type VisitOutcome = 'Order Booked' | 'No Order' | 'Shop Closed' | 'Follow-up Needed';
+export type LeadStage =
+  | 'New Lead'
+  | 'Contacted'
+  | 'Sample Sent'
+  | 'Negotiation'
+  | 'Converted'
+  | 'Lost';
+
+export interface UserProfile {
+  id: string;
+  uid: string | null;
+  email: string | null;
+  fullName: string;
+  phone: string;
+  role: UserRole;
+  assignedZone: string | null;
+  isActive: boolean;
+}
+
+export interface Product {
+  id: number;
+  category: string;
+  productName: string;
+  weightLabel: string;
+  stickCount: string | null;
+  fragrances: string[];
+  mrp: string;
+  schemeLabel: string | null;
+  outerPaidQty: number;
+  outerFreeQty: number;
+  minStockOuters: number;
+  isActive: boolean;
+}
+
+export interface ProductPrice {
+  id: number;
+  productId: number;
+  tier: CustomerTier;
+  priceWithScheme: string;
+  priceWithoutScheme: string | null;
+  notes: string | null;
+}
+
+export interface Account {
+  id: string;
+  businessName: string;
+  contactPerson: string | null;
+  phone: string;
+  accountType: CustomerTier;
+  zone: string;
+  address: string | null;
+  potentialTier: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  isRepeatCustomer: boolean;
+  createdAt: string;
+}
+
+export interface OrderItem {
+  id: number;
+  orderId: string;
+  productId: number;
+  productName?: string;
+  fragrance: string;
+  qtyOuters: number;
+  appliedRate: string;
+  schemeApplied: string | null;
+  lineTotal: string;
+}
+
+export interface OrderRecord {
+  id: string;
+  orderDate: string;
+  salesRepId: string;
+  accountId: string;
+  visitOutcome: VisitOutcome;
+  isRepeatOrder: boolean;
+  totalAmount: string;
+  paymentMode: string;
+  dispatchStatus: 'Pending' | 'Dispatched' | 'Delivered' | 'Cancelled';
+  checkinLat: number | null;
+  checkinLng: number | null;
+  photoUrl: string | null;
+  remarks: string | null;
+  createdAt: string;
+  accountName: string;
+  accountContactPerson: string | null;
+  accountZone: string;
+  accountAddress: string | null;
+  accountType: CustomerTier;
+  accountPhone: string;
+  accountLat: number | null;
+  accountLng: number | null;
+  repName: string;
+  items: OrderItem[];
+}
+
+export interface Lead {
+  id: string;
+  businessName: string;
+  contactPerson: string | null;
+  phone: string;
+  cityZone: string;
+  leadType: CustomerTier;
+  source: string;
+  stage: LeadStage;
+  nextFollowupDate: string | null;
+  competitorNotes: string | null;
+  createdAt: string;
+}
+
+export interface CompetitorSurvey {
+  id: number;
+  zone: string;
+  competitorBrand: string;
+  packSize: string;
+  price: string;
+  scheme: string | null;
+  notes: string | null;
+  createdAt: string;
+}
+
+export interface DailyBeat {
+  id: number;
+  beatDate: string;
+  salesRepId: string;
+  repName: string;
+  repPhone: string;
+  zoneName: string;
+  targetVisits: number;
+  targetConversions: number;
+  targetNewShops: number;
+  reportingCheckinAt: string | null;
+  reportingLat: number | null;
+  reportingLng: number | null;
+  firstOutletCheckinAt: string | null;
+  firstOutletPhotoUrl: string | null;
+  status: string;
+}
+
+export interface StockSummaryItem {
+  productId: number;
+  productName: string;
+  category: string;
+  weightLabel: string;
+  minStockOuters: number;
+  inProduction: number;
+  reserved: number;
+  dispatched: number;
+  sampleIssued: number;
+  physicalStock: number;
+  availableStock: number;
+  isLowStock: boolean;
+}
+
+export interface InventoryLedgerEntry {
+  id: number;
+  productId: number;
+  productName: string;
+  fragrance: string;
+  movementType: 'IN_PRODUCTION' | 'RESERVED_ORDER' | 'OUT_DISPATCH' | 'SAMPLE_ISSUED';
+  qtyOuters: number;
+  referenceNote: string | null;
+  createdAt: string;
+}
+
+export interface RawMaterial {
+  id: number;
+  materialName: string;
+  unit: string;
+  currentStock: string;
+  minReorderLevel: string;
+}
+
+export interface ProductionBatch {
+  id: number;
+  batchDate: string;
+  productId: number;
+  productName: string;
+  fragrance: string;
+  outersProduced: number;
+  wastageQty: string | null;
+  wastageNotes: string | null;
+  rawMaterialConsumed: string | null;
+  loggedByName: string;
+  createdAt: string;
+}
+
+export interface BootstrapPayload {
+  currentUser: UserProfile;
+  dateIST: string;
+  users: UserProfile[];
+  products: Product[];
+  prices: ProductPrice[];
+  accounts: Account[];
+  orders: OrderRecord[];
+  pendingDispatchOrders: OrderRecord[];
+  deliveryOrders: OrderRecord[];
+  leads: Lead[];
+  competitorSurveys: CompetitorSurvey[];
+  dailyBeats: DailyBeat[];
+  stockSummary: StockSummaryItem[];
+  inventoryLedger: InventoryLedgerEntry[];
+  rawMaterials: RawMaterial[];
+  productionBatches: ProductionBatch[];
+}
+
+export interface CartItem {
+  productId: number;
+  productName: string;
+  fragrance: string;
+  qtyOuters: number;
+  appliedRate: number;
+  schemeApplied: string;
+  lineTotal: number;
+}

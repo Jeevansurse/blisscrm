@@ -1,0 +1,570 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bliss Premium Agarbatti CRM — Complete User Guide</title>
+  <style>
+    :root {
+      --bg: #f8f7f4;
+      --card: #ffffff;
+      --ink: #18181b;
+      --muted: #52525b;
+      --border: #e4e4e7;
+      --brand: #92400e;
+      --brand-soft: #fef3c7;
+      --brand-ink: #78350f;
+      --green: #15803d;
+      --green-soft: #ecfdf5;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.6;
+    }
+    .wrap {
+      max-width: 1020px;
+      margin: 0 auto;
+      padding: 32px 20px 64px;
+    }
+    .cover {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 36px 32px;
+      margin-bottom: 24px;
+    }
+    .badge {
+      display: inline-block;
+      background: var(--brand-soft);
+      color: var(--brand-ink);
+      font-size: 12px;
+      font-weight: 700;
+      padding: 4px 12px;
+      border-radius: 999px;
+      letter-spacing: 0.02em;
+    }
+    h1 {
+      margin: 14px 0 8px;
+      font-size: 32px;
+      line-height: 1.2;
+      color: var(--ink);
+    }
+    .subtitle {
+      color: var(--muted);
+      font-size: 15px;
+      margin: 0 0 18px;
+    }
+    .meta-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+      margin-top: 18px;
+      padding-top: 18px;
+      border-top: 1px solid var(--border);
+      font-size: 13px;
+    }
+    .meta-box {
+      background: #fafafa;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 14px;
+    }
+    .meta-box strong { display: block; color: var(--ink); margin-bottom: 2px; }
+    .toc {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 22px 26px;
+      margin-bottom: 24px;
+    }
+    .toc h2 { margin-top: 0; font-size: 18px; }
+    .toc ol {
+      margin: 8px 0 0;
+      padding-left: 20px;
+      columns: 2;
+      gap: 24px;
+      font-size: 14px;
+    }
+    .toc li { margin-bottom: 6px; }
+    .toc a { color: var(--brand); text-decoration: none; font-weight: 600; }
+    .toc a:hover { text-decoration: underline; }
+    section.card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 28px 28px;
+      margin-bottom: 22px;
+      page-break-inside: avoid;
+    }
+    h2.sec-title {
+      margin: 0 0 8px;
+      font-size: 22px;
+      color: var(--ink);
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 10px;
+    }
+    h3 {
+      margin: 20px 0 8px;
+      font-size: 16px;
+      color: var(--brand-ink);
+    }
+    p { margin: 8px 0 12px; font-size: 14px; color: #27272a; }
+    ul, ol { margin: 6px 0 14px; padding-left: 20px; font-size: 14px; color: #27272a; }
+    li { margin-bottom: 6px; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 12px 0 18px;
+      font-size: 13px;
+    }
+    th, td {
+      border: 1px solid var(--border);
+      padding: 9px 11px;
+      text-align: left;
+      vertical-align: top;
+    }
+    th { background: #f4f4f5; font-weight: 700; color: var(--ink); }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12.5px;
+      background: #f4f4f5;
+      padding: 2px 6px;
+      border-radius: 6px;
+    }
+    .callout {
+      border-radius: 12px;
+      padding: 12px 16px;
+      margin: 14px 0;
+      font-size: 13.5px;
+    }
+    .callout.warn {
+      background: #fffbeb;
+      border: 1px solid #fde68a;
+      color: #78350f;
+    }
+    .callout.tip {
+      background: var(--green-soft);
+      border: 1px solid #bbf7d0;
+      color: #14532d;
+    }
+    figure {
+      margin: 16px 0 22px;
+      background: #fafafa;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px;
+      page-break-inside: avoid;
+    }
+    figure img {
+      display: block;
+      width: 100%;
+      height: auto;
+      border-radius: 10px;
+      border: 1px solid #e4e4e7;
+    }
+    figure.mobile-shot img {
+      max-width: 320px;
+      margin: 0 auto;
+    }
+    figcaption {
+      margin-top: 8px;
+      font-size: 12.5px;
+      color: var(--muted);
+      text-align: center;
+      font-weight: 500;
+    }
+    .btn-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 14px;
+    }
+    .btn-link {
+      display: inline-block;
+      background: var(--brand);
+      color: #fff;
+      text-decoration: none;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 9px 16px;
+      border-radius: 10px;
+    }
+    .btn-link.secondary {
+      background: #18181b;
+    }
+    @media (max-width: 680px) {
+      .toc ol { columns: 1; }
+      section.card { padding: 20px 18px; }
+    }
+    @media print {
+      body { background: #fff; }
+      .wrap { padding: 0; max-width: 100%; }
+      .no-print { display: none !important; }
+      section.card, .cover, .toc { border-color: #d4d4d8; box-shadow: none; }
+      figure { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="cover">
+      <span class="badge">AF Enterprises · Client Operations Manual</span>
+      <h1>Bliss Premium Agarbatti CRM — User Guide</h1>
+      <p class="subtitle">
+        Complete step-by-step guide covering Sign-In, Role Permissions, Field Sales &amp; 3-Tier Order Booking,
+        Executive Vitals &amp; Beat Planning, B2B Leads &amp; Competitor Surveys, Warehouse Inventory &amp; Dispatch,
+        and Factory Production, Pricing &amp; Team Management.
+      </p>
+      <div class="btn-row no-print">
+        <a class="btn-link" href="https://blisscrm.voxorbit.in" target="_blank" rel="noreferrer">Open Live CRM Portal</a>
+        <a class="btn-link secondary" href="/Bliss_CRM_User_Guide.pdf" target="_blank" rel="noreferrer">Download PDF Version</a>
+      </div>
+      <div class="meta-grid">
+        <div class="meta-box">
+          <strong>Live CRM URL</strong>
+          <span>https://blisscrm.voxorbit.in</span>
+        </div>
+        <div class="meta-box">
+          <strong>Timezone &amp; Offline Support</strong>
+          <span>IST (Asia/Kolkata) · Installable PWA</span>
+        </div>
+        <div class="meta-box">
+          <strong>Authentication</strong>
+          <span>Phone / Email + Password (Self-Hosted MySQL)</span>
+        </div>
+      </div>
+    </header>
+
+    <nav class="toc">
+      <h2>Table of Contents</h2>
+      <ol>
+        <li><a href="#sec-1">1. Signing In &amp; Installing the Mobile App</a></li>
+        <li><a href="#sec-2">2. User Roles &amp; Permissions Matrix</a></li>
+        <li><a href="#sec-3">3. Field Sales &amp; 3-Tier Order Booking</a></li>
+        <li><a href="#sec-4">4. Executive Vitals, Beats &amp; 7:00 PM EOD</a></li>
+        <li><a href="#sec-5">5. B2B Leads Pipeline &amp; Competitor Surveys</a></li>
+        <li><a href="#sec-6">6. Finished Goods Inventory &amp; Dispatch</a></li>
+        <li><a href="#sec-7">7. Factory Production, Raw Materials &amp; Pricing</a></li>
+        <li><a href="#sec-8">8. Adding Field Sales Representatives &amp; Team Management</a></li>
+        <li><a href="#sec-9">9. Changing Passwords, Date Filter &amp; Offline Mode</a></li>
+      </ol>
+    </nav>
+
+    <section class="card" id="sec-1">
+      <h2 class="sec-title">1. Signing In &amp; Installing the Mobile App</h2>
+      <p>
+        Bliss CRM runs completely inside your self-hosted domain and MySQL database without requiring Google Sign-In or any third-party login.
+        Open <code>https://blisscrm.voxorbit.in</code> in Chrome (Android/Desktop) or Safari (iPhone).
+      </p>
+      <ol>
+        <li>Enter your assigned <strong>Phone Number</strong> (e.g., <code>7769033290</code>) or <strong>Email</strong> (e.g., <code>admin@blisscrm.in</code>).</li>
+        <li>Enter your <strong>Password</strong> (click the eye icon if you want to verify what you typed) and tap <strong>Sign In to Workspace</strong>.</li>
+        <li>To install Bliss CRM on your phone home screen as a full-screen mobile app, tap <strong>Install App</strong> in the top-right header (on Android/Chrome) or use <strong>Share → Add to Home Screen</strong> on iOS Safari.</li>
+      </ol>
+
+      <div class="callout warn">
+        <strong>Initial Default Accounts &amp; Security Notice:</strong><br />
+        All seeded starter accounts initially use the temporary password <code>Bliss@2026</code>. Please ask every user to change their password immediately after first login using the key icon in the menu, or reset passwords from <strong>Factory, Pricing &amp; Team → Team &amp; Roles</strong>.
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Role</th>
+            <th>Phone Login</th>
+            <th>Email Login</th>
+            <th>Default Zone</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Owner (Chairman)</strong></td>
+            <td><code>9999999991</code></td>
+            <td><code>owner@blisscrm.in</code></td>
+            <td>All</td>
+          </tr>
+          <tr>
+            <td><strong>Marketing Coordinator</strong></td>
+            <td><code>7769033290</code></td>
+            <td><code>admin@blisscrm.in</code></td>
+            <td>All</td>
+          </tr>
+          <tr>
+            <td><strong>Sales Manager</strong></td>
+            <td><code>9999999992</code></td>
+            <td><code>manager@blisscrm.in</code></td>
+            <td>All</td>
+          </tr>
+          <tr>
+            <td><strong>Field Sales Representative</strong> (Mr. Nagori Saiffuddin)</td>
+            <td><code>9999999993</code></td>
+            <td><code>nagori@blisscrm.in</code></td>
+            <td>Badnapur &amp; Karmad</td>
+          </tr>
+          <tr>
+            <td><strong>Field Sales Representative</strong> (Sales Rep 2 &amp; 3)</td>
+            <td><code>9999999994</code> / <code>9999999995</code></td>
+            <td><code>rep2@blisscrm.in</code> / <code>rep3@blisscrm.in</code></td>
+            <td>Zone 2 / Zone 3</td>
+          </tr>
+          <tr>
+            <td><strong>Factory Supervisor</strong></td>
+            <td><code>9999999996</code></td>
+            <td><code>factory@blisscrm.in</code></td>
+            <td>Factory</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <figure>
+        <img src="screenshots/01-sign-in-screen.png" alt="Bliss CRM Team Sign In Screen" />
+        <figcaption>Figure 1: Team Sign In screen with Phone/Email + Password authentication and Install App option.</figcaption>
+      </figure>
+    </section>
+
+    <section class="card" id="sec-2">
+      <h2 class="sec-title">2. User Roles &amp; Permissions Matrix</h2>
+      <p>
+        The system enforces role-based access control across 5 operational roles so every team member sees only the tools relevant to their daily job.
+        Additionally, the <strong>Owner (Chairman)</strong> and <strong>Marketing Coordinator</strong> have a <strong>Workspace Role View</strong> switcher at the bottom-left sidebar (or top strip on mobile) to preview what any role sees.
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th>Role</th>
+            <th>Accessible Modules</th>
+            <th>Key Capabilities</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Owner (Chairman)</strong></td>
+            <td>Field Sales (View), Executive Vitals, B2B Leads (View), Inventory (View), Factory/Pricing/Team</td>
+            <td>Monitors live daily KPIs, EOD report, beat attendance, stock levels, and <strong>can add/manage Field Sales Representatives &amp; team accounts</strong> in Team &amp; Roles.</td>
+          </tr>
+          <tr>
+            <td><strong>Marketing Coordinator</strong></td>
+            <td>All 5 Modules (Full Access)</td>
+            <td>Full admin control: edits 3-tier SKU pricing, assigns beats, updates lead pipeline stages, logs orders/batches, and adds/manages team members &amp; password resets.</td>
+          </tr>
+          <tr>
+            <td><strong>Sales Manager</strong></td>
+            <td>Field Sales &amp; Orders, Executive Vitals, B2B Leads &amp; Surveys, Inventory &amp; Dispatch</td>
+            <td>Creates and approves daily beat plans, monitors field reps, converts B2B leads, issues samples, and dispatches pending orders.</td>
+          </tr>
+          <tr>
+            <td><strong>Field Sales Representative</strong></td>
+            <td>Field Sales &amp; Orders, B2B Leads &amp; Surveys</td>
+            <td>Logs 7:45 AM &amp; 9:30 AM attendance check-ins, books 3-tier locked orders, adds new shops, and records B2B leads and competitor pricing sightings.</td>
+          </tr>
+          <tr>
+            <td><strong>Factory Supervisor</strong></td>
+            <td>Inventory &amp; Dispatch, Factory, Pricing &amp; Team</td>
+            <td>Logs daily factory production batches, updates raw material stock levels, issues promotional samples, and dispatches warehouse orders.</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="card" id="sec-3">
+      <h2 class="sec-title">3. Field Sales &amp; 3-Tier Order Booking</h2>
+      <p>
+        This is the primary mobile workspace used by every <strong>Field Sales Representative</strong> throughout the market day.
+      </p>
+
+      <h3>A. Daily Field Targets &amp; Geo-Fenced Check-Ins</h3>
+      <ul>
+        <li><strong>Daily Targets Bar:</strong> Tracks live daily progress against targets: <strong>Shop Visits (45)</strong>, <strong>Orders Booked (25)</strong>, <strong>New Shops Added (10)</strong>, and <strong>Repeat Order Share (&gt;60% rule)</strong>.</li>
+        <li><strong>GPS Location Lock:</strong> Tap the GPS indicator pill in the top right of the card to refresh latitude/longitude coordinates.</li>
+        <li><strong>7:45 AM Office Reporting Point:</strong> Tap <strong>Check In Now</strong> when arriving at the morning briefing point (Connaught Place) to record IST timestamp and GPS coordinates.</li>
+        <li><strong>9:30 AM First Outlet + Storefront Photo:</strong> Tap <strong>Capture Check-In</strong> at your first shop visit. Taking or choosing a storefront photo is mandatory—the browser automatically compresses photos to max <code>800px</code> width and <code>70%</code> JPEG quality (<code>~80–120 KB</code>) so uploads work reliably even on weak rural 4G connections.</li>
+      </ul>
+
+      <figure>
+        <img src="screenshots/02-field-sales-orders.png" alt="Field Sales Daily Targets, Check-ins, and Beat Directory" />
+        <figcaption>Figure 2: Daily Field Targets, 7:45 AM &amp; 9:30 AM Check-Ins, and Assigned Beat Directory.</figcaption>
+      </figure>
+
+      <h3>B. 30-Second Shop Visit &amp; Auto-Locked Order Cart</h3>
+      <ol>
+        <li>Select the <strong>Sales Representative</strong> and <strong>Outlet / Party</strong> (either from the dropdown or by clicking any shop in the right-hand <strong>Assigned Beat Directory</strong>).</li>
+        <li>As soon as an outlet is selected, the yellow tier banner locks the exact pricing tier (<strong>Retailer</strong>, <strong>Wholesaler</strong>, or <strong>Distributor</strong>). Both the client cart and server enforce this tier rate so incorrect pricing cannot be entered.</li>
+        <li>Choose the <strong>Visit Outcome</strong>: <code>Order Booked</code>, <code>No Order</code>, <code>Shop Closed</code>, or <code>Follow-up Needed</code>.</li>
+        <li>Select the <strong>Payment Mode</strong> (<code>Cash on Delivery</code>, <code>UPI / Instant Transfer</code>, or <code>7-Day Credit</code>) and check <strong>Repeat Order</strong> if the party is placing a repeat purchase.</li>
+        <li>For booked orders, select the <strong>SKU</strong>, <strong>Fragrance</strong>, and <strong>Outers</strong> quantity, then tap <strong>Add</strong>. For <strong>Latkan 20g (Regular &amp; Premium)</strong>, toggle between the two scheme options (<code>24+6 Free</code> or <code>30+1 Zipper</code>) to automatically apply the exact scheme price.</li>
+        <li>Optionally enter shop remarks and tap <strong>Attach Storefront Photo</strong>, then tap <strong>Submit Order</strong>.</li>
+      </ol>
+      <div class="callout tip">
+        <strong>Weak-Network &amp; Double-Tap Protection + Instant WhatsApp Receipt:</strong><br />
+        Every submission uses a unique idempotency key so accidental double-taps on slow 4G never create duplicate orders. Booked orders immediately reserve finished goods stock in the warehouse ledger and show <strong>Copy WhatsApp Receipt</strong> and <strong>Send on WhatsApp</strong> buttons.
+      </div>
+
+      <figure>
+        <img src="screenshots/02b-field-order-cart.png" alt="Order Line Items, Storefront Photo, and Submit Order" />
+        <figcaption>Figure 3: 3-Tier Order Line Items cart, compressed photo attachment, and Assigned Beat Directory with one-tap phone calling.</figcaption>
+      </figure>
+
+      <h3>C. Onboarding a New Outlet (+ New Shop) &amp; Mobile View</h3>
+      <p>
+        When visiting an unlisted shop, click <strong>+ New Shop</strong> inside the booking card. Enter the Shop Name, Contact Person, Mobile/WhatsApp Number, Tier (<code>Retailer</code>, <code>Wholesaler</code>, or <code>Distributor</code>), Potential Tier (<code>Very High</code> to <code>Standard</code>), Market Zone, and Address. Your current GPS coordinates are attached automatically, and the newly saved shop is immediately selected for order booking.
+      </p>
+
+      <figure>
+        <img src="screenshots/03-field-new-shop-modal.png" alt="Onboard New Outlet Modal" />
+        <figcaption>Figure 4: Onboard New Outlet / Party modal accessible directly during field visits.</figcaption>
+      </figure>
+
+      <figure class="mobile-shot">
+        <img src="screenshots/13-mobile-field-view.png" alt="Mobile PWA Field View" />
+        <figcaption>Figure 5: Mobile PWA layout (390px) designed for one-handed thumb navigation in the field.</figcaption>
+      </figure>
+    </section>
+
+    <section class="card" id="sec-4">
+      <h2 class="sec-title">4. Executive Vitals, Beats &amp; 7:00 PM EOD</h2>
+      <p>
+        The <strong>Executive Vitals</strong> dashboard gives the <strong>Owner (Chairman)</strong>, <strong>Marketing Coordinator</strong>, and <strong>Sales Manager</strong> a real-time view of daily operations locked to IST (<code>Asia/Kolkata</code>).
+      </p>
+      <ul>
+        <li><strong>Top 4 KPI Cards:</strong> Live summary of Today's Booking Value (₹), Daily Shop Visits vs 45 target, Order Conversions vs 25 target, and Repeat Order Percentage vs the &gt;60% benchmark.</li>
+        <li><strong>Field Rep Activity Comparison &amp; CSV Export:</strong> Side-by-side bar chart comparing Shop Visits vs Orders Booked per representative. Tap <strong>Export CSV</strong> to download the selected day's complete visit and order sheet.</li>
+        <li><strong>7:00 PM IST EOD Chairman Summary:</strong> Pre-formatted WhatsApp report summarizing visits, orders, new shops, repeat percentage, booking value, active B2B leads, low-stock SKUs, and per-rep breakdown. Use <strong>Copy EOD Report</strong> or <strong>Share on WhatsApp</strong>.</li>
+        <li><strong>Daily Beat Plans &amp; Geo-Fenced Attendance:</strong> Marketing Coordinators and Sales Managers can assign each representative's daily route zone and targets (<code>Target Visits</code>, <code>Target Orders</code>), and inspect 7:45 AM / 9:30 AM check-in times and captured storefront photos.</li>
+        <li><strong>Today's Live Field Activity Feed:</strong> Chronological log of all outlet visits, booked totals, dispatch status badges, and attached visit photos.</li>
+      </ul>
+
+      <figure>
+        <img src="screenshots/04-executive-vitals.png" alt="Executive Vitals Dashboard" />
+        <figcaption>Figure 6: Executive Vitals dashboard with KPIs, Field Rep Activity Chart, 7:00 PM EOD Summary, and Beat Planner.</figcaption>
+      </figure>
+    </section>
+
+    <section class="card" id="sec-5">
+      <h2 class="sec-title">5. B2B Leads Pipeline &amp; Competitor Surveys</h2>
+      <p>
+        Manage prospective wholesale and distribution partners alongside competitive market intelligence.
+      </p>
+      <h3>A. B2B Leads Pipeline</h3>
+      <ul>
+        <li><strong>Capture Lead:</strong> Enter Business/Agency Name, Contact Person, Phone, City/Zone, Tier (<code>Wholesaler</code>, <code>Distributor</code>, <code>Retailer</code>), Source (<code>Field Survey</code>, <code>Meta Ad</code>, <code>WhatsApp</code>, <code>Website</code>, <code>IndiaMART</code>), Next Follow-Up Date, and Competitor Notes.</li>
+        <li><strong>Filter &amp; Advance Stages:</strong> Filter leads by source and advance them through stages: <code>New Lead → Contacted → Sample Sent → Negotiation → Converted / Lost</code>.</li>
+        <li><strong>Auto-Account Conversion:</strong> When a Marketing Coordinator or Sales Manager moves a lead to <strong>Converted</strong>, the CRM automatically creates a matching customer account in the Field Sales directory so reps can immediately book orders for them.</li>
+      </ul>
+      <figure>
+        <img src="screenshots/05-b2b-leads-pipeline.png" alt="B2B Leads Pipeline" />
+        <figcaption>Figure 7: B2B Leads capture form, source filters, and stage progression pipeline.</figcaption>
+      </figure>
+
+      <h3>B. Competitor Survey Log</h3>
+      <p>
+        Switch to the <strong>Competitor Survey Log</strong> sub-tab to record competing agarbatti brands spotted in the market, including Zone, Brand Name, Pack Size, Price (₹), Trade Scheme, and field remarks.
+      </p>
+      <figure>
+        <img src="screenshots/06-competitor-surveys.png" alt="Competitor Survey Log" />
+        <figcaption>Figure 8: Competitor Survey Log for recording market pricing and schemes.</figcaption>
+      </figure>
+    </section>
+
+    <section class="card" id="sec-6">
+      <h2 class="sec-title">6. Finished Goods Inventory &amp; Dispatch</h2>
+      <p>
+        Tracks finished goods stock across every SKU using a double-entry movement ledger so field orders, warehouse dispatch, factory production, and promotional samples stay synchronized automatically.
+      </p>
+      <ul>
+        <li><strong>Top Stock Summary Cards:</strong> Shows total <strong>Available Finished Goods</strong> (outers), <strong>Reserved for Field Orders</strong>, and <strong>Low-Stock Reorder Alerts</strong> (highlighted in red whenever <code>Available Stock &lt; Minimum Stock Threshold</code>).</li>
+        <li><strong>Warehouse Dispatch Queue:</strong> Lists all pending booked orders for the selected date.
+          <ul>
+            <li>Clicking <strong>Mark Dispatched</strong> releases the <code>RESERVED_ORDER</code> hold and permanently deducts stock as <code>OUT_DISPATCH</code>.</li>
+            <li>Clicking <strong>Cancel</strong> releases the reservation back into available warehouse inventory.</li>
+          </ul>
+        </li>
+        <li><strong>Finished Goods Inventory Matrix:</strong> Displays live In Production, Reserved, Dispatched, Samples, Available balance, and Reorder Status per SKU.</li>
+        <li><strong>Promotional Samples &amp; Recent Ledger:</strong> Log free promotional sample/scheme kits issued at morning briefings (<code>SAMPLE_ISSUED</code>) and review the latest 60 ledger movements.</li>
+      </ul>
+
+      <figure>
+        <img src="screenshots/07-inventory-dispatch.png" alt="Inventory and Warehouse Dispatch" />
+        <figcaption>Figure 9: Inventory &amp; Dispatch summary, Warehouse Dispatch Queue, and SKU Stock Matrix.</figcaption>
+      </figure>
+    </section>
+
+    <section class="card" id="sec-7">
+      <h2 class="sec-title">7. Factory Production, Raw Materials &amp; Pricing</h2>
+      <p>
+        Open <strong>Factory, Pricing &amp; Team</strong> from the sidebar to access manufacturing logs, raw material stock, master 3-tier pricing, and team management.
+      </p>
+
+      <h3>A. Factory Batches</h3>
+      <p>
+        The <strong>Factory Supervisor</strong> or <strong>Marketing Coordinator</strong> logs daily production runs (Batch Date, SKU, Fragrance, Outers Produced, Wastage in kg, Wastage Notes, and Raw Material Consumed). Submitting a batch automatically credits <code>IN_PRODUCTION</code> outers into the Finished Goods Inventory ledger.
+      </p>
+      <figure>
+        <img src="screenshots/08-factory-batches.png" alt="Factory Production Batches" />
+        <figcaption>Figure 10: Factory Batch Entry form and Production Batch History.</figcaption>
+      </figure>
+
+      <h3>B. Raw Materials Inventory</h3>
+      <p>
+        Monitor stock balances for <em>Unscented Bamboo Sticks (kg)</em>, <em>Perfume Oil (liters)</em>, <em>Zipper Pouches (pcs)</em>, <em>Latkan Strips (pcs)</em>, and <em>Master Cartons (cartons)</em>. Edit any stock quantity and click <strong>Save</strong>; items below minimum reorder level automatically flag <strong>Reorder Needed</strong>.
+      </p>
+      <figure>
+        <img src="screenshots/09-raw-materials.png" alt="Raw Materials Inventory" />
+        <figcaption>Figure 11: Raw Material Inventory table with inline stock updates and reorder status.</figcaption>
+      </figure>
+
+      <h3>C. 3-Tier Master Pricing (12 SKUs)</h3>
+      <p>
+        Displays all 12 Bliss SKUs with MRP, pack sizes, scheme terms, and Retailer / Wholesaler / Distributor prices. The <strong>Marketing Coordinator</strong> can edit any tier rate inline and click <strong>Save</strong> to update future Field Sales order rates across all users immediately.
+      </p>
+      <figure>
+        <img src="screenshots/10-master-pricing.png" alt="3-Tier Master Pricing" />
+        <figcaption>Figure 12: Master Product Catalog and 3-Tier Rate Card across 12 SKUs.</figcaption>
+      </figure>
+    </section>
+
+    <section class="card" id="sec-8">
+      <h2 class="sec-title">8. Adding Field Sales Representatives &amp; Team Management</h2>
+      <p>
+        Under <strong>Factory, Pricing &amp; Team → Team &amp; Roles</strong>, both the <strong>Owner (Chairman)</strong> and <strong>Marketing Coordinator</strong> have full admin permissions to onboard new staff and update existing accounts.
+      </p>
+      <ol>
+        <li>Open <strong>Factory, Pricing &amp; Team</strong> from the left navigation menu (or bottom <strong>Factory</strong> tab on mobile).</li>
+        <li>Select the <strong>Team &amp; Roles</strong> sub-tab.</li>
+        <li>To add a new <strong>Field Sales Representative</strong> (or any other role):
+          <ul>
+            <li>Fill in <strong>Full Name</strong>, <strong>Mobile Number</strong>, and optional <strong>Email</strong>.</li>
+            <li>Select <strong>Field Sales Representative</strong> from the Role dropdown (or Manager / Factory Supervisor / Marketing Coordinator / Owner).</li>
+            <li>Enter the <strong>Assigned Zone</strong> (for example, <code>Badnapur &amp; Karmad</code> or <code>Jalna</code>).</li>
+            <li>Set an <strong>Initial Password</strong> (minimum 6 characters) and click <strong>Add Team Member</strong>.</li>
+          </ul>
+        </li>
+        <li>The new representative can immediately sign in at <code>https://blisscrm.voxorbit.in</code> using their mobile number (or email) and password.</li>
+        <li>To edit an existing member's role, change their zone, or reset a forgotten password, modify their row in the Team Directory table and click <strong>Save</strong>.</li>
+      </ol>
+
+      <figure>
+        <img src="screenshots/11-team-and-roles.png" alt="Team Directory and Add Team Member Form" />
+        <figcaption>Figure 13: Team Directory &amp; Role Assignments allowing Owner (Chairman) and Marketing Coordinator to add Field Sales Representatives, update zones, and reset passwords.</figcaption>
+      </figure>
+    </section>
+
+    <section class="card" id="sec-9">
+      <h2 class="sec-title">9. Changing Passwords, Date Filter &amp; Offline Mode</h2>
+      <ul>
+        <li><strong>Change Your Own Password:</strong> Every logged-in user can click the key icon next to their name (bottom-left on desktop, top-right on mobile) to open <strong>Change Your Password</strong>, enter their current password, and set a new password anytime.</li>
+        <li><strong>IST Date Filter &amp; Refresh:</strong> Use the date picker in the top header to view historical orders, beat check-ins, and EOD summaries for any date, or tap <strong>Refresh</strong> to pull the latest updates.</li>
+        <li><strong>Offline Mode for Zero-Signal Zones:</strong> Whenever live data loads, Bliss CRM saves today's beat directory, products, and 3-tier prices locally in the browser. In zero-network rural areas, an amber <strong>Offline Mode</strong> banner appears so reps can still view shop addresses, phone numbers, and rates. Submitting new orders requires active 4G/Wi-Fi signal.</li>
+      </ul>
+
+      <figure>
+        <img src="screenshots/12-change-password-modal.png" alt="Change Your Password Modal" />
+        <figcaption>Figure 14: Self-service Change Your Password dialog available to all signed-in team members.</figcaption>
+      </figure>
+    </section>
+  </div>
+</body>
+</html>

@@ -1,0 +1,5 @@
+{
+  "name": "Bliss Premium Agarbatti CRM",
+  "description": "Mobile-first PWA CRM & Mini-ERP for Bliss Premium Agarbatti (AF Enterprises) covering Field Sales & 3-Tier Pricing, B2B Leads Pipeline, Finished Goods Inventory, and Factory Production.",
+  "requestFramePermissions": ["geolocation", "camera"]
+}

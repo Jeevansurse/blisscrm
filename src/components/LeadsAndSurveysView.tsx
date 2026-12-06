@@ -1,0 +1,905 @@
+import React, { useMemo, useState } from 'react';
+import {
+  ArrowRight,
+  Calendar,
+  Columns3,
+  Edit3,
+  List,
+  Phone,
+  Plus,
+  Search,
+  X,
+} from 'lucide-react';
+import { BootstrapPayload, CustomerTier, Lead, LeadStage, UserRole } from '../types';
+import { formatINR } from '../utils/istDate';
+
+interface LeadsAndSurveysViewProps {
+  data: BootstrapPayload;
+  activeRole: UserRole;
+  onCreateLead: (payload: any) => Promise<void>;
+  onUpdateLeadStage: (
+    leadId: string,
+    payload: {
+      stage: LeadStage;
+      nextFollowupDate?: string | null;
+      competitorNotes?: string | null;
+    }
+  ) => Promise<any>;
+  onCreateSurvey: (payload: any) => Promise<void>;
+}
+
+const STAGES: LeadStage[] = [
+  'New Lead',
+  'Contacted',
+  'Sample Sent',
+  'Negotiation',
+  'Converted',
+  'Lost',
+];
+
+const SOURCES = ['IndiaMART', 'Meta Ad', 'WhatsApp', 'Website', 'Field Survey'];
+
+export const LeadsAndSurveysView: React.FC<LeadsAndSurveysViewProps> = ({
+  data,
+  activeRole,
+  onCreateLead,
+  onUpdateLeadStage,
+  onCreateSurvey,
+}) => {
+  const [subTab, setSubTab] = useState<'pipeline' | 'surveys'>('pipeline');
+  const [leadViewMode, setLeadViewMode] = useState<'list' | 'kanban'>('list');
+  const [sourceFilter, setSourceFilter] = useState<string>('All');
+  const [stageFilter, setStageFilter] = useState<string>('All');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const [editingLead, setEditingLead] = useState<{
+    id: string;
+    stage: LeadStage;
+    nextFollowupDate: string;
+    competitorNotes: string;
+  } | null>(null);
+
+  const [leadForm, setLeadForm] = useState({
+    businessName: '',
+    contactPerson: '',
+    phone: '',
+    cityZone: 'Badnapur',
+    leadType: 'wholesaler' as CustomerTier,
+    source: 'IndiaMART',
+    nextFollowupDate: data.dateIST,
+    competitorNotes: '',
+  });
+  const [addingLead, setAddingLead] = useState(false);
+
+  const [surveyForm, setSurveyForm] = useState({
+    zone: 'Badnapur',
+    competitorBrand: '',
+    packSize: '100 Gm Zipper',
+    price: '',
+    scheme: '',
+    notes: '',
+  });
+  const [addingSurvey, setAddingSurvey] = useState(false);
+
+  const filteredLeads = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return data.leads.filter((l) => {
+      if (sourceFilter !== 'All' && l.source !== sourceFilter) return false;
+      if (stageFilter === 'Follow-up Due') {
+        if (!l.nextFollowupDate || l.nextFollowupDate > data.dateIST) return false;
+        if (l.stage === 'Converted' || l.stage === 'Lost') return false;
+      } else if (stageFilter !== 'All' && l.stage !== stageFilter) {
+        return false;
+      }
+      if (q) {
+        return (
+          l.businessName.toLowerCase().includes(q) ||
+          l.phone.toLowerCase().includes(q) ||
+          l.cityZone.toLowerCase().includes(q) ||
+          (l.contactPerson || '').toLowerCase().includes(q) ||
+          (l.competitorNotes || '').toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [data.leads, sourceFilter, stageFilter, searchQuery, data.dateIST]);
+
+  const sourceCounts = useMemo(() => {
+    const counts: Record<string, number> = { All: data.leads.length };
+    for (const s of SOURCES) counts[s] = 0;
+    for (const l of data.leads) {
+      counts[l.source] = (counts[l.source] || 0) + 1;
+    }
+    return counts;
+  }, [data.leads]);
+
+  const canModifyPipeline =
+    activeRole === 'superadmin' ||
+    activeRole === 'admin' ||
+    activeRole === 'marketing_coordinator' ||
+    activeRole === 'sales_manager';
+  const isReadOnlyOwner = activeRole === 'owner';
+
+  const handleAddLead = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!leadForm.businessName.trim() || !leadForm.phone.trim() || addingLead) return;
+    setAddingLead(true);
+    setNotice(null);
+    setErrorMsg(null);
+    try {
+      await onCreateLead(leadForm);
+      const savedSource = leadForm.source;
+      setLeadForm({
+        businessName: '',
+        contactPerson: '',
+        phone: '',
+        cityZone: 'Badnapur',
+        leadType: 'wholesaler',
+        source: savedSource,
+        nextFollowupDate: data.dateIST,
+        competitorNotes: '',
+      });
+      setNotice(`Manual ${savedSource} lead saved to the B2B pipeline.`);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Could not save lead.');
+    } finally {
+      setAddingLead(false);
+    }
+  };
+
+  const handleStageChange = async (
+    lead: Lead,
+    nextStage: LeadStage,
+    extra?: { nextFollowupDate?: string | null; competitorNotes?: string | null }
+  ) => {
+    setBusyId(lead.id);
+    setNotice(null);
+    setErrorMsg(null);
+    try {
+      const res = await onUpdateLeadStage(lead.id, {
+        stage: nextStage,
+        ...(extra || {}),
+      });
+      if (nextStage === 'Converted' && res?.createdAccount) {
+        setNotice(
+          `Lead converted! Account "${res.createdAccount.businessName}" was automatically created for Field Sales order booking.`
+        );
+      } else if (nextStage === 'Converted' && res?.linkedExistingAccount) {
+        setNotice(
+          `Lead converted! Matched existing account "${res.linkedExistingAccount.businessName}" (no duplicate created).`
+        );
+      } else {
+        setNotice(`Updated "${lead.businessName}" (${nextStage}).`);
+      }
+      setEditingLead(null);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Could not update lead.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleAddSurvey = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!surveyForm.competitorBrand.trim() || !surveyForm.price || addingSurvey) return;
+    setAddingSurvey(true);
+    setNotice(null);
+    setErrorMsg(null);
+    try {
+      await onCreateSurvey({
+        ...surveyForm,
+        price: Number(surveyForm.price),
+      });
+      setSurveyForm({
+        zone: 'Badnapur',
+        competitorBrand: '',
+        packSize: '100 Gm Zipper',
+        price: '',
+        scheme: '',
+        notes: '',
+      });
+      setNotice('Competitor pricing & scheme sighting logged.');
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Could not save competitor survey.');
+    } finally {
+      setAddingSurvey(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Sub-navigation & Source Filter */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex p-1 bg-zinc-200/70 rounded-xl">
+          <button
+            type="button"
+            onClick={() => setSubTab('pipeline')}
+            className={`px-4 py-2 rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap ${
+              subTab === 'pipeline'
+                ? 'bg-white text-zinc-900 shadow-xs'
+                : 'text-zinc-600 hover:text-zinc-900'
+            }`}
+          >
+            B2B Leads Pipeline ({data.leads.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('surveys')}
+            className={`px-4 py-2 rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap ${
+              subTab === 'surveys'
+                ? 'bg-white text-zinc-900 shadow-xs'
+                : 'text-zinc-600 hover:text-zinc-900'
+            }`}
+          >
+            Competitor Survey Log ({data.competitorSurveys.length})
+          </button>
+        </div>
+
+        {subTab === 'pipeline' && (
+          <div className="inline-flex p-1 bg-zinc-200/70 rounded-xl">
+            <button
+              type="button"
+              onClick={() => setLeadViewMode('list')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap ${
+                leadViewMode === 'list'
+                  ? 'bg-white text-zinc-900 shadow-xs'
+                  : 'text-zinc-600 hover:text-zinc-900'
+              }`}
+            >
+              <List className="w-3.5 h-3.5" />
+              Lead List &amp; Flow
+            </button>
+            <button
+              type="button"
+              onClick={() => setLeadViewMode('kanban')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap ${
+                leadViewMode === 'kanban'
+                  ? 'bg-white text-zinc-900 shadow-xs'
+                  : 'text-zinc-600 hover:text-zinc-900'
+              }`}
+            >
+              <Columns3 className="w-3.5 h-3.5" />
+              Kanban Board
+            </button>
+          </div>
+        )}
+      </div>
+
+      {errorMsg && (
+        <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-800">
+          {errorMsg}
+        </div>
+      )}
+
+      {notice && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-900">
+          {notice}
+        </div>
+      )}
+
+      {subTab === 'pipeline' ? (
+        <div className="space-y-6">
+          {/* Manual Add Lead Form (IndiaMART, Meta Ad, WhatsApp, Website, Field Survey) */}
+          {!isReadOnlyOwner && (
+            <form
+              onSubmit={handleAddLead}
+              className="bg-white border border-zinc-200 rounded-2xl p-5 space-y-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-display text-base font-semibold text-zinc-900">
+                    Add Manual Lead (IndiaMART / B2B Inquiry)
+                  </h3>
+                  <p className="text-xs text-zinc-500">
+                    Log manual leads from IndiaMART, Meta Ads, WhatsApp, or Field Surveys. Converting auto-creates the outlet account.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLeadForm((prev) => ({
+                      ...prev,
+                      source: 'IndiaMART',
+                      leadType: 'distributor',
+                    }))
+                  }
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition-colors ${
+                    leadForm.source === 'IndiaMART'
+                      ? 'bg-amber-50 border-amber-300 text-amber-900'
+                      : 'bg-zinc-50 border-zinc-200 text-zinc-700 hover:bg-zinc-100'
+                  }`}
+                >
+                  IndiaMART Preset
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <input
+                  required
+                  value={leadForm.businessName}
+                  onChange={(e) => setLeadForm({ ...leadForm, businessName: e.target.value })}
+                  placeholder="Agency / Shop Name *"
+                  className="min-h-[42px] border border-zinc-200 rounded-xl px-3 text-sm"
+                />
+                <input
+                  value={leadForm.contactPerson}
+                  onChange={(e) => setLeadForm({ ...leadForm, contactPerson: e.target.value })}
+                  placeholder="Contact Person Name"
+                  className="min-h-[42px] border border-zinc-200 rounded-xl px-3 text-sm"
+                />
+                <input
+                  required
+                  value={leadForm.phone}
+                  onChange={(e) => setLeadForm({ ...leadForm, phone: e.target.value })}
+                  placeholder="WhatsApp / Mobile *"
+                  className="min-h-[42px] border border-zinc-200 rounded-xl px-3 text-sm font-mono-num"
+                />
+                <input
+                  required
+                  value={leadForm.cityZone}
+                  onChange={(e) => setLeadForm({ ...leadForm, cityZone: e.target.value })}
+                  placeholder="City / Zone (e.g. Jalna) *"
+                  className="min-h-[42px] border border-zinc-200 rounded-xl px-3 text-sm"
+                />
+                <select
+                  value={leadForm.leadType}
+                  onChange={(e) =>
+                    setLeadForm({ ...leadForm, leadType: e.target.value as CustomerTier })
+                  }
+                  className="min-h-[42px] border border-zinc-200 rounded-xl px-3 text-sm bg-white"
+                >
+                  <option value="distributor">Distributor</option>
+                  <option value="wholesaler">Wholesaler</option>
+                  <option value="retailer">Retailer</option>
+                </select>
+                <select
+                  value={leadForm.source}
+                  onChange={(e) => setLeadForm({ ...leadForm, source: e.target.value })}
+                  className="min-h-[42px] border border-zinc-200 rounded-xl px-3 text-sm bg-white"
+                >
+                  {SOURCES.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+                <div>
+                  <input
+                    type="date"
+                    value={leadForm.nextFollowupDate}
+                    onChange={(e) =>
+                      setLeadForm({ ...leadForm, nextFollowupDate: e.target.value })
+                    }
+                    title="Next Follow-up Date"
+                    aria-label="Next Follow-up Date"
+                    className="w-full min-h-[42px] border border-zinc-200 rounded-xl px-3 text-sm font-mono-num bg-white"
+                  />
+                </div>
+                <input
+                  value={leadForm.competitorNotes}
+                  onChange={(e) => setLeadForm({ ...leadForm, competitorNotes: e.target.value })}
+                  placeholder="IndiaMART inquiry / SKU interest / notes"
+                  className="min-h-[42px] border border-zinc-200 rounded-xl px-3 text-sm"
+                />
+              </div>
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={addingLead}
+                  className="min-h-[42px] px-5 py-2 rounded-xl bg-amber-800 hover:bg-amber-900 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  {addingLead ? 'Saving Lead...' : `Add ${leadForm.source} Lead`}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* Filter Toolbar (Search, Source, Stage / Follow-Up Due) */}
+          <div className="bg-white border border-zinc-200 rounded-2xl p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="relative flex-1 min-w-[220px]">
+                <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search agency, phone, city/zone, or inquiry notes..."
+                  className="w-full min-h-[38px] pl-9 pr-3 border border-zinc-200 rounded-xl text-xs bg-zinc-50 focus:bg-white focus:outline-none focus:border-amber-700"
+                />
+              </div>
+              <div className="flex items-center gap-1.5 overflow-x-auto">
+                {['All', ...SOURCES].map((src) => (
+                  <button
+                    key={src}
+                    type="button"
+                    onClick={() => setSourceFilter(src)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer whitespace-nowrap ${
+                      sourceFilter === src
+                        ? 'bg-zinc-900 text-white'
+                        : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200'
+                    }`}
+                  >
+                    {src} ({sourceCounts[src] ?? 0})
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 overflow-x-auto pt-1 border-t border-zinc-100">
+              {['All', 'Follow-up Due', ...STAGES].map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setStageFilter(st)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer whitespace-nowrap ${
+                    stageFilter === st
+                      ? 'bg-amber-800 text-white'
+                      : 'bg-zinc-50 border border-zinc-200 text-zinc-600 hover:text-zinc-900'
+                  }`}
+                >
+                  {st}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {leadViewMode === 'list' ? (
+            <div className="bg-white border border-zinc-200 rounded-2xl p-5 overflow-x-auto">
+              {filteredLeads.length === 0 ? (
+                <p className="py-10 text-center text-xs text-zinc-500">
+                  No B2B leads match the selected filters.
+                </p>
+              ) : (
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-zinc-200 text-zinc-500">
+                      <th className="py-2.5 pr-4 font-medium">Business / Contact</th>
+                      <th className="py-2.5 pr-4 font-medium">Source &amp; Tier</th>
+                      <th className="py-2.5 pr-4 font-medium">Follow-Up</th>
+                      <th className="py-2.5 pr-4 font-medium">Inquiry / Notes</th>
+                      <th className="py-2.5 pr-4 font-medium">Pipeline Stage</th>
+                      {canModifyPipeline && <th className="py-2.5 font-medium text-right">Actions</th>}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-100">
+                    {filteredLeads.map((lead) => {
+                      const stageIdx = STAGES.indexOf(lead.stage);
+                      const nextStage = stageIdx >= 0 && stageIdx < 4 ? STAGES[stageIdx + 1] : null;
+                      const isOverdue =
+                        Boolean(lead.nextFollowupDate) &&
+                        lead.nextFollowupDate! <= data.dateIST &&
+                        lead.stage !== 'Converted' &&
+                        lead.stage !== 'Lost';
+
+                      return (
+                        <tr key={lead.id} className="hover:bg-zinc-50/70 align-top">
+                          <td className="py-3 pr-4">
+                            <p className="font-semibold text-zinc-900">{lead.businessName}</p>
+                            <p className="text-zinc-500">
+                              {lead.contactPerson ? `${lead.contactPerson} · ` : ''}
+                              {lead.cityZone}
+                            </p>
+                            <a
+                              href={`tel:${lead.phone}`}
+                              className="inline-flex items-center gap-1 font-mono-num text-amber-800 hover:underline mt-0.5"
+                            >
+                              <Phone className="w-3 h-3" />
+                              {lead.phone}
+                            </a>
+                          </td>
+                          <td className="py-3 pr-4">
+                            <span
+                              className={`inline-block px-2 py-0.5 rounded-md font-semibold ${
+                                lead.source === 'IndiaMART'
+                                  ? 'bg-amber-100 text-amber-900'
+                                  : 'bg-zinc-100 text-zinc-700'
+                              }`}
+                            >
+                              {lead.source}
+                            </span>
+                            <p className="text-zinc-500 capitalize mt-1">{lead.leadType}</p>
+                          </td>
+                          <td className="py-3 pr-4 font-mono-num whitespace-nowrap">
+                            {lead.nextFollowupDate ? (
+                              <span
+                                className={`inline-flex items-center gap-1 ${
+                                  isOverdue ? 'text-red-700 font-semibold' : 'text-zinc-700'
+                                }`}
+                              >
+                                <Calendar className="w-3 h-3" />
+                                {lead.nextFollowupDate}
+                                {isOverdue ? ' (Due)' : ''}
+                              </span>
+                            ) : (
+                              <span className="text-zinc-400">—</span>
+                            )}
+                          </td>
+                          <td className="py-3 pr-4 max-w-[240px] text-zinc-600">
+                            {lead.competitorNotes || '—'}
+                          </td>
+                          <td className="py-3 pr-4">
+                            {canModifyPipeline && lead.stage !== 'Converted' ? (
+                              <select
+                                disabled={busyId === lead.id}
+                                value={lead.stage}
+                                onChange={(e) =>
+                                  handleStageChange(lead, e.target.value as LeadStage)
+                                }
+                                className="border border-zinc-200 rounded-lg px-2 py-1 bg-white text-xs font-medium text-zinc-800"
+                              >
+                                {STAGES.map((st) => (
+                                  <option key={st} value={st}>
+                                    {st}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              <span
+                                className={`font-semibold ${
+                                  lead.stage === 'Converted'
+                                    ? 'text-emerald-700'
+                                    : lead.stage === 'Lost'
+                                    ? 'text-zinc-400'
+                                    : 'text-zinc-800'
+                                }`}
+                              >
+                                {lead.stage}
+                              </span>
+                            )}
+                          </td>
+                          {canModifyPipeline && (
+                            <td className="py-3 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setEditingLead({
+                                      id: lead.id,
+                                      stage: lead.stage,
+                                      nextFollowupDate: lead.nextFollowupDate || data.dateIST,
+                                      competitorNotes: lead.competitorNotes || '',
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700 cursor-pointer"
+                                >
+                                  <Edit3 className="w-3 h-3" />
+                                  Edit
+                                </button>
+                                {lead.stage !== 'Converted' && nextStage && (
+                                  <button
+                                    type="button"
+                                    disabled={busyId === lead.id}
+                                    onClick={() => handleStageChange(lead, nextStage)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-800 hover:bg-amber-900 text-white font-semibold cursor-pointer"
+                                  >
+                                    <span>{nextStage}</span>
+                                    <ArrowRight className="w-3 h-3" />
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          ) : (
+            /* 6-Stage Kanban Pipeline Board */
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+              {STAGES.map((stage) => {
+                const stageLeads = filteredLeads.filter((l) => l.stage === stage);
+                return (
+                  <div
+                    key={stage}
+                    className="bg-white border border-zinc-200 rounded-2xl p-4 flex flex-col gap-3"
+                  >
+                    <div className="flex items-center justify-between pb-2.5 border-b border-zinc-100">
+                      <h4 className="text-sm font-semibold text-zinc-900">{stage}</h4>
+                      <span className="font-mono-num text-xs font-semibold text-zinc-500">
+                        {stageLeads.length}
+                      </span>
+                    </div>
+
+                    {stageLeads.length === 0 ? (
+                      <p className="py-6 text-center text-xs text-zinc-400">
+                        No leads in {stage}
+                      </p>
+                    ) : (
+                      <div className="space-y-3">
+                        {stageLeads.map((lead) => {
+                          const stageIdx = STAGES.indexOf(lead.stage);
+                          const nextStage =
+                            stageIdx >= 0 && stageIdx < 4 ? STAGES[stageIdx + 1] : null;
+                          return (
+                            <div
+                              key={lead.id}
+                              className="p-3.5 rounded-xl bg-zinc-50 border border-zinc-200/80 space-y-2"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <p className="text-sm font-semibold text-zinc-900 truncate">
+                                    {lead.businessName}
+                                  </p>
+                                  <p className="text-xs text-zinc-500 capitalize">
+                                    {lead.leadType} · {lead.cityZone} · {lead.source}
+                                  </p>
+                                </div>
+                                {canModifyPipeline && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setEditingLead({
+                                        id: lead.id,
+                                        stage: lead.stage,
+                                        nextFollowupDate: lead.nextFollowupDate || data.dateIST,
+                                        competitorNotes: lead.competitorNotes || '',
+                                      })
+                                    }
+                                    className="p-1 text-zinc-400 hover:text-zinc-800 cursor-pointer"
+                                    aria-label="Edit follow-up and notes"
+                                  >
+                                    <Edit3 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+
+                              {lead.contactPerson && (
+                                <p className="text-xs text-zinc-600">Contact: {lead.contactPerson}</p>
+                              )}
+
+                              <div className="flex items-center justify-between text-xs">
+                                <a
+                                  href={`tel:${lead.phone}`}
+                                  className="inline-flex items-center gap-1 font-mono-num text-amber-800 hover:underline"
+                                >
+                                  <Phone className="w-3 h-3" />
+                                  {lead.phone}
+                                </a>
+                                {lead.nextFollowupDate && (
+                                  <span className="font-mono-num text-zinc-500">
+                                    Follow-up {lead.nextFollowupDate}
+                                  </span>
+                                )}
+                              </div>
+
+                              {lead.competitorNotes && (
+                                <p className="text-xs text-zinc-600 leading-relaxed pt-1 border-t border-zinc-200/60">
+                                  {lead.competitorNotes}
+                                </p>
+                              )}
+
+                              {canModifyPipeline && lead.stage !== 'Converted' && (
+                                <div className="pt-2 flex items-center justify-between gap-2">
+                                  <select
+                                    disabled={busyId === lead.id}
+                                    value={lead.stage}
+                                    onChange={(e) =>
+                                      handleStageChange(lead, e.target.value as LeadStage)
+                                    }
+                                    className="text-xs border border-zinc-200 rounded-lg px-2 py-1.5 bg-white text-zinc-700"
+                                  >
+                                    {STAGES.map((st) => (
+                                      <option key={st} value={st}>
+                                        Move to {st}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  {nextStage && (
+                                    <button
+                                      type="button"
+                                      disabled={busyId === lead.id}
+                                      onClick={() => handleStageChange(lead, nextStage)}
+                                      className="inline-flex items-center gap-1 text-xs font-semibold text-amber-800 hover:text-amber-950 cursor-pointer whitespace-nowrap"
+                                    >
+                                      <span>{nextStage}</span>
+                                      <ArrowRight className="w-3 h-3" />
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Inline Edit Follow-Up & Notes Modal */}
+          {editingLead && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
+              <div className="w-full max-w-md bg-white rounded-2xl border border-zinc-200 p-6 space-y-4 shadow-xl">
+                <div className="flex items-center justify-between">
+                  <h3 className="font-display text-base font-bold text-zinc-900">
+                    Update Lead Follow-Up &amp; Stage
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setEditingLead(null)}
+                    className="p-1.5 text-zinc-500 hover:bg-zinc-100 rounded-lg cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="space-y-3 text-xs">
+                  <div>
+                    <label className="block text-zinc-500 mb-1">Stage</label>
+                    <select
+                      value={editingLead.stage}
+                      onChange={(e) =>
+                        setEditingLead({ ...editingLead, stage: e.target.value as LeadStage })
+                      }
+                      className="w-full min-h-[40px] border border-zinc-200 rounded-xl px-3 bg-white text-sm"
+                    >
+                      {STAGES.map((st) => (
+                        <option key={st} value={st}>
+                          {st}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-zinc-500 mb-1">Next Follow-Up Date</label>
+                    <input
+                      type="date"
+                      value={editingLead.nextFollowupDate}
+                      onChange={(e) =>
+                        setEditingLead({ ...editingLead, nextFollowupDate: e.target.value })
+                      }
+                      className="w-full min-h-[40px] border border-zinc-200 rounded-xl px-3 text-sm font-mono-num"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-zinc-500 mb-1">Inquiry / Call Notes</label>
+                    <textarea
+                      rows={3}
+                      value={editingLead.competitorNotes}
+                      onChange={(e) =>
+                        setEditingLead({ ...editingLead, competitorNotes: e.target.value })
+                      }
+                      placeholder="Sample details, quote shared, or call feedback"
+                      className="w-full border border-zinc-200 rounded-xl p-3 text-sm"
+                    />
+                  </div>
+                </div>
+                <div className="flex gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setEditingLead(null)}
+                    className="flex-1 min-h-[42px] rounded-xl border border-zinc-200 text-xs font-semibold text-zinc-700 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyId === editingLead.id}
+                    onClick={() => {
+                      const target = data.leads.find((l) => l.id === editingLead.id);
+                      if (!target) return;
+                      handleStageChange(target, editingLead.stage, {
+                        nextFollowupDate: editingLead.nextFollowupDate || null,
+                        competitorNotes: editingLead.competitorNotes,
+                      });
+                    }}
+                    className="flex-1 min-h-[42px] rounded-xl bg-amber-800 hover:bg-amber-900 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    {busyId === editingLead.id ? 'Saving...' : 'Save Changes'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-6">
+          {/* Competitor Survey Form */}
+          {!isReadOnlyOwner && (
+            <form
+              onSubmit={handleAddSurvey}
+              className="bg-white border border-zinc-200 rounded-2xl p-5 space-y-4"
+            >
+              <h3 className="font-display text-base font-semibold text-zinc-900">
+                Log Competitor Brand &amp; Scheme Survey
+              </h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                <input
+                  required
+                  value={surveyForm.zone}
+                  onChange={(e) => setSurveyForm({ ...surveyForm, zone: e.target.value })}
+                  placeholder="Market Zone *"
+                  className="min-h-[42px] border border-zinc-200 rounded-xl px-3 text-sm"
+                />
+                <input
+                  required
+                  value={surveyForm.competitorBrand}
+                  onChange={(e) =>
+                    setSurveyForm({ ...surveyForm, competitorBrand: e.target.value })
+                  }
+                  placeholder="Competitor Brand *"
+                  className="min-h-[42px] border border-zinc-200 rounded-xl px-3 text-sm"
+                />
+                <input
+                  required
+                  value={surveyForm.packSize}
+                  onChange={(e) => setSurveyForm({ ...surveyForm, packSize: e.target.value })}
+                  placeholder="Pack Size (e.g. 100g Zipper) *"
+                  className="min-h-[42px] border border-zinc-200 rounded-xl px-3 text-sm"
+                />
+                <input
+                  required
+                  type="number"
+                  step="0.5"
+                  min={0}
+                  value={surveyForm.price}
+                  onChange={(e) => setSurveyForm({ ...surveyForm, price: e.target.value })}
+                  placeholder="Retail / MRP Price (₹) *"
+                  className="min-h-[42px] border border-zinc-200 rounded-xl px-3 text-sm font-mono-num"
+                />
+                <input
+                  value={surveyForm.scheme}
+                  onChange={(e) => setSurveyForm({ ...surveyForm, scheme: e.target.value })}
+                  placeholder="Scheme (e.g. 24+2 Free)"
+                  className="min-h-[42px] border border-zinc-200 rounded-xl px-3 text-sm"
+                />
+              </div>
+              <div className="flex flex-col sm:flex-row gap-3">
+                <input
+                  value={surveyForm.notes}
+                  onChange={(e) => setSurveyForm({ ...surveyForm, notes: e.target.value })}
+                  placeholder="Shelf visibility, retailer margin comparison, or distributor feedback"
+                  className="flex-1 min-h-[42px] border border-zinc-200 rounded-xl px-3 text-sm"
+                />
+                <button
+                  type="submit"
+                  disabled={addingSurvey}
+                  className="min-h-[42px] px-5 rounded-xl bg-amber-800 hover:bg-amber-900 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+                >
+                  {addingSurvey ? 'Logging...' : 'Save Survey Entry'}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* Competitor Surveys Table */}
+          <div className="bg-white border border-zinc-200 rounded-2xl p-5 overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-zinc-200 text-zinc-500">
+                  <th className="py-2.5 pr-4 font-medium">Zone</th>
+                  <th className="py-2.5 pr-4 font-medium">Competitor Brand</th>
+                  <th className="py-2.5 pr-4 font-medium">Pack Size</th>
+                  <th className="py-2.5 pr-4 font-medium text-right">Price (₹)</th>
+                  <th className="py-2.5 pr-4 font-medium">Scheme Offered</th>
+                  <th className="py-2.5 font-medium">Field Notes</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-100">
+                {data.competitorSurveys.map((s) => (
+                  <tr key={s.id} className="hover:bg-zinc-50/80">
+                    <td className="py-3 pr-4 font-medium text-zinc-700">{s.zone}</td>
+                    <td className="py-3 pr-4 font-semibold text-zinc-900">{s.competitorBrand}</td>
+                    <td className="py-3 pr-4 text-zinc-600">{s.packSize}</td>
+                    <td className="py-3 pr-4 text-right font-mono-num font-semibold text-zinc-900">
+                      {formatINR(s.price)}
+                    </td>
+                    <td className="py-3 pr-4 text-amber-900 font-medium">{s.scheme || '—'}</td>
+                    <td className="py-3 text-zinc-600">{s.notes || '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

@@ -1,0 +1,799 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Download,
+  Edit3,
+  MapPin,
+  Send,
+  X,
+} from 'lucide-react';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import { BootstrapPayload, UserRole } from '../types';
+import {
+  buildEODWhatsAppReport,
+  formatINR,
+  formatTimeIST,
+} from '../utils/istDate';
+
+interface OwnerVitalsViewProps {
+  data: BootstrapPayload;
+  activeRole: UserRole;
+  onSaveBeat: (payload: any) => Promise<void>;
+}
+
+export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
+  data,
+  activeRole,
+  onSaveBeat,
+}) => {
+  const [copiedEOD, setCopiedEOD] = useState(false);
+  const [inspectPhoto, setInspectPhoto] = useState<string | null>(null);
+  const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
+  const [beatError, setBeatError] = useState<string | null>(null);
+  const [beatNotice, setBeatNotice] = useState<string | null>(null);
+  const [beatForm, setBeatForm] = useState(() => {
+    const firstRep = data.users.find((u) => u.role === 'sales_rep' && u.isActive);
+    const existingBeat = firstRep
+      ? data.dailyBeats.find((b) => b.salesRepId === firstRep.id)
+      : undefined;
+    return {
+      beatDate: data.dateIST,
+      salesRepId: firstRep?.id || '',
+      zoneName: existingBeat?.zoneName || firstRep?.assignedZone || 'Badnapur & Karmad',
+      targetVisits: existingBeat?.targetVisits ?? 45,
+      targetConversions: existingBeat?.targetConversions ?? 25,
+      targetNewShops: existingBeat?.targetNewShops ?? 10,
+      status: existingBeat?.status === 'Pending' ? 'Pending' : 'Approved',
+    };
+  });
+  const [savingBeat, setSavingBeat] = useState(false);
+
+  const loadRepIntoBeatForm = (repId: string, targetDate = data.dateIST) => {
+    const rep = data.users.find((u) => u.id === repId);
+    const existing = data.dailyBeats.find(
+      (b) => b.salesRepId === repId && b.beatDate === targetDate
+    );
+    setBeatForm({
+      beatDate: targetDate,
+      salesRepId: repId,
+      zoneName: existing?.zoneName || rep?.assignedZone || '',
+      targetVisits: existing?.targetVisits ?? 45,
+      targetConversions: existing?.targetConversions ?? 25,
+      targetNewShops: existing?.targetNewShops ?? 10,
+      status: existing?.status === 'Pending' ? 'Pending' : 'Approved',
+    });
+  };
+
+  useEffect(() => {
+    setBeatForm((prev) => {
+      const existing = data.dailyBeats.find(
+        (b) => b.salesRepId === prev.salesRepId && b.beatDate === data.dateIST
+      );
+      const rep = data.users.find((u) => u.id === prev.salesRepId);
+      return {
+        ...prev,
+        beatDate: data.dateIST,
+        zoneName: existing?.zoneName || rep?.assignedZone || prev.zoneName,
+        targetVisits: existing?.targetVisits ?? 45,
+        targetConversions: existing?.targetConversions ?? 25,
+        targetNewShops: existing?.targetNewShops ?? 10,
+        status: existing?.status === 'Pending' ? 'Pending' : 'Approved',
+      };
+    });
+  }, [data.dateIST, data.dailyBeats, data.users]);
+
+  const knownZones = useMemo(() => {
+    const s = new Set<string>();
+    data.accounts.forEach((a) => {
+      if (a.zone) s.add(a.zone);
+    });
+    data.dailyBeats.forEach((b) => {
+      if (b.zoneName) s.add(b.zoneName);
+    });
+    return Array.from(s).sort();
+  }, [data.accounts, data.dailyBeats]);
+
+  const totalVisits = data.orders.length;
+  const bookedOrders = useMemo(
+    () => data.orders.filter((o) => o.visitOutcome === 'Order Booked'),
+    [data.orders]
+  );
+  const totalConversions = bookedOrders.length;
+  const repeatCount = bookedOrders.filter((o) => o.isRepeatOrder).length;
+  const repeatPct =
+    totalConversions > 0 ? Math.round((repeatCount / totalConversions) * 100) : 0;
+  const totalRevenue = bookedOrders.reduce(
+    (sum, o) => sum + Number(o.totalAmount || 0),
+    0
+  );
+  const newShopsToday = data.accounts.filter((a) =>
+    a.createdAt?.startsWith(data.dateIST)
+  ).length;
+  const lowStockSkus = data.stockSummary.filter((s) => s.isLowStock);
+  const salesReps = data.users.filter((u) => u.role === 'sales_rep' && u.isActive);
+
+  const targetVisits =
+    data.dailyBeats.length > 0
+      ? data.dailyBeats.reduce((sum, b) => sum + b.targetVisits, 0)
+      : 45;
+  const targetConversions =
+    data.dailyBeats.length > 0
+      ? data.dailyBeats.reduce((sum, b) => sum + b.targetConversions, 0)
+      : 25;
+  const targetNewShops =
+    data.dailyBeats.length > 0
+      ? data.dailyBeats.reduce((sum, b) => sum + b.targetNewShops, 0)
+      : 10;
+
+  const repChartData = useMemo(() => {
+    return salesReps.map((rep) => {
+      const repOrders = data.orders.filter((o) => o.salesRepId === rep.id);
+      const booked = repOrders.filter((o) => o.visitOutcome === 'Order Booked');
+      return {
+        name: rep.fullName.split(' ').slice(0, 2).join(' '),
+        visits: repOrders.length,
+        orders: booked.length,
+        revenue: booked.reduce((s, o) => s + Number(o.totalAmount || 0), 0),
+      };
+    });
+  }, [salesReps, data.orders]);
+
+  const eodReportText = useMemo(
+    () =>
+      buildEODWhatsAppReport({
+        dateIST: data.dateIST,
+        totalVisits,
+        totalConversions,
+        newShopsToday,
+        targetVisits,
+        targetConversions,
+        targetNewShops,
+        repeatPct,
+        totalRevenue,
+        activeLeads: data.leads.filter((l) => l.stage !== 'Lost' && l.stage !== 'Converted').length,
+        lowStockCount: lowStockSkus.length,
+        orders: data.orders,
+      }),
+    [
+      data.dateIST,
+      totalVisits,
+      totalConversions,
+      newShopsToday,
+      targetVisits,
+      targetConversions,
+      targetNewShops,
+      repeatPct,
+      totalRevenue,
+      data.leads,
+      lowStockSkus.length,
+      data.orders,
+    ]
+  );
+
+  const handleCopyEOD = () => {
+    navigator.clipboard.writeText(eodReportText);
+    setCopiedEOD(true);
+    setTimeout(() => setCopiedEOD(false), 2500);
+  };
+
+  const handleExportCSV = () => {
+    const header = [
+      'Date (IST)',
+      'Time (IST)',
+      'Sales Rep',
+      'Outlet',
+      'Zone',
+      'Tier',
+      'Outcome',
+      'Repeat Order',
+      'Payment Mode',
+      'Booking Value (INR)',
+      'Dispatch Status',
+      'GPS Lat',
+      'GPS Lng',
+    ];
+    const rows = data.orders.map((o) => [
+      o.orderDate,
+      formatTimeIST(o.createdAt),
+      o.repName,
+      o.accountName,
+      o.accountZone,
+      o.accountType,
+      o.visitOutcome,
+      o.isRepeatOrder ? 'Yes' : 'No',
+      o.paymentMode,
+      o.totalAmount,
+      o.dispatchStatus,
+      o.checkinLat ?? '',
+      o.checkinLng ?? '',
+    ]);
+    const csv = [header, ...rows]
+      .map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','))
+      .join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `bliss-crm-field-report-${data.dateIST}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleAssignBeat = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!beatForm.salesRepId || !beatForm.zoneName.trim() || savingBeat) return;
+    setSavingBeat(true);
+    setBeatError(null);
+    setBeatNotice(null);
+    try {
+      await onSaveBeat({
+        beatDate: beatForm.beatDate || data.dateIST,
+        salesRepId: beatForm.salesRepId,
+        zoneName: beatForm.zoneName.trim(),
+        targetVisits: Number(beatForm.targetVisits) || 45,
+        targetConversions: Number(beatForm.targetConversions) || 25,
+        targetNewShops: Math.max(0, Number(beatForm.targetNewShops) || 0),
+        status: beatForm.status,
+      });
+      const repName =
+        data.users.find((u) => u.id === beatForm.salesRepId)?.fullName || 'Sales Rep';
+      setBeatNotice(
+        `Saved beat plan for ${repName} on ${beatForm.beatDate || data.dateIST}: ${beatForm.zoneName} (${beatForm.targetVisits} visits / ${beatForm.targetConversions} orders / ${beatForm.targetNewShops} new shops).`
+      );
+    } catch (err: any) {
+      setBeatError(err?.message || 'Could not assign daily beat plan.');
+    } finally {
+      setSavingBeat(false);
+    }
+  };
+
+  const canManageBeats =
+    activeRole === 'superadmin' ||
+    activeRole === 'admin' ||
+    activeRole === 'marketing_coordinator' ||
+    activeRole === 'sales_manager';
+
+  return (
+    <div className="space-y-6">
+      {/* Executive 4-Column Vitals Strip */}
+      <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-white border border-zinc-200 rounded-2xl p-5">
+          <p className="text-xs font-medium text-zinc-500">Today&apos;s Booking Value</p>
+          <p className="mt-2 font-mono-num text-2xl sm:text-3xl font-bold text-zinc-900">
+            {formatINR(totalRevenue)}
+          </p>
+          <p className="mt-1 text-xs text-zinc-500">
+            {totalConversions} booked orders · IST {data.dateIST}
+          </p>
+        </div>
+
+        <div className="bg-white border border-zinc-200 rounded-2xl p-5">
+          <p className="text-xs font-medium text-zinc-500">Daily Shop Visits</p>
+          <p className="mt-2 font-mono-num text-2xl sm:text-3xl font-bold text-zinc-900">
+            {totalVisits} <span className="text-base font-normal text-zinc-400">/ {targetVisits}</span>
+          </p>
+          <p className="mt-1 text-xs text-zinc-500">
+            {Math.round((totalVisits / targetVisits) * 100)}% of daily target
+          </p>
+        </div>
+
+        <div className="bg-white border border-zinc-200 rounded-2xl p-5">
+          <p className="text-xs font-medium text-zinc-500">Order Conversions</p>
+          <p className="mt-2 font-mono-num text-2xl sm:text-3xl font-bold text-emerald-700">
+            {totalConversions} <span className="text-base font-normal text-zinc-400">/ {targetConversions}</span>
+          </p>
+          <p className="mt-1 text-xs text-zinc-500">
+            {totalVisits > 0 ? Math.round((totalConversions / totalVisits) * 100) : 0}% visit conversion rate
+          </p>
+        </div>
+
+        <div className="bg-white border border-zinc-200 rounded-2xl p-5">
+          <p className="text-xs font-medium text-zinc-500">Repeat Order Rule</p>
+          <p
+            className={`mt-2 font-mono-num text-2xl sm:text-3xl font-bold ${
+              repeatPct >= 60 ? 'text-emerald-700' : 'text-amber-700'
+            }`}
+          >
+            {repeatPct}%
+          </p>
+          <p className="mt-1 text-xs text-zinc-500">
+            {repeatPct >= 60 ? 'Above >60% target' : 'Below >60% target'} · {repeatCount} repeat
+          </p>
+        </div>
+      </section>
+
+      {/* Low-Stock Reorder Alert Banner */}
+      {lowStockSkus.length > 0 && (
+        <section className="bg-red-50/70 border border-red-200 rounded-2xl p-4 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-red-900">
+              <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+              <h3 className="text-sm font-semibold">
+                Low-Stock Reorder Alerts ({lowStockSkus.length} SKUs below threshold)
+              </h3>
+            </div>
+            <span className="text-xs text-red-700 font-medium">Factory batch priority</span>
+          </div>
+          <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {lowStockSkus.map((sku) => (
+              <div
+                key={sku.productId}
+                className="bg-white border border-red-200/80 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2"
+              >
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-zinc-900 truncate">{sku.productName}</p>
+                  <p className="text-xs text-zinc-500">Min {sku.minStockOuters} outers</p>
+                </div>
+                <span className="font-mono-num text-sm font-bold text-red-700 shrink-0">
+                  {sku.availableStock} left
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* 7:00 PM EOD Summary & Rep Performance Chart */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+        <div className="lg:col-span-7 bg-white border border-zinc-200 rounded-2xl p-5 flex flex-col">
+          <div className="flex items-center justify-between gap-2 mb-4">
+            <div>
+              <h3 className="font-display text-base font-semibold text-zinc-900">
+                Field Rep Activity Comparison
+              </h3>
+              <p className="text-xs text-zinc-500">Visits vs. booked orders logged today (IST)</p>
+            </div>
+            <button
+              type="button"
+              onClick={handleExportCSV}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 text-xs font-semibold text-zinc-700 cursor-pointer whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export CSV
+            </button>
+          </div>
+          <div className="flex-1 min-h-[240px]">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={repChartData} margin={{ top: 8, right: 12, left: -16, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e4e4e7" vertical={false} />
+                <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#52525b' }} axisLine={false} tickLine={false} />
+                <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: '#71717a' }} axisLine={false} tickLine={false} />
+                <Tooltip
+                  contentStyle={{
+                    borderRadius: '12px',
+                    border: '1px solid #e4e4e7',
+                    fontSize: '12px',
+                  }}
+                />
+                <Bar dataKey="visits" name="Shop Visits" fill="#d97706" radius={[6, 6, 0, 0]} maxBarSize={36} />
+                <Bar dataKey="orders" name="Orders Booked" fill="#15803d" radius={[6, 6, 0, 0]} maxBarSize={36} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        <div className="lg:col-span-5 bg-white border border-zinc-200 rounded-2xl p-5 flex flex-col justify-between space-y-4">
+          <div>
+            <h3 className="font-display text-base font-semibold text-zinc-900">
+              7:00 PM IST EOD Chairman Summary
+            </h3>
+            <p className="text-xs text-zinc-500 mt-0.5">
+              Ready for WhatsApp dispatch to Owner &amp; Sales Manager
+            </p>
+            <pre className="mt-3 p-3.5 rounded-xl bg-zinc-50 border border-zinc-200 text-xs text-zinc-800 whitespace-pre-wrap font-mono leading-relaxed max-h-[195px] overflow-y-auto">
+              {eodReportText}
+            </pre>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={handleCopyEOD}
+              className="flex-1 min-h-[42px] px-4 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+            >
+              {copiedEOD ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+              {copiedEOD ? 'Copied to Clipboard' : 'Copy EOD Report'}
+            </button>
+            <a
+              href={`https://wa.me/?text=${encodeURIComponent(eodReportText)}`}
+              target="_blank"
+              rel="noreferrer"
+              className="flex-1 min-h-[42px] px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap"
+            >
+              <Send className="w-3.5 h-3.5" />
+              Share on WhatsApp
+            </a>
+          </div>
+        </div>
+      </div>
+
+      {/* Daily Beat Attendance & Route Planner */}
+      <section className="bg-white border border-zinc-200 rounded-2xl p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="font-display text-base font-semibold text-zinc-900">
+              Daily Beat Plans &amp; Geo-Fenced Attendance
+            </h3>
+            <p className="text-xs text-zinc-500">
+              7:45 AM Connaught Place reporting &amp; 9:30 AM first outlet photo verification
+            </p>
+          </div>
+        </div>
+
+        {beatError && (
+          <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800">
+            {beatError}
+          </div>
+        )}
+        {beatNotice && (
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-900">
+            {beatNotice}
+          </div>
+        )}
+
+        {canManageBeats && (
+          <form
+            onSubmit={handleAssignBeat}
+            className="grid grid-cols-1 sm:grid-cols-12 gap-3 p-4 rounded-xl bg-zinc-50 border border-zinc-200/80 items-end"
+          >
+            <div className="sm:col-span-2">
+              <label className="block text-[11px] font-medium text-zinc-500 mb-1">
+                Beat Date (IST)
+              </label>
+              <input
+                type="date"
+                value={beatForm.beatDate}
+                onChange={(e) => setBeatForm({ ...beatForm, beatDate: e.target.value })}
+                className="w-full min-h-[40px] border border-zinc-200 rounded-lg px-2.5 text-xs font-mono-num bg-white"
+              />
+            </div>
+            <div className="sm:col-span-3">
+              <label className="block text-[11px] font-medium text-zinc-500 mb-1">
+                Sales Representative
+              </label>
+              <select
+                value={beatForm.salesRepId}
+                onChange={(e) => loadRepIntoBeatForm(e.target.value, beatForm.beatDate)}
+                className="w-full min-h-[40px] border border-zinc-200 rounded-lg px-3 text-xs bg-white"
+              >
+                {salesReps.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.fullName}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="sm:col-span-3">
+              <label className="block text-[11px] font-medium text-zinc-500 mb-1">
+                Daily Beat Zone
+              </label>
+              <input
+                required
+                list="bliss-beat-zones"
+                value={beatForm.zoneName}
+                onChange={(e) => setBeatForm({ ...beatForm, zoneName: e.target.value })}
+                placeholder="e.g. Badnapur & Karmad"
+                className="w-full min-h-[40px] border border-zinc-200 rounded-lg px-3 text-xs bg-white"
+              />
+              <datalist id="bliss-beat-zones">
+                {knownZones.map((z) => (
+                  <option key={z} value={z} />
+                ))}
+              </datalist>
+            </div>
+            <div className="sm:col-span-1">
+              <label className="block text-[11px] font-medium text-zinc-500 mb-1">Visits</label>
+              <input
+                type="number"
+                min={1}
+                value={beatForm.targetVisits}
+                onChange={(e) => setBeatForm({ ...beatForm, targetVisits: Number(e.target.value) })}
+                className="w-full min-h-[40px] border border-zinc-200 rounded-lg px-2 text-xs font-mono-num bg-white"
+              />
+            </div>
+            <div className="sm:col-span-1">
+              <label className="block text-[11px] font-medium text-zinc-500 mb-1">Orders</label>
+              <input
+                type="number"
+                min={1}
+                value={beatForm.targetConversions}
+                onChange={(e) =>
+                  setBeatForm({ ...beatForm, targetConversions: Number(e.target.value) })
+                }
+                className="w-full min-h-[40px] border border-zinc-200 rounded-lg px-2 text-xs font-mono-num bg-white"
+              />
+            </div>
+            <div className="sm:col-span-1">
+              <label className="block text-[11px] font-medium text-zinc-500 mb-1">New</label>
+              <input
+                type="number"
+                min={0}
+                value={beatForm.targetNewShops}
+                onChange={(e) =>
+                  setBeatForm({ ...beatForm, targetNewShops: Number(e.target.value) })
+                }
+                className="w-full min-h-[40px] border border-zinc-200 rounded-lg px-2 text-xs font-mono-num bg-white"
+              />
+            </div>
+            <div className="sm:col-span-1">
+              <button
+                type="submit"
+                disabled={savingBeat}
+                className="w-full min-h-[40px] rounded-lg bg-amber-800 hover:bg-amber-900 disabled:opacity-50 text-white text-xs font-semibold px-3 cursor-pointer whitespace-nowrap"
+              >
+                {savingBeat ? 'Saving...' : 'Save'}
+              </button>
+            </div>
+          </form>
+        )}
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr className="border-b border-zinc-200 text-zinc-500">
+                <th className="py-2.5 pr-4 font-medium">Sales Rep</th>
+                <th className="py-2.5 pr-4 font-medium">Daily Beat Zone ({data.dateIST})</th>
+                <th className="py-2.5 pr-4 font-medium text-right">Targets (V / O / New)</th>
+                <th className="py-2.5 pr-4 font-medium">7:45 AM Office</th>
+                <th className="py-2.5 pr-4 font-medium">9:30 AM First Outlet</th>
+                <th className="py-2.5 pr-4 font-medium">Plan Status</th>
+                {canManageBeats && <th className="py-2.5 font-medium text-right">Action</th>}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-zinc-100">
+              {salesReps.map((rep) => {
+                const beat = data.dailyBeats.find((b) => b.salesRepId === rep.id);
+                return (
+                  <tr key={rep.id} className="hover:bg-zinc-50/70">
+                    <td className="py-3 pr-4 font-semibold text-zinc-900">{rep.fullName}</td>
+                    <td className="py-3 pr-4 text-zinc-700">
+                      {beat ? (
+                        <span className="font-medium text-zinc-900">{beat.zoneName}</span>
+                      ) : rep.assignedZone ? (
+                        <span className="text-zinc-500">{rep.assignedZone} (Default)</span>
+                      ) : (
+                        <span className="text-zinc-400">Unassigned</span>
+                      )}
+                    </td>
+                    <td className="py-3 pr-4 text-right font-mono-num text-zinc-700">
+                      {beat ? `${beat.targetVisits} / ${beat.targetConversions} / ${beat.targetNewShops}` : '45 / 25 / 10'}
+                    </td>
+                    <td className="py-3 pr-4 font-mono-num">
+                      {beat?.reportingCheckinAt ? (
+                        <span className="text-emerald-700 font-medium">
+                          {formatTimeIST(beat.reportingCheckinAt)}
+                        </span>
+                      ) : (
+                        <span className="text-zinc-400">Pending</span>
+                      )}
+                    </td>
+                    <td className="py-3 pr-4">
+                      {beat?.firstOutletCheckinAt ? (
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono-num text-emerald-700 font-medium">
+                            {formatTimeIST(beat.firstOutletCheckinAt)}
+                          </span>
+                          {beat.firstOutletPhotoUrl && (
+                            <button
+                              type="button"
+                              onClick={() => setInspectPhoto(beat.firstOutletPhotoUrl)}
+                              className="text-amber-800 underline cursor-pointer"
+                            >
+                              View Photo
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-zinc-400">Pending</span>
+                      )}
+                    </td>
+                    <td className="py-3 pr-4 text-zinc-700 font-medium">
+                      {beat?.status || 'Default'}
+                    </td>
+                    {canManageBeats && (
+                      <td className="py-3 text-right">
+                        <button
+                          type="button"
+                          onClick={() => loadRepIntoBeatForm(rep.id, data.dateIST)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-xs font-medium text-zinc-700 cursor-pointer"
+                        >
+                          <Edit3 className="w-3 h-3" />
+                          Edit Beat
+                        </button>
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* Live Field Activity Feed */}
+      <section className="bg-white border border-zinc-200 rounded-2xl p-5 space-y-4">
+        <div className="flex items-center justify-between">
+          <div>
+            <h3 className="font-display text-base font-semibold text-zinc-900">
+              Live Field Activity &amp; Order Log ({data.orders.length})
+            </h3>
+            <p className="text-xs text-zinc-500">
+              Real-time shop check-ins, GPS coordinates, and booked outers for {data.dateIST}
+            </p>
+          </div>
+        </div>
+
+        {data.orders.length === 0 ? (
+          <div className="py-10 text-center text-xs text-zinc-500 border border-dashed border-zinc-200 rounded-xl">
+            No field visits logged yet for {data.dateIST}. Visits recorded in the Field Sales tab appear here live.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-zinc-200 text-zinc-500">
+                  <th className="py-2.5 pr-3 font-medium">Time (IST)</th>
+                  <th className="py-2.5 pr-3 font-medium">Outlet / Zone</th>
+                  <th className="py-2.5 pr-3 font-medium">Sales Rep</th>
+                  <th className="py-2.5 pr-3 font-medium">Outcome &amp; Payment</th>
+                  <th className="py-2.5 pr-3 font-medium">GPS / Photo</th>
+                  <th className="py-2.5 font-medium text-right">Booking Value</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-100">
+                {data.orders.map((o) => {
+                  const isExpanded = expandedOrderId === o.id;
+                  const hasDetails = o.items.length > 0 || Boolean(o.remarks);
+                  return (
+                    <React.Fragment key={o.id}>
+                      <tr className="hover:bg-zinc-50/80">
+                        <td className="py-3 pr-3 font-mono-num text-zinc-600 whitespace-nowrap">
+                          {formatTimeIST(o.createdAt)}
+                        </td>
+                        <td className="py-3 pr-3">
+                          <p className="font-semibold text-zinc-900">{o.accountName}</p>
+                          <p className="text-zinc-500 capitalize">
+                            {o.accountZone} · {o.accountType}
+                            {o.isRepeatOrder ? ' · Repeat' : ''}
+                          </p>
+                        </td>
+                        <td className="py-3 pr-3 text-zinc-700">{o.repName}</td>
+                        <td className="py-3 pr-3">
+                          <span
+                            className={`font-semibold ${
+                              o.visitOutcome === 'Order Booked'
+                                ? 'text-emerald-700'
+                                : o.visitOutcome === 'Follow-up Needed'
+                                ? 'text-amber-700'
+                                : 'text-zinc-600'
+                            }`}
+                          >
+                            {o.visitOutcome}
+                          </span>
+                          <p className="text-zinc-500">
+                            {o.paymentMode} · {o.dispatchStatus}
+                          </p>
+                        </td>
+                        <td className="py-3 pr-3">
+                          <div className="flex items-center gap-2 text-zinc-600">
+                            {o.checkinLat !== null && o.checkinLng !== null ? (
+                              <span className="inline-flex items-center gap-1 font-mono-num">
+                                <MapPin className="w-3 h-3 text-amber-700" />
+                                {o.checkinLat.toFixed(3)}, {o.checkinLng.toFixed(3)}
+                              </span>
+                            ) : (
+                              <span className="text-zinc-400">No GPS</span>
+                            )}
+                            {o.photoUrl && (
+                              <button
+                                type="button"
+                                onClick={() => setInspectPhoto(o.photoUrl)}
+                                className="text-amber-800 underline font-medium cursor-pointer"
+                              >
+                                Photo
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                        <td className="py-3 text-right font-mono-num font-bold text-zinc-900 whitespace-nowrap">
+                          <div className="inline-flex items-center gap-2 justify-end">
+                            <span>{formatINR(o.totalAmount)}</span>
+                            {hasDetails && (
+                              <button
+                                type="button"
+                                onClick={() => setExpandedOrderId(isExpanded ? null : o.id)}
+                                className="p-1 rounded border border-zinc-200 text-zinc-500 hover:text-zinc-900 cursor-pointer"
+                                aria-label="Toggle order items"
+                              >
+                                {isExpanded ? (
+                                  <ChevronUp className="w-3.5 h-3.5" />
+                                ) : (
+                                  <ChevronDown className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                      {isExpanded && (
+                        <tr className="bg-zinc-50/80">
+                          <td colSpan={6} className="px-4 py-3 text-xs space-y-1.5">
+                            {o.items.length > 0 && (
+                              <div className="space-y-1">
+                                {o.items.map((it) => (
+                                  <div
+                                    key={it.id}
+                                    className="flex items-center justify-between gap-2 text-zinc-700"
+                                  >
+                                    <span>
+                                      {it.productName} ({it.fragrance}) ·{' '}
+                                      <span className="font-mono-num">
+                                        {it.qtyOuters} × {formatINR(it.appliedRate)}
+                                      </span>{' '}
+                                      [{it.schemeApplied || 'Standard'}]
+                                    </span>
+                                    <span className="font-mono-num font-semibold text-zinc-900">
+                                      {formatINR(it.lineTotal)}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                            {o.remarks && (
+                              <p className="text-zinc-600">
+                                <strong>Remarks:</strong> {o.remarks}
+                              </p>
+                            )}
+                          </td>
+                        </tr>
+                      )}
+                    </React.Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {inspectPhoto && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+          onClick={() => setInspectPhoto(null)}
+        >
+          <div
+            className="bg-white rounded-2xl p-3 max-w-lg w-full space-y-2"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-1">
+              <span className="text-xs font-semibold text-zinc-700">Storefront Verification Photo</span>
+              <button
+                type="button"
+                onClick={() => setInspectPhoto(null)}
+                className="p-1 text-zinc-500 hover:text-zinc-900 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <img
+              src={inspectPhoto}
+              alt="Storefront verification"
+              className="w-full max-h-[70vh] object-contain rounded-xl"
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

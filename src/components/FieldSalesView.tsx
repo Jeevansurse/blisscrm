@@ -1,0 +1,1856 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Camera,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Eye,
+  Lock,
+  MapPin,
+  Minus,
+  Phone,
+  Plus,
+  Search,
+  ShoppingBag,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  Account,
+  BootstrapPayload,
+  CartItem,
+  CustomerTier,
+  UserRole,
+  VisitOutcome,
+} from '../types';
+import { compressStorefrontPhoto } from '../utils/imageCompress';
+import {
+  buildShopkeeperWhatsAppReceipt,
+  formatINR,
+  formatTimeIST,
+} from '../utils/istDate';
+import { useOnlineStatus } from '../hooks/usePWA';
+
+interface FieldSalesViewProps {
+  data: BootstrapPayload;
+  activeRole: UserRole;
+  actualRole: UserRole;
+  onSubmitOrder: (payload: any) => Promise<void>;
+  onCreateAccount: (payload: any) => Promise<Account>;
+  onBeatCheckin: (payload: any) => Promise<void>;
+}
+
+const OUTCOMES: VisitOutcome[] = [
+  'Order Booked',
+  'No Order',
+  'Shop Closed',
+  'Follow-up Needed',
+];
+
+export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
+  data,
+  activeRole,
+  actualRole,
+  onSubmitOrder,
+  onCreateAccount,
+  onBeatCheckin,
+}) => {
+  const isOnline = useOnlineStatus();
+  const isRepLocked = actualRole === 'sales_rep' || activeRole === 'sales_rep';
+  const isReadOnlyFieldView =
+    activeRole === 'owner' ||
+    activeRole === 'admin' ||
+    actualRole === 'owner' ||
+    actualRole === 'admin';
+
+  const salesReps = useMemo(
+    () => data.users.filter((u) => u.role === 'sales_rep' && u.isActive),
+    [data.users]
+  );
+
+  const [selectedRepId, setSelectedRepId] = useState<string>(() => {
+    if (data.currentUser.role === 'sales_rep') return data.currentUser.id;
+    return data.users.find((u) => u.role === 'sales_rep' && u.isActive)?.id || '';
+  });
+  const [logRepFilter, setLogRepFilter] = useState<string>('All');
+  const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
+  const [inspectPhoto, setInspectPhoto] = useState<string | null>(null);
+  const [zoneFilter, setZoneFilter] = useState<string>('All');
+  const [accountSearch, setAccountSearch] = useState<string>('');
+  const [selectedAccountId, setSelectedAccountId] = useState<string>(
+    data.accounts[0]?.id || ''
+  );
+
+  const [outcome, setOutcome] = useState<VisitOutcome>('Order Booked');
+  const [paymentMode, setPaymentMode] = useState<string>('Cash');
+  const [isRepeatOrder, setIsRepeatOrder] = useState<boolean>(false);
+  const [remarks, setRemarks] = useState<string>('');
+  const [gps, setGps] = useState<{ lat: number | null; lng: number | null; status: string }>({
+    lat: null,
+    lng: null,
+    status: 'Requesting GPS...',
+  });
+
+  // Compressed storefront photo state
+  const [visitPhoto, setVisitPhoto] = useState<{
+    dataUrl: string;
+    originalKB: number;
+    compressedKB: number;
+  } | null>(null);
+  const [compressingPhoto, setCompressingPhoto] = useState(false);
+
+  // First outlet 9:30 AM check-in photo state
+  const [firstOutletModal, setFirstOutletModal] = useState(false);
+  const [firstOutletPhoto, setFirstOutletPhoto] = useState<{
+    dataUrl: string;
+    originalKB: number;
+    compressedKB: number;
+  } | null>(null);
+  const [checkinBusy, setCheckinBusy] = useState(false);
+
+  // Order cart
+  const [selProductId, setSelProductId] = useState<number>(data.products[0]?.id || 1);
+  const [selFragrance, setSelFragrance] = useState<string>(
+    data.products[0]?.fragrances?.[0] || ''
+  );
+  const [selSchemeVariant, setSelSchemeVariant] = useState<'default' | 'alt'>('default');
+  const [selQty, setSelQty] = useState<number>(1);
+  const [cart, setCart] = useState<CartItem[]>([]);
+
+  // Double-submit prevention + idempotency key
+  const [submitting, setSubmitting] = useState(false);
+  const [idempotencyKey, setIdempotencyKey] = useState<string>(() =>
+    typeof crypto !== 'undefined' && crypto.randomUUID
+      ? crypto.randomUUID()
+      : `ord-${Date.now()}-${Math.random().toString(36).slice(2)}`
+  );
+  const [feedback, setFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+    whatsappText?: string;
+    phone?: string;
+  } | null>(null);
+  const [copiedReceipt, setCopiedReceipt] = useState(false);
+
+  // Add new shop modal
+  const [showAddShop, setShowAddShop] = useState(false);
+  const [newShop, setNewShop] = useState({
+    businessName: '',
+    contactPerson: '',
+    phone: '',
+    accountType: 'retailer' as CustomerTier,
+    zone: 'Badnapur',
+    address: '',
+    potentialTier: 'High',
+  });
+  const [addingShop, setAddingShop] = useState(false);
+
+  useEffect(() => {
+    if (data.currentUser.role === 'sales_rep') {
+      setSelectedRepId(data.currentUser.id);
+      return;
+    }
+    if (!selectedRepId || !salesReps.some((r) => r.id === selectedRepId)) {
+      setSelectedRepId(salesReps[0]?.id || '');
+    }
+  }, [salesReps, selectedRepId, data.currentUser.id, data.currentUser.role]);
+
+  useEffect(() => {
+    if (!selectedAccountId && data.accounts[0]) {
+      setSelectedAccountId(data.accounts[0].id);
+    }
+  }, [data.accounts, selectedAccountId]);
+
+  useEffect(() => {
+    if (data.products.length > 0 && !data.products.some((p) => p.id === selProductId)) {
+      setSelProductId(data.products[0].id);
+      setSelFragrance(data.products[0].fragrances?.[0] || '');
+    }
+  }, [data.products, selProductId]);
+
+  const acquireFreshGPS = (): Promise<{ lat: number; lng: number }> => {
+    return new Promise((resolve, reject) => {
+      if (typeof navigator === 'undefined' || !navigator.geolocation) {
+        setGps({ lat: null, lng: null, status: 'GPS unavailable' });
+        reject(new Error('GPS location is not supported on this browser/device.'));
+        return;
+      }
+      setGps((prev) => ({ ...prev, status: 'Acquiring GPS...' }));
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const lat = Number(pos.coords.latitude.toFixed(6));
+          const lng = Number(pos.coords.longitude.toFixed(6));
+          setGps({ lat, lng, status: 'GPS Locked' });
+          resolve({ lat, lng });
+        },
+        (err) => {
+          const status =
+            err?.code === 1
+              ? 'Location permission off'
+              : err?.code === 3
+              ? 'GPS timeout — move outdoors'
+              : 'GPS signal unavailable';
+          setGps({ lat: null, lng: null, status });
+          reject(
+            new Error(
+              err?.code === 1
+                ? 'GPS location permission is blocked. Enable Location access in your browser/device settings to punch an order.'
+                : 'Unable to lock live GPS coordinates. Please turn on device Location/GPS and retry.'
+            )
+          );
+        },
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+      );
+    });
+  };
+
+  const captureGPS = () => {
+    acquireFreshGPS().catch(() => {
+      // Status already updated in state
+    });
+  };
+
+  useEffect(() => {
+    captureGPS();
+  }, []);
+
+  const zones = useMemo(() => {
+    const s = new Set<string>(['All']);
+    data.accounts.forEach((a) => s.add(a.zone));
+    return Array.from(s);
+  }, [data.accounts]);
+
+  const filteredAccounts = useMemo(() => {
+    return data.accounts.filter((a) => {
+      if (zoneFilter !== 'All' && a.zone !== zoneFilter) return false;
+      if (accountSearch.trim()) {
+        const q = accountSearch.toLowerCase();
+        return (
+          a.businessName.toLowerCase().includes(q) ||
+          a.zone.toLowerCase().includes(q) ||
+          a.phone.includes(q)
+        );
+      }
+      return true;
+    });
+  }, [data.accounts, zoneFilter, accountSearch]);
+
+  const activeAccount = useMemo(
+    () => data.accounts.find((a) => a.id === selectedAccountId) || data.accounts[0],
+    [data.accounts, selectedAccountId]
+  );
+  const activeTier: CustomerTier = activeAccount?.accountType || 'retailer';
+
+  // Auto-toggle repeat flag when selecting a known repeat customer
+  useEffect(() => {
+    if (activeAccount) {
+      setIsRepeatOrder(Boolean(activeAccount.isRepeatCustomer));
+    }
+  }, [activeAccount?.id]);
+
+  // Clear cart if party tier changes so rate locking stays 100% accurate
+  useEffect(() => {
+    setCart([]);
+  }, [activeTier]);
+
+  const selectedProduct = useMemo(
+    () => data.products.find((p) => p.id === selProductId) || data.products[0],
+    [data.products, selProductId]
+  );
+
+  const getTierPriceRecord = (productId: number, tier: CustomerTier) => {
+    return data.prices.find((pr) => pr.productId === productId && pr.tier === tier);
+  };
+
+  const getEffectiveRate = (productId: number, tier: CustomerTier, variant: 'default' | 'alt') => {
+    const rec = getTierPriceRecord(productId, tier);
+    const base = rec ? Number(rec.priceWithScheme) : 0;
+    // Latkan 20g (IDs 3 & 4) supports 24+6 (base) OR 30+1 scheme (+10 retailer/wholesaler, +15 distributor)
+    if ((productId === 3 || productId === 4) && variant === 'alt') {
+      if (tier === 'distributor') return base + 15;
+      return base + 10;
+    }
+    return base;
+  };
+
+  const getStockForProduct = (productId: number) =>
+    data.stockSummary.find((s) => s.productId === productId);
+
+  const handleAddToCart = () => {
+    if (!selectedProduct) return;
+    const rate = getEffectiveRate(selectedProduct.id, activeTier, selSchemeVariant);
+    const fragrance = selFragrance || selectedProduct.fragrances[0] || 'Standard';
+    const qty = Math.max(1, Math.floor(selQty || 1));
+    const schemeLabel =
+      (selectedProduct.id === 3 || selectedProduct.id === 4) && selSchemeVariant === 'alt'
+        ? '1 Outer = 30+1 (Zipper Free)'
+        : selectedProduct.schemeLabel || 'Standard';
+
+    setCart((prev) => {
+      const existingIdx = prev.findIndex(
+        (item) =>
+          item.productId === selectedProduct.id &&
+          item.fragrance === fragrance &&
+          item.schemeApplied === schemeLabel
+      );
+      if (existingIdx >= 0) {
+        return prev.map((item, idx) => {
+          if (idx !== existingIdx) return item;
+          const nextQty = item.qtyOuters + qty;
+          return {
+            ...item,
+            qtyOuters: nextQty,
+            lineTotal: item.appliedRate * nextQty,
+          };
+        });
+      }
+      return [
+        ...prev,
+        {
+          productId: selectedProduct.id,
+          productName: selectedProduct.productName,
+          fragrance,
+          qtyOuters: qty,
+          appliedRate: rate,
+          schemeApplied: schemeLabel,
+          lineTotal: rate * qty,
+        },
+      ];
+    });
+    setSelQty(1);
+  };
+
+  const updateCartItemQty = (index: number, delta: number) => {
+    setCart((prev) =>
+      prev
+        .map((item, idx) => {
+          if (idx !== index) return item;
+          const nextQty = item.qtyOuters + delta;
+          if (nextQty <= 0) return null;
+          return { ...item, qtyOuters: nextQty, lineTotal: item.appliedRate * nextQty };
+        })
+        .filter((x): x is CartItem => x !== null)
+    );
+  };
+
+  const cartTotal = cart.reduce((sum, i) => sum + i.lineTotal, 0);
+
+  const handleVisitPhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setCompressingPhoto(true);
+    try {
+      const compressed = await compressStorefrontPhoto(file, 800, 0.7);
+      setVisitPhoto(compressed);
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err?.message || 'Could not compress photo.' });
+    } finally {
+      setCompressingPhoto(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleFirstOutletPhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setCompressingPhoto(true);
+    try {
+      const compressed = await compressStorefrontPhoto(file, 800, 0.7);
+      setFirstOutletPhoto(compressed);
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err?.message || 'Could not compress photo.' });
+    } finally {
+      setCompressingPhoto(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (submitting || !activeAccount || !selectedRepId) return;
+    if (!isOnline) {
+      setFeedback({
+        type: 'error',
+        message: 'You are currently offline. Reconnect to 4G/Wi-Fi to submit this order.',
+      });
+      return;
+    }
+    if (outcome === 'Order Booked' && cart.length === 0) {
+      setFeedback({
+        type: 'error',
+        message: 'Add at least one SKU to the order cart before submitting.',
+      });
+      return;
+    }
+
+    setSubmitting(true);
+    setFeedback(null);
+    try {
+      let submitLat = gps.lat;
+      let submitLng = gps.lng;
+
+      if (outcome === 'Order Booked') {
+        const fresh = await acquireFreshGPS();
+        submitLat = fresh.lat;
+        submitLng = fresh.lng;
+      } else {
+        try {
+          const fresh = await acquireFreshGPS();
+          submitLat = fresh.lat;
+          submitLng = fresh.lng;
+        } catch {
+          // Non-order outcomes can still fall back to latest known GPS
+        }
+      }
+
+      await onSubmitOrder({
+        idempotencyKey,
+        orderDate: data.dateIST,
+        salesRepId: selectedRepId,
+        accountId: activeAccount.id,
+        visitOutcome: outcome,
+        isRepeatOrder,
+        paymentMode,
+        checkinLat: submitLat,
+        checkinLng: submitLng,
+        photoUrl: visitPhoto?.dataUrl || null,
+        remarks,
+        items: cart.map((c) => ({
+          productId: c.productId,
+          fragrance: c.fragrance,
+          qtyOuters: c.qtyOuters,
+          schemeApplied: c.schemeApplied,
+        })),
+      });
+
+      const receiptText =
+        outcome === 'Order Booked'
+          ? buildShopkeeperWhatsAppReceipt({
+              businessName: activeAccount.businessName,
+              tier: activeTier,
+              dateIST: data.dateIST,
+              paymentMode,
+              items: cart,
+              totalAmount: cartTotal,
+            })
+          : undefined;
+
+      setFeedback({
+        type: 'success',
+        message:
+          outcome === 'Order Booked'
+            ? `Order saved for ${activeAccount.businessName} (${formatINR(cartTotal)}) — stock reserved automatically.`
+            : `Visit outcome (${outcome}) logged for ${activeAccount.businessName}.`,
+        whatsappText: receiptText,
+        phone: activeAccount.phone,
+      });
+
+      setCart([]);
+      setRemarks('');
+      setVisitPhoto(null);
+      setCopiedReceipt(false);
+      setIdempotencyKey(
+        typeof crypto !== 'undefined' && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `ord-${Date.now()}-${Math.random().toString(36).slice(2)}`
+      );
+    } catch (err: any) {
+      setFeedback({
+        type: 'error',
+        message: err?.message || 'Failed to save visit. Safe to retry (idempotency protected).',
+      });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleReportingCheckin = async () => {
+    if (!selectedRepId || checkinBusy || isReadOnlyFieldView) return;
+    if (!isOnline) {
+      setFeedback({
+        type: 'error',
+        message: 'You are currently offline. Reconnect to 4G/Wi-Fi to record check-in.',
+      });
+      return;
+    }
+    setCheckinBusy(true);
+    setFeedback(null);
+    try {
+      const rep = salesReps.find((r) => r.id === selectedRepId);
+      await onBeatCheckin({
+        beatDate: data.dateIST,
+        salesRepId: selectedRepId,
+        zoneName: repBeatToday?.zoneName || rep?.assignedZone || 'Badnapur & Karmad',
+        checkinType: 'reporting',
+        lat: gps.lat,
+        lng: gps.lng,
+      });
+      setFeedback({
+        type: 'success',
+        message: '7:45 AM Office Reporting Point check-in recorded (Connaught Place).',
+      });
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err?.message || 'Could not record check-in.' });
+    } finally {
+      setCheckinBusy(false);
+    }
+  };
+
+  const handleFirstOutletCheckin = async () => {
+    if (!selectedRepId || !firstOutletPhoto || checkinBusy || isReadOnlyFieldView) return;
+    if (!isOnline) {
+      setFeedback({
+        type: 'error',
+        message: 'You are currently offline. Reconnect to 4G/Wi-Fi to upload check-in.',
+      });
+      return;
+    }
+    setCheckinBusy(true);
+    setFeedback(null);
+    try {
+      const rep = salesReps.find((r) => r.id === selectedRepId);
+      await onBeatCheckin({
+        beatDate: data.dateIST,
+        salesRepId: selectedRepId,
+        zoneName: repBeatToday?.zoneName || rep?.assignedZone || 'Badnapur & Karmad',
+        checkinType: 'first_outlet',
+        lat: gps.lat,
+        lng: gps.lng,
+        photoUrl: firstOutletPhoto.dataUrl,
+      });
+      setFirstOutletModal(false);
+      setFirstOutletPhoto(null);
+      setFeedback({
+        type: 'success',
+        message: '9:30 AM First Outlet check-in & compressed storefront photo saved.',
+      });
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err?.message || 'Could not save first outlet check-in.' });
+    } finally {
+      setCheckinBusy(false);
+    }
+  };
+
+  const handleAddShopSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newShop.businessName.trim() || !newShop.phone.trim() || addingShop || isReadOnlyFieldView) return;
+    if (!isOnline) {
+      setFeedback({
+        type: 'error',
+        message: 'You are currently offline. Reconnect to 4G/Wi-Fi to add a new outlet.',
+      });
+      return;
+    }
+    setAddingShop(true);
+    try {
+      const created = await onCreateAccount({
+        ...newShop,
+        latitude: gps.lat,
+        longitude: gps.lng,
+      });
+      setSelectedAccountId(created.id);
+      setShowAddShop(false);
+      setNewShop({
+        businessName: '',
+        contactPerson: '',
+        phone: '',
+        accountType: 'retailer',
+        zone: zoneFilter === 'All' ? 'Badnapur' : zoneFilter,
+        address: '',
+        potentialTier: 'High',
+      });
+      setFeedback({
+        type: 'success',
+        message: `New outlet "${created.businessName}" added and selected for order booking.`,
+      });
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err?.message || 'Could not add shop.' });
+    } finally {
+      setAddingShop(false);
+    }
+  };
+
+  // Live Target Bar KPIs for selected rep (or all today when Manager/Coordinator views)
+  const repOrders = useMemo(
+    () =>
+      activeRole === 'sales_rep'
+        ? data.orders.filter((o) => o.salesRepId === selectedRepId)
+        : data.orders,
+    [data.orders, activeRole, selectedRepId]
+  );
+  const visitedAccountIds = useMemo(
+    () => new Set(repOrders.map((o) => o.accountId)),
+    [repOrders]
+  );
+  const totalVisits = repOrders.length;
+  const bookedOrders = repOrders.filter((o) => o.visitOutcome === 'Order Booked');
+  const totalBooked = bookedOrders.length;
+  const repeatBooked = bookedOrders.filter((o) => o.isRepeatOrder).length;
+  const repeatPct = totalBooked > 0 ? Math.round((repeatBooked / totalBooked) * 100) : 0;
+  const newShopsToday = data.accounts.filter((a) =>
+    a.createdAt?.startsWith(data.dateIST)
+  ).length;
+
+  const repBeatToday = data.dailyBeats.find((b) => b.salesRepId === selectedRepId);
+  const targetVisits = isRepLocked
+    ? repBeatToday?.targetVisits || 45
+    : data.dailyBeats.reduce((s, b) => s + b.targetVisits, 0) || 45;
+  const targetConversions = isRepLocked
+    ? repBeatToday?.targetConversions || 25
+    : data.dailyBeats.reduce((s, b) => s + b.targetConversions, 0) || 25;
+  const targetNewShops = isRepLocked
+    ? repBeatToday?.targetNewShops || 10
+    : data.dailyBeats.reduce((s, b) => s + b.targetNewShops, 0) || 10;
+
+  const visibleLoggedOrders = useMemo(() => {
+    if (isRepLocked) {
+      return data.orders.filter((o) => o.salesRepId === selectedRepId);
+    }
+    if (logRepFilter !== 'All') {
+      return data.orders.filter((o) => o.salesRepId === logRepFilter);
+    }
+    return data.orders;
+  }, [data.orders, isRepLocked, selectedRepId, logRepFilter]);
+
+  return (
+    <div className="space-y-6">
+      {/* Live Target Progress Strip */}
+      <section className="bg-white border border-zinc-200 rounded-2xl p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-zinc-100">
+          <div>
+            <h2 className="font-display text-base font-semibold text-zinc-900">
+              Daily Field Targets
+            </h2>
+            <p className="text-xs text-zinc-500">
+              {repBeatToday ? `${repBeatToday.zoneName} Beat` : 'Active Market Route'} · IST {data.dateIST}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={captureGPS}
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-700 hover:text-zinc-900 px-3 py-1.5 rounded-lg border border-zinc-200 bg-zinc-50 cursor-pointer whitespace-nowrap"
+          >
+            <MapPin className="w-3.5 h-3.5 text-amber-700" />
+            <span className="font-mono-num">
+              {gps.lat !== null ? `${gps.lat}, ${gps.lng}` : gps.status}
+            </span>
+          </button>
+        </div>
+
+        <div className="mt-4 grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <div>
+            <div className="flex items-baseline justify-between">
+              <span className="text-xs text-zinc-500">Shop Visits</span>
+              <span className="font-mono-num text-sm font-semibold text-zinc-900">
+                {totalVisits} / {targetVisits}
+              </span>
+            </div>
+            <div className="mt-2 h-1.5 rounded-full bg-zinc-100 overflow-hidden">
+              <div
+                className="h-full bg-amber-700 rounded-full transition-all"
+                style={{ width: `${Math.min(100, (totalVisits / targetVisits) * 100)}%` }}
+              />
+            </div>
+          </div>
+
+          <div>
+            <div className="flex items-baseline justify-between">
+              <span className="text-xs text-zinc-500">Orders Booked</span>
+              <span className="font-mono-num text-sm font-semibold text-emerald-700">
+                {totalBooked} / {targetConversions}
+              </span>
+            </div>
+            <div className="mt-2 h-1.5 rounded-full bg-zinc-100 overflow-hidden">
+              <div
+                className="h-full bg-emerald-600 rounded-full transition-all"
+                style={{ width: `${Math.min(100, (totalBooked / targetConversions) * 100)}%` }}
+              />
+            </div>
+          </div>
+
+          <div>
+            <div className="flex items-baseline justify-between">
+              <span className="text-xs text-zinc-500">New Shops</span>
+              <span className="font-mono-num text-sm font-semibold text-zinc-900">
+                {newShopsToday} / {targetNewShops}
+              </span>
+            </div>
+            <div className="mt-2 h-1.5 rounded-full bg-zinc-100 overflow-hidden">
+              <div
+                className="h-full bg-zinc-800 rounded-full transition-all"
+                style={{ width: `${Math.min(100, (newShopsToday / targetNewShops) * 100)}%` }}
+              />
+            </div>
+          </div>
+
+          <div>
+            <div className="flex items-baseline justify-between">
+              <span className="text-xs text-zinc-500">Repeat Share</span>
+              <span
+                className={`font-mono-num text-sm font-semibold ${
+                  repeatPct >= 60 ? 'text-emerald-700' : 'text-amber-700'
+                }`}
+              >
+                {repeatPct}% <span className="text-xs font-normal text-zinc-400">(&gt;60%)</span>
+              </span>
+            </div>
+            <div className="mt-2 h-1.5 rounded-full bg-zinc-100 overflow-hidden">
+              <div
+                className={`h-full rounded-full transition-all ${
+                  repeatPct >= 60 ? 'bg-emerald-600' : 'bg-amber-600'
+                }`}
+                style={{ width: `${Math.min(100, repeatPct)}%` }}
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Geo-fenced Attendance Check-ins (Hidden for Read-Only Owner / Admin) */}
+        {isReadOnlyFieldView ? (
+          <div className="mt-5 pt-4 border-t border-zinc-100 rounded-xl bg-zinc-50 border px-4 py-3 flex items-center justify-between gap-3 text-xs text-zinc-700">
+            <span className="inline-flex items-center gap-2 font-medium">
+              <Eye className="w-4 h-4 text-amber-800 shrink-0" />
+              Read-Only Field Monitoring Mode ({activeRole === 'owner' ? 'Chairman / Owner' : 'Admin'}) — Field check-ins and order booking are disabled for this role.
+            </span>
+          </div>
+        ) : (
+          <div className="mt-5 pt-4 border-t border-zinc-100 grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="flex items-center justify-between gap-3 rounded-xl bg-zinc-50 border border-zinc-200/80 px-4 py-3">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-zinc-900">
+                  7:45 AM Office Reporting Point
+                </p>
+                <p className="text-xs text-zinc-500 truncate">
+                  {repBeatToday?.reportingCheckinAt
+                    ? `Checked in at ${formatTimeIST(repBeatToday.reportingCheckinAt)} · Connaught Place`
+                    : 'Connaught Place morning briefing attendance'}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={checkinBusy || !selectedRepId || Boolean(repBeatToday?.reportingCheckinAt)}
+                onClick={handleReportingCheckin}
+                className={`px-3.5 py-2 min-h-[40px] rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  repBeatToday?.reportingCheckinAt
+                    ? 'bg-emerald-50 text-emerald-800 border border-emerald-200 cursor-default'
+                    : 'bg-zinc-900 text-white hover:bg-zinc-800 disabled:opacity-50'
+                }`}
+              >
+                {repBeatToday?.reportingCheckinAt ? 'Checked In' : 'Check In Now'}
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 rounded-xl bg-zinc-50 border border-zinc-200/80 px-4 py-3">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-zinc-900">
+                  9:30 AM First Outlet + Storefront Photo
+                </p>
+                <p className="text-xs text-zinc-500 truncate">
+                  {repBeatToday?.firstOutletCheckinAt
+                    ? `Verified at ${formatTimeIST(repBeatToday.firstOutletCheckinAt)} · Photo logged`
+                    : 'Mandatory storefront photo (auto-compressed ~100KB)'}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={checkinBusy || !selectedRepId || Boolean(repBeatToday?.firstOutletCheckinAt)}
+                onClick={() => setFirstOutletModal(true)}
+                className={`px-3.5 py-2 min-h-[40px] rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  repBeatToday?.firstOutletCheckinAt
+                    ? 'bg-emerald-50 text-emerald-800 border border-emerald-200 cursor-default'
+                    : 'bg-amber-800 text-white hover:bg-amber-900 disabled:opacity-50'
+                }`}
+              >
+                {repBeatToday?.firstOutletCheckinAt ? 'Verified' : 'Capture Check-In'}
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {feedback && (
+        <div
+          className={`rounded-2xl border p-4 text-sm ${
+            feedback.type === 'success'
+              ? 'bg-emerald-50/70 border-emerald-200 text-emerald-950'
+              : 'bg-red-50 border-red-200 text-red-900'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="font-medium">{feedback.message}</p>
+            {feedback.whatsappText && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(feedback.whatsappText!);
+                    setCopiedReceipt(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-emerald-300 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 cursor-pointer"
+                >
+                  {copiedReceipt ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copiedReceipt ? 'Copied' : 'Copy WhatsApp Receipt'}
+                </button>
+                {feedback.phone && feedback.phone !== '0000000000' && (
+                  <a
+                    href={`https://wa.me/91${feedback.phone.replace(/\D/g, '').slice(-10)}?text=${encodeURIComponent(
+                      feedback.whatsappText
+                    )}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800"
+                  >
+                    Send on WhatsApp
+                  </a>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Main Workspace: Order Booking Form (hidden for read-only Owner/Admin) + Beat Sheet Directory */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {!isReadOnlyFieldView && (
+          <form
+            onSubmit={handleSubmit}
+            className="lg:col-span-7 bg-white border border-zinc-200 rounded-2xl p-5 sm:p-6 space-y-5"
+          >
+            <div className="flex items-center justify-between gap-3 pb-4 border-b border-zinc-100">
+              <div>
+                <h3 className="font-display text-lg font-semibold text-zinc-900">
+                  Shop Visit &amp; 3-Tier Order Booking
+                </h3>
+                <p className="text-xs text-zinc-500">
+                  Rates lock automatically to the outlet&apos;s tier on server and client.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAddShop(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-lg border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 text-xs font-semibold text-zinc-800 whitespace-nowrap cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                New Shop
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-zinc-600 mb-1.5">
+                  Sales Representative
+                </label>
+                {data.currentUser.role === 'sales_rep' ? (
+                  <div className="w-full min-h-[44px] border border-zinc-200 rounded-xl px-3 text-sm bg-zinc-100 text-zinc-800 flex items-center justify-between gap-2">
+                    <span className="truncate font-medium">
+                      {data.currentUser.fullName} —{' '}
+                      {repBeatToday?.zoneName
+                        ? `${repBeatToday.zoneName} (Today)`
+                        : data.currentUser.assignedZone || 'Field'}
+                    </span>
+                    <Lock className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                  </div>
+                ) : (
+                  <select
+                    value={selectedRepId}
+                    onChange={(e) => setSelectedRepId(e.target.value)}
+                    className="w-full min-h-[44px] border border-zinc-200 rounded-xl px-3 text-sm bg-zinc-50 text-zinc-900 focus:outline-none focus:ring-2 focus:ring-amber-700/20 focus:border-amber-700"
+                  >
+                    {salesReps.length === 0 ? (
+                      <option value="">No active field reps found</option>
+                    ) : (
+                      salesReps.map((r) => {
+                        const rBeat = data.dailyBeats.find((b) => b.salesRepId === r.id);
+                        const zoneLabel = rBeat?.zoneName
+                          ? `${rBeat.zoneName} (Today)`
+                          : r.assignedZone || 'All Zones';
+                        return (
+                          <option key={r.id} value={r.id}>
+                            {r.fullName} — {zoneLabel}
+                          </option>
+                        );
+                      })
+                    )}
+                  </select>
+                )}
+              </div>
+
+            <div>
+              <label className="block text-xs font-medium text-zinc-600 mb-1.5">
+                Select Outlet / Party
+              </label>
+              <select
+                value={selectedAccountId}
+                onChange={(e) => setSelectedAccountId(e.target.value)}
+                className="w-full min-h-[44px] border border-zinc-200 rounded-xl px-3 text-sm bg-zinc-50 text-zinc-900 focus:outline-none focus:ring-2 focus:ring-amber-700/20 focus:border-amber-700"
+              >
+                {data.accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.businessName} · {a.zone} ({a.accountType})
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {activeAccount && (
+            <div className="flex flex-wrap items-center justify-between gap-2 py-2.5 px-3.5 rounded-xl bg-amber-50/60 border border-amber-200/70 text-xs text-zinc-700">
+              <div className="flex flex-wrap items-center gap-2">
+                <span>
+                  Tier Locked: <strong className="text-amber-950 capitalize">{activeTier}</strong>
+                </span>
+                <span aria-hidden="true" className="text-zinc-400">·</span>
+                <span>Potential: {activeAccount.potentialTier || 'Standard'}</span>
+                <span aria-hidden="true" className="text-zinc-400">·</span>
+                <span>Zone: {activeAccount.zone}</span>
+              </div>
+              <span className="font-mono-num text-zinc-600">{activeAccount.phone}</span>
+            </div>
+          )}
+
+          {/* Visit Outcome Segmented Control */}
+          <div>
+            <label className="block text-xs font-medium text-zinc-600 mb-1.5">
+              Visit Outcome
+            </label>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 bg-zinc-100 rounded-xl">
+              {OUTCOMES.map((opt) => (
+                <button
+                  key={opt}
+                  type="button"
+                  onClick={() => setOutcome(opt)}
+                  className={`min-h-[40px] px-2.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                    outcome === opt
+                      ? 'bg-white text-zinc-900 shadow-xs'
+                      : 'text-zinc-600 hover:text-zinc-900'
+                  }`}
+                >
+                  {opt}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
+            <div>
+              <label className="block text-xs font-medium text-zinc-600 mb-1.5">
+                Payment Mode
+              </label>
+              <select
+                value={paymentMode}
+                onChange={(e) => setPaymentMode(e.target.value)}
+                className="w-full min-h-[44px] border border-zinc-200 rounded-xl px-3 text-sm bg-white text-zinc-900"
+              >
+                <option value="Cash">Cash on Delivery</option>
+                <option value="UPI">UPI / Instant Transfer</option>
+                <option value="7-Day Credit">7-Day Credit</option>
+              </select>
+            </div>
+
+            <label className="flex items-center gap-3 min-h-[44px] px-3.5 rounded-xl border border-zinc-200 bg-zinc-50/70 cursor-pointer mt-5 sm:mt-5">
+              <input
+                type="checkbox"
+                checked={isRepeatOrder}
+                onChange={(e) => setIsRepeatOrder(e.target.checked)}
+                className="w-4 h-4 accent-amber-800 rounded"
+              />
+              <span className="text-xs font-medium text-zinc-800">
+                Repeat Order (Counts toward &gt;60% KPI)
+              </span>
+            </label>
+          </div>
+
+          {/* 3-Tier Auto-Locked Product Cart */}
+          {outcome === 'Order Booked' && (
+            <div className="pt-4 border-t border-zinc-100 space-y-4">
+              <div className="flex items-center justify-between">
+                <h4 className="text-sm font-semibold text-zinc-900">
+                  Order Line Items
+                </h4>
+                <span className="text-xs text-zinc-500 capitalize">
+                  {activeTier} scheme rates active
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                <div className="sm:col-span-5">
+                  <label className="block text-xs text-zinc-500 mb-1">SKU</label>
+                  <select
+                    value={selProductId}
+                    onChange={(e) => {
+                      const pid = Number(e.target.value);
+                      setSelProductId(pid);
+                      setSelSchemeVariant('default');
+                      const prod = data.products.find((p) => p.id === pid);
+                      if (prod?.fragrances?.[0]) setSelFragrance(prod.fragrances[0]);
+                    }}
+                    className="w-full min-h-[44px] border border-zinc-200 rounded-xl px-3 text-sm bg-white"
+                  >
+                    {data.products.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.productName} ({formatINR(getEffectiveRate(p.id, activeTier, 'default'))})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="sm:col-span-4">
+                  <label className="block text-xs text-zinc-500 mb-1">Fragrance</label>
+                  <select
+                    value={selFragrance}
+                    onChange={(e) => setSelFragrance(e.target.value)}
+                    className="w-full min-h-[44px] border border-zinc-200 rounded-xl px-3 text-sm bg-white"
+                  >
+                    {(selectedProduct?.fragrances || []).map((f) => (
+                      <option key={f} value={f}>
+                        {f}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="sm:col-span-3">
+                  <label className="block text-xs text-zinc-500 mb-1">Outers</label>
+                  <div className="flex gap-2">
+                    <input
+                      type="number"
+                      min={1}
+                      max={500}
+                      value={selQty}
+                      onChange={(e) => setSelQty(Math.max(1, Number(e.target.value) || 1))}
+                      className="w-16 min-h-[44px] border border-zinc-200 rounded-xl px-2.5 text-sm font-mono-num text-center"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddToCart}
+                      className="flex-1 min-h-[44px] bg-amber-800 hover:bg-amber-900 text-white font-semibold text-xs rounded-xl px-3 transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      Add
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {selectedProduct && (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500">
+                  <span>
+                    MRP {formatINR(selectedProduct.mrp)} · {selectedProduct.weightLabel} ·{' '}
+                    {selectedProduct.schemeLabel || 'Standard'}
+                  </span>
+                  {(() => {
+                    const st = getStockForProduct(selectedProduct.id);
+                    if (!st) return null;
+                    return (
+                      <span
+                        className={`font-mono-num font-medium ${
+                          st.isLowStock ? 'text-red-700' : 'text-zinc-600'
+                        }`}
+                      >
+                        Available: {st.availableStock} outers{st.isLowStock ? ' (Low stock)' : ''}
+                      </span>
+                    );
+                  })()}
+                </div>
+              )}
+
+              {/* Latkan 20g Dual Scheme Selector (24+6 vs 30+1) */}
+              {(selProductId === 3 || selProductId === 4) && (
+                <div className="flex items-center gap-2 text-xs">
+                  <span className="text-zinc-600 font-medium">Latkan Scheme:</span>
+                  <button
+                    type="button"
+                    onClick={() => setSelSchemeVariant('default')}
+                    className={`px-3 py-1.5 rounded-lg border cursor-pointer ${
+                      selSchemeVariant === 'default'
+                        ? 'bg-zinc-900 text-white border-zinc-900'
+                        : 'bg-white text-zinc-700 border-zinc-200'
+                    }`}
+                  >
+                    24+6 Free ({formatINR(getEffectiveRate(selProductId, activeTier, 'default'))})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelSchemeVariant('alt')}
+                    className={`px-3 py-1.5 rounded-lg border cursor-pointer ${
+                      selSchemeVariant === 'alt'
+                        ? 'bg-zinc-900 text-white border-zinc-900'
+                        : 'bg-white text-zinc-700 border-zinc-200'
+                    }`}
+                  >
+                    30+1 Zipper ({formatINR(getEffectiveRate(selProductId, activeTier, 'alt'))})
+                  </button>
+                </div>
+              )}
+
+              {cart.length > 0 ? (
+                <div className="border-t border-zinc-200 pt-3 space-y-2.5">
+                  {cart.map((item, idx) => (
+                    <div
+                      key={`${item.productId}-${item.fragrance}-${idx}`}
+                      className="flex items-center justify-between gap-3 py-2 border-b border-zinc-100 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-semibold text-zinc-900 truncate">
+                          {item.productName} · {item.fragrance}
+                        </p>
+                        <p className="text-zinc-500 font-mono-num">
+                          {item.qtyOuters} outers × {formatINR(item.appliedRate)} · {item.schemeApplied}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <div className="inline-flex items-center border border-zinc-200 rounded-lg bg-zinc-50">
+                          <button
+                            type="button"
+                            onClick={() => updateCartItemQty(idx, -1)}
+                            className="p-1.5 text-zinc-600 hover:text-zinc-900 cursor-pointer"
+                            aria-label="Decrease quantity"
+                          >
+                            <Minus className="w-3 h-3" />
+                          </button>
+                          <span className="px-2 font-mono-num font-semibold text-zinc-900">
+                            {item.qtyOuters}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => updateCartItemQty(idx, 1)}
+                            className="p-1.5 text-zinc-600 hover:text-zinc-900 cursor-pointer"
+                            aria-label="Increase quantity"
+                          >
+                            <Plus className="w-3 h-3" />
+                          </button>
+                        </div>
+                        <span className="font-mono-num font-semibold text-sm text-zinc-900 min-w-[56px] text-right">
+                          {formatINR(item.lineTotal)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setCart((prev) => prev.filter((_, i) => i !== idx))}
+                          className="p-2 text-zinc-400 hover:text-red-600 cursor-pointer"
+                          aria-label="Remove item"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                  <div className="flex items-center justify-between pt-2">
+                    <span className="text-sm font-semibold text-zinc-700">Total Booking Value</span>
+                    <span className="font-mono-num text-xl font-bold text-amber-900">
+                      {formatINR(cartTotal)}
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-xl border border-dashed border-zinc-200 py-5 px-4 text-center text-xs text-zinc-500">
+                  Select a Bliss SKU above and tap <strong>Add</strong> to build this outlet&apos;s order.
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Compressed Storefront Photo & Remarks */}
+          <div className="pt-4 border-t border-zinc-100 grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
+            <div className="sm:col-span-7">
+              <input
+                type="text"
+                value={remarks}
+                onChange={(e) => setRemarks(e.target.value)}
+                placeholder="Shop remarks, follow-up notes, or stock feedback"
+                className="w-full min-h-[44px] border border-zinc-200 rounded-xl px-3.5 text-sm text-zinc-900 placeholder:text-zinc-400"
+              />
+            </div>
+
+            <div className="sm:col-span-5">
+              <label className="w-full min-h-[44px] px-3.5 rounded-xl border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 text-xs font-semibold text-zinc-700 flex items-center justify-center gap-2 cursor-pointer">
+                <Camera className="w-4 h-4 text-amber-800" />
+                <span>
+                  {compressingPhoto
+                    ? 'Compressing...'
+                    : visitPhoto
+                    ? `Photo Ready (${visitPhoto.compressedKB} KB)`
+                    : 'Attach Storefront Photo'}
+                </span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={handleVisitPhotoSelect}
+                  className="hidden"
+                />
+              </label>
+            </div>
+          </div>
+
+          {visitPhoto && (
+            <div className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-zinc-50 border border-zinc-200">
+              <div className="flex items-center gap-3 min-w-0">
+                <img
+                  src={visitPhoto.dataUrl}
+                  alt="Compressed storefront preview"
+                  className="w-12 h-12 rounded-lg object-cover border border-zinc-200"
+                />
+                <div className="text-xs text-zinc-600">
+                  <p className="font-medium text-zinc-900">Compressed JPEG Ready for 4G</p>
+                  <p className="font-mono-num">
+                    {visitPhoto.originalKB} KB → {visitPhoto.compressedKB} KB (800px max)
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setVisitPhoto(null)}
+                className="p-2 text-zinc-500 hover:text-zinc-900 cursor-pointer"
+                aria-label="Remove photo"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          {outcome === 'Order Booked' && (
+            <div
+              className={`rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs ${
+                gps.lat !== null && gps.lng !== null
+                  ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
+                  : 'bg-amber-50 border-amber-300 text-amber-950'
+              }`}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <MapPin className="w-4 h-4 shrink-0" />
+                <span>
+                  {gps.lat !== null && gps.lng !== null
+                    ? `GPS Locked (${gps.lat}, ${gps.lng}) — refreshed live when order punches`
+                    : `GPS Required to Punch Order (${gps.status}). Enable Location/GPS to continue.`}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={captureGPS}
+                className="px-2.5 py-1 rounded-lg bg-white border border-zinc-200 text-zinc-800 font-semibold hover:bg-zinc-50 cursor-pointer shrink-0"
+              >
+                {gps.lat !== null ? 'Refresh GPS' : 'Enable / Retry GPS'}
+              </button>
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={submitting || !selectedRepId || (outcome === 'Order Booked' && (gps.lat === null || gps.lng === null))}
+            className="w-full min-h-[48px] bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white font-semibold text-sm rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
+          >
+            <ShoppingBag className="w-4 h-4" />
+            <span>
+              {submitting
+                ? outcome === 'Order Booked'
+                  ? 'Locking GPS & Saving Order...'
+                  : 'Saving Check-In...'
+                : outcome === 'Order Booked'
+                ? gps.lat === null || gps.lng === null
+                  ? 'Enable GPS Location to Submit Order'
+                  : `Submit Order (${formatINR(cartTotal)})`
+                : `Log ${outcome}`}
+            </span>
+          </button>
+        </form>
+        )}
+
+        {/* Right Col: Offline-Cached Daily Beat Directory */}
+        <aside
+          className={`${
+            isReadOnlyFieldView ? 'lg:col-span-12' : 'lg:col-span-5'
+          } bg-white border border-zinc-200 rounded-2xl p-5 space-y-4`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h3 className="font-display text-base font-semibold text-zinc-900">
+                Assigned Beat Directory
+              </h3>
+              <p className="text-xs text-zinc-500">
+                {filteredAccounts.length} outlets cached for offline access
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-2.5">
+            <div className="relative">
+              <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={accountSearch}
+                onChange={(e) => setAccountSearch(e.target.value)}
+                placeholder="Search shop name, zone, or phone"
+                className="w-full min-h-[40px] pl-9 pr-3 border border-zinc-200 rounded-xl text-xs bg-zinc-50 focus:bg-white focus:outline-none focus:border-amber-700"
+              />
+            </div>
+
+            <div className="flex items-center gap-1 overflow-x-auto pb-1">
+              {zones.map((z) => (
+                <button
+                  key={z}
+                  type="button"
+                  onClick={() => setZoneFilter(z)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                    zoneFilter === z
+                      ? 'bg-zinc-900 text-white'
+                      : 'bg-zinc-100 text-zinc-600 hover:text-zinc-900'
+                  }`}
+                >
+                  {z}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="divide-y divide-zinc-100 max-h-[540px] overflow-y-auto pr-1">
+            {filteredAccounts.map((acc) => {
+              const visited = visitedAccountIds.has(acc.id);
+              const isSelected = acc.id === selectedAccountId;
+              return (
+                <div
+                  key={acc.id}
+                  onClick={() => setSelectedAccountId(acc.id)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') setSelectedAccountId(acc.id);
+                  }}
+                  className={`py-3 px-2.5 -mx-2.5 rounded-xl transition-colors cursor-pointer ${
+                    isSelected ? 'bg-amber-50/80' : 'hover:bg-zinc-50'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-zinc-900 truncate">
+                        {acc.businessName}
+                      </p>
+                      <p className="mt-0.5 text-xs text-zinc-500">
+                        <span className="capitalize">{acc.accountType}</span> · {acc.zone} ·{' '}
+                        {acc.potentialTier || 'Standard'}
+                      </p>
+                      {acc.address && (
+                        <p className="mt-0.5 text-xs text-zinc-400 truncate">{acc.address}</p>
+                      )}
+                    </div>
+                    <div className="flex flex-col items-end gap-1 shrink-0">
+                      <span
+                        className={`text-xs font-medium ${
+                          visited ? 'text-emerald-700' : 'text-zinc-400'
+                        }`}
+                      >
+                        {visited ? 'Visited' : 'Pending'}
+                      </span>
+                      {acc.phone && acc.phone !== '0000000000' && (
+                        <a
+                          href={`tel:${acc.phone}`}
+                          onClick={(e) => e.stopPropagation()}
+                          className="inline-flex items-center gap-1 text-xs font-mono-num text-amber-800 hover:underline"
+                        >
+                          <Phone className="w-3 h-3" />
+                          {acc.phone}
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+            {filteredAccounts.length === 0 && (
+              <p className="py-8 text-center text-xs text-zinc-500">
+                No outlets match your filter.
+              </p>
+            )}
+          </div>
+        </aside>
+      </div>
+
+      {/* Rep-Wise Check-In Times & Daily Field Logs */}
+      <section className="bg-white border border-zinc-200 rounded-2xl p-5 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="font-display text-base font-semibold text-zinc-900">
+              Field Rep Check-In Times &amp; Visit Logs ({data.dateIST})
+            </h3>
+            <p className="text-xs text-zinc-500">
+              Rep-wise 7:45 AM office reporting, 9:30 AM first outlet verification, and logged visit details
+            </p>
+          </div>
+          {!isRepLocked && (
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-zinc-500">Filter Rep:</span>
+              <select
+                value={logRepFilter}
+                onChange={(e) => setLogRepFilter(e.target.value)}
+                className="min-h-[36px] border border-zinc-200 rounded-lg px-2.5 text-xs bg-zinc-50 text-zinc-800"
+              >
+                <option value="All">All Field Reps ({salesReps.length})</option>
+                {salesReps.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.fullName}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
+
+        {/* Rep-Wise Attendance & Output Summary Table */}
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr className="border-b border-zinc-200 text-zinc-500">
+                <th className="py-2.5 pr-4 font-medium">Field Rep</th>
+                <th className="py-2.5 pr-4 font-medium">Beat Zone</th>
+                <th className="py-2.5 pr-4 font-medium">7:45 AM Check-In</th>
+                <th className="py-2.5 pr-4 font-medium">9:30 AM First Outlet</th>
+                <th className="py-2.5 pr-4 font-medium text-right">Visits / Booked</th>
+                <th className="py-2.5 font-medium text-right">Booking Value</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-zinc-100">
+              {(isRepLocked
+                ? salesReps.filter((r) => r.id === selectedRepId)
+                : salesReps
+              ).map((rep) => {
+                const beat = data.dailyBeats.find((b) => b.salesRepId === rep.id);
+                const rOrders = data.orders.filter((o) => o.salesRepId === rep.id);
+                const rBooked = rOrders.filter((o) => o.visitOutcome === 'Order Booked');
+                const rRevenue = rBooked.reduce((s, o) => s + Number(o.totalAmount || 0), 0);
+                const isFiltered = logRepFilter === rep.id;
+                return (
+                  <tr
+                    key={rep.id}
+                    onClick={() => {
+                      if (!isRepLocked) setLogRepFilter(isFiltered ? 'All' : rep.id);
+                    }}
+                    className={`transition-colors ${
+                      !isRepLocked ? 'cursor-pointer hover:bg-zinc-50/80' : ''
+                    } ${isFiltered ? 'bg-amber-50/70' : ''}`}
+                  >
+                    <td className="py-3 pr-4 font-semibold text-zinc-900">
+                      {rep.fullName}
+                    </td>
+                    <td className="py-3 pr-4 text-zinc-600">
+                      {beat?.zoneName || rep.assignedZone || 'Unassigned'}
+                    </td>
+                    <td className="py-3 pr-4 font-mono-num">
+                      {beat?.reportingCheckinAt ? (
+                        <div className="flex flex-col">
+                          <span className="text-emerald-700 font-medium">
+                            {formatTimeIST(beat.reportingCheckinAt)}
+                          </span>
+                          {beat.reportingLat !== null && beat.reportingLng !== null && (
+                            <span className="text-[11px] text-zinc-400">
+                              {beat.reportingLat.toFixed(3)}, {beat.reportingLng.toFixed(3)}
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-zinc-400">Not checked in</span>
+                      )}
+                    </td>
+                    <td className="py-3 pr-4">
+                      {beat?.firstOutletCheckinAt ? (
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono-num text-emerald-700 font-medium">
+                            {formatTimeIST(beat.firstOutletCheckinAt)}
+                          </span>
+                          {beat.firstOutletPhotoUrl && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setInspectPhoto(beat.firstOutletPhotoUrl);
+                              }}
+                              className="text-amber-800 underline cursor-pointer"
+                            >
+                              Photo
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-zinc-400">Pending</span>
+                      )}
+                    </td>
+                    <td className="py-3 pr-4 text-right font-mono-num text-zinc-700">
+                      {rOrders.length} / <span className="text-emerald-700 font-semibold">{rBooked.length}</span>
+                    </td>
+                    <td className="py-3 text-right font-mono-num font-semibold text-zinc-900">
+                      {formatINR(rRevenue)}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Detailed Visit & Order Logs */}
+        <div className="pt-3 border-t border-zinc-100 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <h4 className="text-xs font-semibold text-zinc-700 uppercase tracking-wide">
+              Logged Shop Visits ({visibleLoggedOrders.length})
+            </h4>
+            {logRepFilter !== 'All' && !isRepLocked && (
+              <button
+                type="button"
+                onClick={() => setLogRepFilter('All')}
+                className="text-xs text-amber-800 underline cursor-pointer"
+              >
+                Show all reps
+              </button>
+            )}
+          </div>
+
+          {visibleLoggedOrders.length === 0 ? (
+            <p className="py-6 text-center text-xs text-zinc-500 border border-dashed border-zinc-200 rounded-xl">
+              No visits logged for this selection on {data.dateIST}.
+            </p>
+          ) : (
+            <div className="divide-y divide-zinc-100">
+              {visibleLoggedOrders.map((o) => {
+                const isExpanded = expandedOrderId === o.id;
+                const hasDetails = o.items.length > 0 || Boolean(o.remarks);
+                return (
+                  <div key={o.id} className="py-3 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono-num text-zinc-500">
+                            {formatTimeIST(o.createdAt)}
+                          </span>
+                          <span className="font-semibold text-zinc-900">{o.accountName}</span>
+                          <span className="text-zinc-500 capitalize">
+                            ({o.accountZone} · {o.accountType})
+                          </span>
+                          {!isRepLocked && (
+                            <span className="text-zinc-600">· {o.repName}</span>
+                          )}
+                        </div>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-2 text-zinc-500">
+                          <span
+                            className={`font-semibold ${
+                              o.visitOutcome === 'Order Booked'
+                                ? 'text-emerald-700'
+                                : o.visitOutcome === 'Follow-up Needed'
+                                ? 'text-amber-700'
+                                : 'text-zinc-600'
+                            }`}
+                          >
+                            {o.visitOutcome}
+                          </span>
+                          <span>· {o.paymentMode}</span>
+                          <span>· {o.dispatchStatus}</span>
+                          {o.checkinLat !== null && o.checkinLng !== null && (
+                            <span className="font-mono-num inline-flex items-center gap-0.5">
+                              · <MapPin className="w-3 h-3 text-amber-700" />
+                              {o.checkinLat.toFixed(3)}, {o.checkinLng.toFixed(3)}
+                            </span>
+                          )}
+                          {o.photoUrl && (
+                            <button
+                              type="button"
+                              onClick={() => setInspectPhoto(o.photoUrl)}
+                              className="text-amber-800 underline cursor-pointer"
+                            >
+                              View Photo
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-3 shrink-0">
+                        <span className="font-mono-num font-bold text-sm text-zinc-900">
+                          {formatINR(o.totalAmount)}
+                        </span>
+                        {hasDetails && (
+                          <button
+                            type="button"
+                            onClick={() => setExpandedOrderId(isExpanded ? null : o.id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-200 text-xs font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                          >
+                            {isExpanded ? (
+                              <>
+                                Hide <ChevronUp className="w-3.5 h-3.5" />
+                              </>
+                            ) : (
+                              <>
+                                Details <ChevronDown className="w-3.5 h-3.5" />
+                              </>
+                            )}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {isExpanded && (
+                      <div className="ml-0 sm:ml-4 p-3 rounded-xl bg-zinc-50 border border-zinc-200/80 space-y-2 text-xs">
+                        {o.items.length > 0 && (
+                          <div className="space-y-1">
+                            {o.items.map((it) => (
+                              <div
+                                key={it.id}
+                                className="flex items-center justify-between gap-2 text-zinc-700"
+                              >
+                                <span>
+                                  {it.productName} ({it.fragrance}) ·{' '}
+                                  <span className="font-mono-num">
+                                    {it.qtyOuters} × {formatINR(it.appliedRate)}
+                                  </span>{' '}
+                                  [{it.schemeApplied || 'Standard'}]
+                                </span>
+                                <span className="font-mono-num font-semibold text-zinc-900">
+                                  {formatINR(it.lineTotal)}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        {o.remarks && (
+                          <p className="text-zinc-600 pt-1 border-t border-zinc-200/60">
+                            <strong>Remarks:</strong> {o.remarks}
+                          </p>
+                        )}
+                        {o.visitOutcome === 'Order Booked' && o.items.length > 0 && (
+                          <div className="pt-1 flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const receipt = buildShopkeeperWhatsAppReceipt({
+                                  businessName: o.accountName,
+                                  tier: o.accountType,
+                                  dateIST: o.orderDate,
+                                  paymentMode: o.paymentMode,
+                                  items: o.items.map((it) => ({
+                                    productId: it.productId,
+                                    productName: it.productName || `SKU #${it.productId}`,
+                                    fragrance: it.fragrance,
+                                    qtyOuters: it.qtyOuters,
+                                    appliedRate: Number(it.appliedRate),
+                                    schemeApplied: it.schemeApplied || 'Standard',
+                                    lineTotal: Number(it.lineTotal),
+                                  })),
+                                  totalAmount: Number(o.totalAmount),
+                                });
+                                navigator.clipboard.writeText(receipt);
+                                setFeedback({
+                                  type: 'success',
+                                  message: `Copied WhatsApp receipt for ${o.accountName}.`,
+                                });
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-zinc-200 text-xs font-medium text-zinc-800 hover:bg-zinc-100 cursor-pointer"
+                            >
+                              <Copy className="w-3 h-3" />
+                              Copy WhatsApp Receipt
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </section>
+
+      {inspectPhoto && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+          onClick={() => setInspectPhoto(null)}
+        >
+          <div
+            className="bg-white rounded-2xl p-3 max-w-lg w-full space-y-2"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-1">
+              <span className="text-xs font-semibold text-zinc-700">Storefront Verification Photo</span>
+              <button
+                type="button"
+                onClick={() => setInspectPhoto(null)}
+                className="p-1 text-zinc-500 hover:text-zinc-900 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <img
+              src={inspectPhoto}
+              alt="Storefront verification"
+              className="w-full max-h-[70vh] object-contain rounded-xl"
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Modal: 9:30 AM First Outlet Mandatory Photo Check-in */}
+      {firstOutletModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md bg-white rounded-2xl border border-zinc-200 p-6 space-y-4 shadow-xl">
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-lg font-bold text-zinc-900">
+                9:30 AM First Outlet Check-In
+              </h3>
+              <button
+                type="button"
+                onClick={() => setFirstOutletModal(false)}
+                className="p-1.5 text-zinc-500 hover:bg-zinc-100 rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-zinc-600 leading-relaxed">
+              Capture the storefront of your first market outlet. The image is automatically
+              compressed to 800px / 70% JPEG (~100KB) for rural 4G upload.
+            </p>
+
+            <label className="block w-full border-2 border-dashed border-zinc-300 hover:border-amber-700 rounded-xl p-6 text-center cursor-pointer transition-colors">
+              <Camera className="w-6 h-6 mx-auto text-amber-800" />
+              <p className="mt-2 text-xs font-semibold text-zinc-800">
+                {compressingPhoto
+                  ? 'Compressing image...'
+                  : firstOutletPhoto
+                  ? `Compressed: ${firstOutletPhoto.originalKB} KB → ${firstOutletPhoto.compressedKB} KB`
+                  : 'Tap to Open Camera / Choose Storefront Photo'}
+              </p>
+              <input
+                type="file"
+                accept="image/*"
+                capture="environment"
+                onChange={handleFirstOutletPhotoSelect}
+                className="hidden"
+              />
+            </label>
+
+            {firstOutletPhoto && (
+              <img
+                src={firstOutletPhoto.dataUrl}
+                alt="First outlet storefront"
+                className="w-full h-44 object-cover rounded-xl border border-zinc-200"
+              />
+            )}
+
+            <div className="flex gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setFirstOutletModal(false)}
+                className="flex-1 min-h-[44px] rounded-xl border border-zinc-200 text-xs font-semibold text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!firstOutletPhoto || checkinBusy}
+                onClick={handleFirstOutletCheckin}
+                className="flex-1 min-h-[44px] rounded-xl bg-amber-800 hover:bg-amber-900 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+              >
+                {checkinBusy ? 'Saving...' : 'Confirm Check-In'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Onboard New Shop Account */}
+      {showAddShop && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
+          <form
+            onSubmit={handleAddShopSubmit}
+            className="w-full max-w-md bg-white rounded-2xl border border-zinc-200 p-6 space-y-4 shadow-xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-lg font-bold text-zinc-900">
+                Onboard New Outlet / Party
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowAddShop(false)}
+                className="p-1.5 text-zinc-500 hover:bg-zinc-100 rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <input
+                required
+                value={newShop.businessName}
+                onChange={(e) => setNewShop({ ...newShop, businessName: e.target.value })}
+                placeholder="Shop / Agency Name *"
+                className="w-full min-h-[44px] border border-zinc-200 rounded-xl px-3.5 text-sm"
+              />
+              <div className="grid grid-cols-2 gap-3">
+                <input
+                  value={newShop.contactPerson}
+                  onChange={(e) => setNewShop({ ...newShop, contactPerson: e.target.value })}
+                  placeholder="Contact Person"
+                  className="w-full min-h-[44px] border border-zinc-200 rounded-xl px-3.5 text-sm"
+                />
+                <input
+                  required
+                  value={newShop.phone}
+                  onChange={(e) => setNewShop({ ...newShop, phone: e.target.value })}
+                  placeholder="Mobile / WhatsApp *"
+                  className="w-full min-h-[44px] border border-zinc-200 rounded-xl px-3.5 text-sm"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <select
+                  value={newShop.accountType}
+                  onChange={(e) =>
+                    setNewShop({ ...newShop, accountType: e.target.value as CustomerTier })
+                  }
+                  className="w-full min-h-[44px] border border-zinc-200 rounded-xl px-3 text-sm bg-white"
+                >
+                  <option value="retailer">Retailer Tier</option>
+                  <option value="wholesaler">Wholesaler Tier</option>
+                  <option value="distributor">Distributor Tier</option>
+                </select>
+                <select
+                  value={newShop.potentialTier}
+                  onChange={(e) => setNewShop({ ...newShop, potentialTier: e.target.value })}
+                  className="w-full min-h-[44px] border border-zinc-200 rounded-xl px-3 text-sm bg-white"
+                >
+                  <option value="Very High">Very High Potential</option>
+                  <option value="High">High Potential</option>
+                  <option value="Medium High">Medium High Potential</option>
+                  <option value="Standard">Standard Potential</option>
+                </select>
+              </div>
+              <input
+                required
+                value={newShop.zone}
+                onChange={(e) => setNewShop({ ...newShop, zone: e.target.value })}
+                placeholder="Market Zone (e.g. Badnapur, Karmad, Dadhadi) *"
+                className="w-full min-h-[44px] border border-zinc-200 rounded-xl px-3.5 text-sm"
+              />
+              <input
+                value={newShop.address}
+                onChange={(e) => setNewShop({ ...newShop, address: e.target.value })}
+                placeholder="Landmark / Full Address"
+                className="w-full min-h-[44px] border border-zinc-200 rounded-xl px-3.5 text-sm"
+              />
+            </div>
+
+            <div className="flex gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowAddShop(false)}
+                className="flex-1 min-h-[44px] rounded-xl border border-zinc-200 text-xs font-semibold text-zinc-700 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={addingShop}
+                className="flex-1 min-h-[44px] rounded-xl bg-amber-800 hover:bg-amber-900 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+              >
+                {addingShop ? 'Saving...' : 'Save Outlet'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+};

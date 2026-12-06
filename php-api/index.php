@@ -1,0 +1,1586 @@
+<?php
+/**
+ * Bliss Premium Agarbatti CRM - PHP + MariaDB API Router
+ * Local DB-backed authentication (no external APIs / no Google OAuth).
+ */
+declare(strict_types=1);
+
+date_default_timezone_set('Asia/Kolkata');
+
+header('Content-Type: application/json; charset=utf-8');
+header('X-Content-Type-Options: nosniff');
+
+if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
+    http_response_code(204);
+    exit;
+}
+
+const VALID_ROLES = ['superadmin', 'admin', 'owner', 'marketing_coordinator', 'sales_manager', 'sales_rep', 'production', 'delivery'];
+const VALID_OUTCOMES = ['Order Booked', 'No Order', 'Shop Closed', 'Follow-up Needed'];
+const VALID_TIERS = ['retailer', 'wholesaler', 'distributor'];
+const VALID_STAGES = ['New Lead', 'Contacted', 'Sample Sent', 'Negotiation', 'Converted', 'Lost'];
+const VALID_DISPATCH = ['Pending', 'Dispatched', 'Delivered', 'Cancelled'];
+const VALID_MOVEMENTS = ['IN_PRODUCTION', 'RESERVED_ORDER', 'OUT_DISPATCH', 'SAMPLE_ISSUED'];
+const DATE_RE = '/^\d{4}-\d{2}-\d{2}$/';
+const UUID_RE = '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i';
+const SAFE_JPEG_DATA_URL_RE = '/^data:image\/jpeg;base64,[A-Za-z0-9+\/=]+$/';
+
+function json_response(int $status, array $payload): never
+{
+    http_response_code($status);
+    echo json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    exit;
+}
+
+function get_config(): array
+{
+    static $config = null;
+    if ($config !== null) {
+        return $config;
+    }
+    $path = __DIR__ . '/config.php';
+    if (!file_exists($path)) {
+        json_response(500, ['error' => 'Server configuration file missing.']);
+    }
+    $config = require $path;
+    return $config;
+}
+
+function get_pdo(): PDO
+{
+    static $pdo = null;
+    if ($pdo !== null) {
+        return $pdo;
+    }
+    $cfg = get_config();
+    $dsn = sprintf(
+        'mysql:host=%s;port=%s;dbname=%s;charset=utf8mb4',
+        $cfg['db_host'],
+        $cfg['db_port'],
+        $cfg['db_name']
+    );
+    $pdo = new PDO($dsn, $cfg['db_user'], $cfg['db_pass'], [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        PDO::ATTR_EMULATE_PREPARES => false,
+    ]);
+    $pdo->exec("SET time_zone = '+05:30'");
+    $pdo->exec("SET NAMES utf8mb4");
+    return $pdo;
+}
+
+function today_ist(): string
+{
+    return (new DateTimeImmutable('now', new DateTimeZone('Asia/Kolkata')))->format('Y-m-d');
+}
+
+function iso_ist(?string $dt): ?string
+{
+    if ($dt === null || $dt === '') {
+        return null;
+    }
+    $parsed = DateTimeImmutable::createFromFormat('Y-m-d H:i:s', $dt, new DateTimeZone('Asia/Kolkata'));
+    if ($parsed instanceof DateTimeImmutable) {
+        return $parsed->format('Y-m-d\TH:i:sP');
+    }
+    try {
+        return (new DateTimeImmutable($dt, new DateTimeZone('Asia/Kolkata')))->format('Y-m-d\TH:i:sP');
+    } catch (Throwable) {
+        return $dt;
+    }
+}
+
+function uuidv4(): string
+{
+    $data = random_bytes(16);
+    $data[6] = chr((ord($data[6]) & 0x0f) | 0x40);
+    $data[8] = chr((ord($data[8]) & 0x3f) | 0x80);
+    return vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($data), 4));
+}
+
+function read_json_body(): array
+{
+    $raw = file_get_contents('php://input');
+    if ($raw === false || trim($raw) === '') {
+        return [];
+    }
+    $decoded = json_decode($raw, true);
+    if (!is_array($decoded)) {
+        json_response(400, ['error' => 'Invalid JSON request body.']);
+    }
+    return $decoded;
+}
+
+function get_bearer_token(): ?string
+{
+    $candidates = [
+        $_SERVER['HTTP_AUTHORIZATION'] ?? null,
+        $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? null,
+    ];
+    if (function_exists('apache_request_headers')) {
+        $headers = apache_request_headers();
+        if (is_array($headers)) {
+            foreach ($headers as $k => $v) {
+                if (strcasecmp((string)$k, 'Authorization') === 0) {
+                    $candidates[] = $v;
+                }
+            }
+        }
+    }
+    foreach ($candidates as $header) {
+        if (is_string($header) && preg_match('/^\s*Bearer\s+(.+)\s*$/i', $header, $m)) {
+            $tok = trim($m[1]);
+            if ($tok !== '') {
+                return $tok;
+            }
+        }
+    }
+    return null;
+}
+
+function format_user(array $u): array
+{
+    return [
+        'id' => (string)$u['id'],
+        'uid' => null,
+        'email' => $u['email'] !== null ? (string)$u['email'] : null,
+        'fullName' => (string)$u['full_name'],
+        'phone' => (string)$u['phone'],
+        'role' => (string)$u['role'],
+        'assignedZone' => $u['assigned_zone'] !== null ? (string)$u['assigned_zone'] : null,
+        'isActive' => (bool)$u['is_active'],
+    ];
+}
+
+function require_auth(PDO $pdo): array
+{
+    $token = get_bearer_token();
+    if ($token === null) {
+        json_response(401, ['error' => 'Authentication required. Please sign in.']);
+    }
+    $tokenHash = hash('sha256', $token);
+    $stmt = $pdo->prepare(
+        'SELECT u.*
+         FROM auth_sessions s
+         INNER JOIN users u ON u.id = s.user_id
+         WHERE s.token_hash = :hash
+           AND s.expires_at > NOW()
+           AND u.is_active = 1
+         LIMIT 1'
+    );
+    $stmt->execute([':hash' => $tokenHash]);
+    $user = $stmt->fetch();
+    if (!$user) {
+        json_response(401, ['error' => 'Invalid or expired session. Please sign in again.']);
+    }
+    return $user;
+}
+
+function require_roles(array $user, array $allowedRoles): void
+{
+    if (!in_array((string)$user['role'], $allowedRoles, true)) {
+        json_response(403, ['error' => 'You do not have permission for this action.']);
+    }
+}
+
+function validate_photo_url(mixed $photoUrl): ?string
+{
+    if (!$photoUrl) {
+        return null;
+    }
+    if (!is_string($photoUrl)) {
+        json_response(400, ['error' => 'Invalid photo payload.']);
+    }
+    if (strlen($photoUrl) > 360000) {
+        json_response(400, ['error' => 'Compressed photo exceeds maximum allowed size (250KB).']);
+    }
+    if (!preg_match(SAFE_JPEG_DATA_URL_RE, $photoUrl)) {
+        json_response(400, ['error' => 'Storefront photo must be a valid compressed JPEG image.']);
+    }
+    return $photoUrl;
+}
+
+function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): array
+{
+    $usersRows = $pdo->query('SELECT * FROM users ORDER BY full_name ASC')->fetchAll();
+    $productsRows = $pdo->query(
+        "SELECT * FROM products
+         ORDER BY CASE product_name
+           WHEN 'MIX 20g OUTER' THEN 1
+           WHEN 'Mixed 115 gm Zipper' THEN 2
+           ELSE 100
+         END ASC, id ASC"
+    )->fetchAll();
+    $pricesRows = $pdo->query('SELECT * FROM product_prices ORDER BY product_id ASC, id ASC')->fetchAll();
+    $accountsRows = $pdo->query('SELECT * FROM accounts ORDER BY business_name ASC')->fetchAll();
+
+    $ordersStmt = $pdo->prepare('SELECT * FROM orders WHERE order_date = :d ORDER BY created_at DESC');
+    $ordersStmt->execute([':d' => $dateIST]);
+    $dayOrders = $ordersStmt->fetchAll();
+
+    $pendingOrdersStmt = $pdo->query(
+        "SELECT * FROM orders
+         WHERE visit_outcome = 'Order Booked' AND dispatch_status = 'Pending'
+         ORDER BY order_date ASC, created_at ASC"
+    );
+    $pendingDispatchRows = $pendingOrdersStmt->fetchAll();
+
+    $deliveryOrdersStmt = $pdo->prepare(
+        "SELECT * FROM orders
+         WHERE visit_outcome = 'Order Booked'
+           AND (order_date = :d OR dispatch_status IN ('Pending', 'Dispatched'))
+         ORDER BY order_date DESC, created_at DESC"
+    );
+    $deliveryOrdersStmt->execute([':d' => $dateIST]);
+    $deliveryOrdersRows = $deliveryOrdersStmt->fetchAll();
+
+    $allCombinedOrders = [];
+    foreach ($dayOrders as $o) {
+        $allCombinedOrders[$o['id']] = $o;
+    }
+    foreach ($pendingDispatchRows as $o) {
+        $allCombinedOrders[$o['id']] = $o;
+    }
+    foreach ($deliveryOrdersRows as $o) {
+        $allCombinedOrders[$o['id']] = $o;
+    }
+
+    $orderItemsRows = [];
+    if (count($allCombinedOrders) > 0) {
+        $orderIds = array_keys($allCombinedOrders);
+        $placeholders = implode(',', array_fill(0, count($orderIds), '?'));
+        $itemsStmt = $pdo->prepare("SELECT * FROM order_items WHERE order_id IN ($placeholders) ORDER BY id DESC");
+        $itemsStmt->execute($orderIds);
+        $orderItemsRows = $itemsStmt->fetchAll();
+    }
+
+    $leadsRows = $pdo->query('SELECT * FROM leads ORDER BY created_at DESC')->fetchAll();
+    $surveysRows = $pdo->query('SELECT * FROM competitor_surveys ORDER BY created_at DESC')->fetchAll();
+
+    $beatsStmt = $pdo->prepare('SELECT * FROM daily_beats WHERE beat_date = :d ORDER BY id ASC');
+    $beatsStmt->execute([':d' => $dateIST]);
+    $dayBeats = $beatsStmt->fetchAll();
+
+    $ledgerRows = $pdo->query('SELECT * FROM inventory_ledger ORDER BY created_at DESC, id DESC')->fetchAll();
+    $rawMatRows = $pdo->query('SELECT * FROM raw_materials ORDER BY id ASC')->fetchAll();
+    $batchRows = $pdo->query('SELECT * FROM production_batches ORDER BY created_at DESC, id DESC LIMIT 50')->fetchAll();
+
+    $userMap = [];
+    $formattedUsers = [];
+    foreach ($usersRows as $u) {
+        $userMap[$u['id']] = $u;
+        $formattedUsers[] = format_user($u);
+    }
+
+    $productMap = [];
+    $formattedProducts = [];
+    foreach ($productsRows as $p) {
+        $productMap[(int)$p['id']] = $p;
+        $frags = json_decode((string)$p['fragrances'], true);
+        if (!is_array($frags)) {
+            $frags = [];
+        }
+        $formattedProducts[] = [
+            'id' => (int)$p['id'],
+            'category' => (string)$p['category'],
+            'productName' => (string)$p['product_name'],
+            'weightLabel' => (string)$p['weight_label'],
+            'stickCount' => $p['stick_count'] !== null ? (string)$p['stick_count'] : null,
+            'fragrances' => array_values($frags),
+            'mrp' => (string)$p['mrp'],
+            'schemeLabel' => $p['scheme_label'] !== null ? (string)$p['scheme_label'] : null,
+            'outerPaidQty' => (int)$p['outer_paid_qty'],
+            'outerFreeQty' => (int)$p['outer_free_qty'],
+            'minStockOuters' => (int)$p['min_stock_outers'],
+            'isActive' => (bool)$p['is_active'],
+        ];
+    }
+
+    $formattedPrices = array_map(static fn(array $pr): array => [
+        'id' => (int)$pr['id'],
+        'productId' => (int)$pr['product_id'],
+        'tier' => (string)$pr['tier'],
+        'priceWithScheme' => (string)$pr['price_with_scheme'],
+        'priceWithoutScheme' => $pr['price_without_scheme'] !== null ? (string)$pr['price_without_scheme'] : null,
+        'notes' => $pr['notes'] !== null ? (string)$pr['notes'] : null,
+    ], $pricesRows);
+
+    $accountMap = [];
+    $formattedAccounts = [];
+    foreach ($accountsRows as $a) {
+        $accountMap[$a['id']] = $a;
+        $formattedAccounts[] = [
+            'id' => (string)$a['id'],
+            'businessName' => (string)$a['business_name'],
+            'contactPerson' => $a['contact_person'] !== null ? (string)$a['contact_person'] : null,
+            'phone' => (string)$a['phone'],
+            'accountType' => (string)$a['account_type'],
+            'zone' => (string)$a['zone'],
+            'address' => $a['address'] !== null ? (string)$a['address'] : null,
+            'potentialTier' => $a['potential_tier'] !== null ? (string)$a['potential_tier'] : null,
+            'latitude' => $a['latitude'] !== null ? (float)$a['latitude'] : null,
+            'longitude' => $a['longitude'] !== null ? (float)$a['longitude'] : null,
+            'isRepeatCustomer' => (bool)$a['is_repeat_customer'],
+            'createdAt' => iso_ist((string)$a['created_at']) ?? '',
+        ];
+    }
+
+    $itemsByOrder = [];
+    foreach ($orderItemsRows as $it) {
+        $pid = (int)$it['product_id'];
+        $itemsByOrder[$it['order_id']][] = [
+            'id' => (int)$it['id'],
+            'orderId' => (string)$it['order_id'],
+            'productId' => $pid,
+            'productName' => $productMap[$pid]['product_name'] ?? "SKU #$pid",
+            'fragrance' => (string)$it['fragrance'],
+            'qtyOuters' => (int)$it['qty_outers'],
+            'appliedRate' => (string)$it['applied_rate'],
+            'schemeApplied' => $it['scheme_applied'] !== null ? (string)$it['scheme_applied'] : null,
+            'lineTotal' => (string)$it['line_total'],
+        ];
+    }
+
+    $formatOrderRow = static function (array $o) use ($accountMap, $userMap, $itemsByOrder): array {
+        $acc = $accountMap[$o['account_id']] ?? null;
+        $rep = $userMap[$o['sales_rep_id']] ?? null;
+        return [
+            'id' => (string)$o['id'],
+            'orderDate' => (string)$o['order_date'],
+            'salesRepId' => (string)$o['sales_rep_id'],
+            'accountId' => (string)$o['account_id'],
+            'visitOutcome' => (string)$o['visit_outcome'],
+            'isRepeatOrder' => (bool)$o['is_repeat_order'],
+            'totalAmount' => (string)$o['total_amount'],
+            'paymentMode' => (string)$o['payment_mode'],
+            'dispatchStatus' => (string)$o['dispatch_status'],
+            'checkinLat' => $o['checkin_lat'] !== null ? (float)$o['checkin_lat'] : null,
+            'checkinLng' => $o['checkin_lng'] !== null ? (float)$o['checkin_lng'] : null,
+            'photoUrl' => $o['photo_url'] !== null ? (string)$o['photo_url'] : null,
+            'remarks' => $o['remarks'] !== null ? (string)$o['remarks'] : null,
+            'createdAt' => iso_ist((string)$o['created_at']) ?? '',
+            'accountName' => $acc ? (string)$acc['business_name'] : 'Unknown Outlet',
+            'accountContactPerson' => ($acc && $acc['contact_person'] !== null) ? (string)$acc['contact_person'] : null,
+            'accountZone' => $acc ? (string)$acc['zone'] : '—',
+            'accountAddress' => ($acc && $acc['address'] !== null) ? (string)$acc['address'] : null,
+            'accountType' => $acc ? (string)$acc['account_type'] : 'retailer',
+            'accountPhone' => $acc ? (string)$acc['phone'] : '',
+            'accountLat' => ($acc && $acc['latitude'] !== null) ? (float)$acc['latitude'] : null,
+            'accountLng' => ($acc && $acc['longitude'] !== null) ? (float)$acc['longitude'] : null,
+            'repName' => $rep ? (string)$rep['full_name'] : 'Unknown Rep',
+            'items' => $itemsByOrder[$o['id']] ?? [],
+        ];
+    };
+
+    $formattedOrders = array_map($formatOrderRow, $dayOrders);
+    $formattedPendingDispatchOrders = array_map($formatOrderRow, $pendingDispatchRows);
+    $formattedDeliveryOrders = array_map($formatOrderRow, $deliveryOrdersRows);
+
+    $ledgerByProduct = [];
+    foreach ($ledgerRows as $m) {
+        $ledgerByProduct[(int)$m['product_id']][] = $m;
+    }
+
+    $stockSummary = [];
+    foreach ($productsRows as $p) {
+        $pid = (int)$p['id'];
+        $inProduction = 0;
+        $reserved = 0;
+        $dispatched = 0;
+        $sampleIssued = 0;
+        foreach ($ledgerByProduct[$pid] ?? [] as $m) {
+            $qty = (int)$m['qty_outers'];
+            match ($m['movement_type']) {
+                'IN_PRODUCTION' => $inProduction += $qty,
+                'RESERVED_ORDER' => $reserved += $qty,
+                'OUT_DISPATCH' => $dispatched += $qty,
+                'SAMPLE_ISSUED' => $sampleIssued += $qty,
+                default => null,
+            };
+        }
+        $physicalStock = $inProduction - $dispatched - $sampleIssued;
+        $availableStock = $physicalStock - $reserved;
+        $minStock = (int)$p['min_stock_outers'];
+        $stockSummary[] = [
+            'productId' => $pid,
+            'productName' => (string)$p['product_name'],
+            'category' => (string)$p['category'],
+            'weightLabel' => (string)$p['weight_label'],
+            'minStockOuters' => $minStock,
+            'inProduction' => $inProduction,
+            'reserved' => $reserved,
+            'dispatched' => $dispatched,
+            'sampleIssued' => $sampleIssued,
+            'physicalStock' => $physicalStock,
+            'availableStock' => $availableStock,
+            'isLowStock' => $availableStock < $minStock,
+        ];
+    }
+
+    $formattedLedger = array_map(static function (array $m) use ($productMap): array {
+        $pid = (int)$m['product_id'];
+        return [
+            'id' => (int)$m['id'],
+            'productId' => $pid,
+            'productName' => $productMap[$pid]['product_name'] ?? "SKU #$pid",
+            'fragrance' => (string)$m['fragrance'],
+            'movementType' => (string)$m['movement_type'],
+            'qtyOuters' => (int)$m['qty_outers'],
+            'referenceNote' => $m['reference_note'] !== null ? (string)$m['reference_note'] : null,
+            'createdAt' => iso_ist((string)$m['created_at']) ?? '',
+        ];
+    }, array_slice($ledgerRows, 0, 60));
+
+    $formattedLeads = array_map(static fn(array $l): array => [
+        'id' => (string)$l['id'],
+        'businessName' => (string)$l['business_name'],
+        'contactPerson' => $l['contact_person'] !== null ? (string)$l['contact_person'] : null,
+        'phone' => (string)$l['phone'],
+        'cityZone' => (string)$l['city_zone'],
+        'leadType' => (string)$l['lead_type'],
+        'source' => (string)$l['source'],
+        'stage' => (string)$l['stage'],
+        'nextFollowupDate' => $l['next_followup_date'] !== null ? (string)$l['next_followup_date'] : null,
+        'competitorNotes' => $l['competitor_notes'] !== null ? (string)$l['competitor_notes'] : null,
+        'createdAt' => iso_ist((string)$l['created_at']) ?? '',
+    ], $leadsRows);
+
+    $formattedSurveys = array_map(static fn(array $s): array => [
+        'id' => (int)$s['id'],
+        'zone' => (string)$s['zone'],
+        'competitorBrand' => (string)$s['competitor_brand'],
+        'packSize' => (string)$s['pack_size'],
+        'price' => (string)$s['price'],
+        'scheme' => $s['scheme'] !== null ? (string)$s['scheme'] : null,
+        'notes' => $s['notes'] !== null ? (string)$s['notes'] : null,
+        'createdAt' => iso_ist((string)$s['created_at']) ?? '',
+    ], $surveysRows);
+
+    $formattedBeats = array_map(static function (array $b) use ($userMap): array {
+        $rep = $userMap[$b['sales_rep_id']] ?? null;
+        return [
+            'id' => (int)$b['id'],
+            'beatDate' => (string)$b['beat_date'],
+            'salesRepId' => (string)$b['sales_rep_id'],
+            'repName' => $rep ? (string)$rep['full_name'] : 'Sales Rep',
+            'repPhone' => $rep ? (string)$rep['phone'] : '',
+            'zoneName' => (string)$b['zone_name'],
+            'targetVisits' => (int)$b['target_visits'],
+            'targetConversions' => (int)$b['target_conversions'],
+            'targetNewShops' => (int)$b['target_new_shops'],
+            'reportingCheckinAt' => iso_ist($b['reporting_checkin_at'] !== null ? (string)$b['reporting_checkin_at'] : null),
+            'reportingLat' => $b['reporting_lat'] !== null ? (float)$b['reporting_lat'] : null,
+            'reportingLng' => $b['reporting_lng'] !== null ? (float)$b['reporting_lng'] : null,
+            'firstOutletCheckinAt' => iso_ist($b['first_outlet_checkin_at'] !== null ? (string)$b['first_outlet_checkin_at'] : null),
+            'firstOutletPhotoUrl' => $b['first_outlet_photo_url'] !== null ? (string)$b['first_outlet_photo_url'] : null,
+            'status' => (string)$b['status'],
+        ];
+    }, $dayBeats);
+
+    $formattedRawMaterials = array_map(static fn(array $r): array => [
+        'id' => (int)$r['id'],
+        'materialName' => (string)$r['material_name'],
+        'unit' => (string)$r['unit'],
+        'currentStock' => (string)$r['current_stock'],
+        'minReorderLevel' => (string)$r['min_reorder_level'],
+    ], $rawMatRows);
+
+    $formattedBatches = array_map(static function (array $b) use ($productMap, $userMap): array {
+        $pid = (int)$b['product_id'];
+        $logger = $b['logged_by'] ? ($userMap[$b['logged_by']] ?? null) : null;
+        return [
+            'id' => (int)$b['id'],
+            'batchDate' => (string)$b['batch_date'],
+            'productId' => $pid,
+            'productName' => $productMap[$pid]['product_name'] ?? "SKU #$pid",
+            'fragrance' => (string)$b['fragrance'],
+            'outersProduced' => (int)$b['outers_produced'],
+            'wastageQty' => $b['wastage_qty'] !== null ? (string)$b['wastage_qty'] : null,
+            'wastageNotes' => $b['wastage_notes'] !== null ? (string)$b['wastage_notes'] : null,
+            'rawMaterialConsumed' => $b['raw_material_consumed'] !== null ? (string)$b['raw_material_consumed'] : null,
+            'loggedByName' => $logger ? (string)$logger['full_name'] : 'Factory',
+            'createdAt' => iso_ist((string)$b['created_at']) ?? '',
+        ];
+    }, $batchRows);
+
+    return [
+        'currentUser' => format_user($currentUser),
+        'dateIST' => $dateIST,
+        'users' => $formattedUsers,
+        'products' => $formattedProducts,
+        'prices' => $formattedPrices,
+        'accounts' => $formattedAccounts,
+        'orders' => $formattedOrders,
+        'pendingDispatchOrders' => $formattedPendingDispatchOrders,
+        'deliveryOrders' => $formattedDeliveryOrders,
+        'leads' => $formattedLeads,
+        'competitorSurveys' => $formattedSurveys,
+        'dailyBeats' => $formattedBeats,
+        'stockSummary' => $stockSummary,
+        'inventoryLedger' => $formattedLedger,
+        'rawMaterials' => $formattedRawMaterials,
+        'productionBatches' => $formattedBatches,
+    ];
+}
+
+// Parse route relative to /api
+$method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
+$uriPath = (string)parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
+$route = preg_replace('#^/api/?#', '/', $uriPath);
+if ($route === '') {
+    $route = '/';
+}
+
+try {
+    $pdo = get_pdo();
+
+    // GET /api/health
+    if ($method === 'GET' && $route === '/health') {
+        $pdo->query('SELECT 1');
+        json_response(200, [
+            'ok' => true,
+            'status' => 'healthy',
+            'database' => 'connected',
+            'dateIST' => today_ist(),
+        ]);
+    }
+
+    // POST /api/auth/login
+    if ($method === 'POST' && $route === '/auth/login') {
+        $body = read_json_body();
+        $identifier = trim((string)($body['identifier'] ?? $body['email'] ?? $body['phone'] ?? ''));
+        $password = (string)($body['password'] ?? '');
+
+        if ($identifier === '' || $password === '') {
+            json_response(400, ['error' => 'Email or phone number and password are required.']);
+        }
+
+        $stmt = $pdo->prepare(
+            'SELECT * FROM users
+             WHERE is_active = 1 AND (LOWER(email) = LOWER(:ident_email) OR phone = :ident_phone)
+             LIMIT 1'
+        );
+        $stmt->execute([
+            ':ident_email' => $identifier,
+            ':ident_phone' => $identifier,
+        ]);
+        $user = $stmt->fetch();
+
+        if (!$user || !password_verify($password, (string)$user['password_hash'])) {
+            json_response(401, ['error' => 'Invalid email/phone or password.']);
+        }
+
+        // Purge expired sessions opportunistically
+        $pdo->exec('DELETE FROM auth_sessions WHERE expires_at <= NOW()');
+
+        $token = bin2hex(random_bytes(32));
+        $tokenHash = hash('sha256', $token);
+        $ttlDays = (int)(get_config()['session_ttl_days'] ?? 14);
+
+        $ins = $pdo->prepare(
+            'INSERT INTO auth_sessions (token_hash, user_id, expires_at)
+             VALUES (:hash, :uid, DATE_ADD(NOW(), INTERVAL :days DAY))'
+        );
+        $ins->bindValue(':hash', $tokenHash, PDO::PARAM_STR);
+        $ins->bindValue(':uid', $user['id'], PDO::PARAM_STR);
+        $ins->bindValue(':days', $ttlDays, PDO::PARAM_INT);
+        $ins->execute();
+
+        json_response(200, [
+            'token' => $token,
+            'user' => format_user($user),
+        ]);
+    }
+
+    // POST /api/auth/logout
+    if ($method === 'POST' && $route === '/auth/logout') {
+        $token = get_bearer_token();
+        if ($token !== null) {
+            $del = $pdo->prepare('DELETE FROM auth_sessions WHERE token_hash = :hash');
+            $del->execute([':hash' => hash('sha256', $token)]);
+        }
+        json_response(200, ['ok' => true]);
+    }
+
+    // GET /api/auth/me
+    if ($method === 'GET' && $route === '/auth/me') {
+        $user = require_auth($pdo);
+        json_response(200, ['user' => format_user($user)]);
+    }
+
+    // POST /api/auth/change-password
+    if ($method === 'POST' && $route === '/auth/change-password') {
+        $user = require_auth($pdo);
+        $body = read_json_body();
+        $currentPassword = (string)($body['currentPassword'] ?? '');
+        $newPassword = (string)($body['newPassword'] ?? '');
+        if ($currentPassword === '' || strlen($newPassword) < 6) {
+            json_response(400, ['error' => 'Current password and a new password (min 6 chars) are required.']);
+        }
+        if (!password_verify($currentPassword, (string)$user['password_hash'])) {
+            json_response(400, ['error' => 'Current password is incorrect.']);
+        }
+        $upd = $pdo->prepare('UPDATE users SET password_hash = :hash WHERE id = :id');
+        $upd->execute([
+            ':hash' => password_hash($newPassword, PASSWORD_DEFAULT),
+            ':id' => $user['id'],
+        ]);
+        // Revoke all other sessions for this user while keeping the active session
+        $currentToken = get_bearer_token();
+        if ($currentToken !== null) {
+            $delSess = $pdo->prepare('DELETE FROM auth_sessions WHERE user_id = :uid AND token_hash <> :hash');
+            $delSess->execute([':uid' => $user['id'], ':hash' => hash('sha256', $currentToken)]);
+        }
+        json_response(200, ['ok' => true]);
+    }
+
+    // GET /api/bootstrap
+    if ($method === 'GET' && $route === '/bootstrap') {
+        $user = require_auth($pdo);
+        $reqDate = (string)($_GET['date'] ?? today_ist());
+        $dateIST = preg_match(DATE_RE, $reqDate) ? $reqDate : today_ist();
+        json_response(200, get_bootstrap_data($pdo, $user, $dateIST));
+    }
+
+    // POST /api/orders
+    if ($method === 'POST' && $route === '/orders') {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'sales_manager', 'sales_rep']);
+
+        $body = read_json_body();
+        $idempotencyKey = isset($body['idempotencyKey']) && is_string($body['idempotencyKey'])
+            ? substr(trim($body['idempotencyKey']), 0, 100)
+            : null;
+        if ($idempotencyKey === '') {
+            $idempotencyKey = null;
+        }
+        $salesRepId = $user['role'] === 'sales_rep'
+            ? (string)$user['id']
+            : (string)($body['salesRepId'] ?? '');
+        $accountId = (string)($body['accountId'] ?? '');
+        $visitOutcome = (string)($body['visitOutcome'] ?? '');
+        $items = is_array($body['items'] ?? null) ? $body['items'] : [];
+
+        if (!preg_match(UUID_RE, $salesRepId)) {
+            json_response(400, ['error' => 'Valid sales representative is required.']);
+        }
+        $repCheck = $pdo->prepare('SELECT id FROM users WHERE id = :id AND is_active = 1 LIMIT 1');
+        $repCheck->execute([':id' => $salesRepId]);
+        if (!$repCheck->fetch()) {
+            json_response(400, ['error' => 'Selected sales representative is inactive or not found.']);
+        }
+        if (!preg_match(UUID_RE, $accountId)) {
+            json_response(400, ['error' => 'Valid outlet/party is required.']);
+        }
+        if (!in_array($visitOutcome, VALID_OUTCOMES, true)) {
+            json_response(400, ['error' => 'Invalid visit outcome.']);
+        }
+        if ($visitOutcome === 'Order Booked' && count($items) === 0) {
+            json_response(400, ['error' => 'Add at least one SKU to the order cart before submitting.']);
+        }
+
+        if ($idempotencyKey !== null) {
+            $dupStmt = $pdo->prepare('SELECT * FROM orders WHERE idempotency_key = :k LIMIT 1');
+            $dupStmt->execute([':k' => $idempotencyKey]);
+            $existingOrder = $dupStmt->fetch();
+            if ($existingOrder) {
+                json_response(200, ['order' => $existingOrder, 'deduplicated' => true]);
+            }
+        }
+
+        $safePhoto = validate_photo_url($body['photoUrl'] ?? null);
+        $rawDate = $body['orderDate'] ?? null;
+        $orderDate = (is_string($rawDate) && preg_match(DATE_RE, $rawDate)) ? $rawDate : today_ist();
+
+        $accStmt = $pdo->prepare('SELECT * FROM accounts WHERE id = :id LIMIT 1');
+        $accStmt->execute([':id' => $accountId]);
+        $account = $accStmt->fetch();
+        if (!$account) {
+            json_response(400, ['error' => 'Selected outlet account was not found.']);
+        }
+
+        $tier = (string)$account['account_type'];
+        $allPrices = $pdo->query('SELECT * FROM product_prices')->fetchAll();
+        $allProducts = $pdo->query('SELECT * FROM products')->fetchAll();
+        $productMap = [];
+        foreach ($allProducts as $p) {
+            $productMap[(int)$p['id']] = $p;
+        }
+
+        $computedTotal = 0.0;
+        $validatedItems = [];
+        if ($visitOutcome === 'Order Booked') {
+            foreach ($items as $rawItem) {
+                if (!is_array($rawItem)) {
+                    continue;
+                }
+                $pid = (int)($rawItem['productId'] ?? 0);
+                if (!isset($productMap[$pid])) {
+                    continue;
+                }
+                $prod = $productMap[$pid];
+                $baseRate = (float)$prod['mrp'];
+                foreach ($allPrices as $pr) {
+                    if ((int)$pr['product_id'] === $pid && (string)$pr['tier'] === $tier) {
+                        $baseRate = (float)$pr['price_with_scheme'];
+                        break;
+                    }
+                }
+                $schemeApplied = isset($rawItem['schemeApplied']) && is_string($rawItem['schemeApplied'])
+                    ? $rawItem['schemeApplied']
+                    : ((string)($prod['scheme_label'] ?? 'Standard'));
+
+                $isLatkanAlt = ($pid === 3 || $pid === 4) && str_contains($schemeApplied, '30+1');
+                $rate = $isLatkanAlt ? $baseRate + ($tier === 'distributor' ? 15.0 : 10.0) : $baseRate;
+                $qty = max(1, (int)($rawItem['qtyOuters'] ?? 1));
+                $lineTotal = $rate * $qty;
+                $computedTotal += $lineTotal;
+
+                $frags = json_decode((string)$prod['fragrances'], true);
+                $defaultFrag = is_array($frags) && isset($frags[0]) ? (string)$frags[0] : 'Standard';
+                $fragrance = trim((string)($rawItem['fragrance'] ?? '')) ?: $defaultFrag;
+
+                $validatedItems[] = [
+                    'product_id' => $pid,
+                    'fragrance' => $fragrance,
+                    'qty_outers' => $qty,
+                    'applied_rate' => number_format($rate, 2, '.', ''),
+                    'scheme_applied' => $schemeApplied,
+                    'line_total' => number_format($lineTotal, 2, '.', ''),
+                ];
+            }
+        }
+
+        $orderId = uuidv4();
+        $isRepeat = !empty($body['isRepeatOrder']) ? 1 : 0;
+        $paymentMode = is_string($body['paymentMode'] ?? null) ? substr($body['paymentMode'], 0, 40) : 'Cash';
+        $dispatchStatus = $visitOutcome === 'Order Booked' ? 'Pending' : 'Cancelled';
+        $checkinLat = isset($body['checkinLat']) && is_numeric($body['checkinLat']) ? (float)$body['checkinLat'] : null;
+        $checkinLng = isset($body['checkinLng']) && is_numeric($body['checkinLng']) ? (float)$body['checkinLng'] : null;
+        if ($visitOutcome === 'Order Booked') {
+            if (
+                $checkinLat === null ||
+                $checkinLng === null ||
+                !is_finite($checkinLat) ||
+                !is_finite($checkinLng) ||
+                $checkinLat < -90.0 ||
+                $checkinLat > 90.0 ||
+                $checkinLng < -180.0 ||
+                $checkinLng > 180.0 ||
+                ($checkinLat == 0.0 && $checkinLng == 0.0)
+            ) {
+                json_response(400, ['error' => 'Live GPS coordinates are required to punch an order. Please enable GPS location and try again.']);
+            }
+        }
+        $remarks = isset($body['remarks']) && is_string($body['remarks']) ? substr(trim($body['remarks']), 0, 500) : null;
+        if ($remarks === '') {
+            $remarks = null;
+        }
+
+        $pdo->beginTransaction();
+        try {
+            $insOrder = $pdo->prepare(
+                'INSERT INTO orders (id, idempotency_key, order_date, sales_rep_id, account_id, visit_outcome, is_repeat_order, total_amount, payment_mode, dispatch_status, checkin_lat, checkin_lng, photo_url, remarks)
+                 VALUES (:id, :idem, :odate, :rep, :acc, :outcome, :repeat_ord, :total, :pay, :disp, :lat, :lng, :photo, :remarks)'
+            );
+            $insOrder->execute([
+                ':id' => $orderId,
+                ':idem' => $idempotencyKey,
+                ':odate' => $orderDate,
+                ':rep' => $salesRepId,
+                ':acc' => $accountId,
+                ':outcome' => $visitOutcome,
+                ':repeat_ord' => $isRepeat,
+                ':total' => number_format($computedTotal, 2, '.', ''),
+                ':pay' => $paymentMode,
+                ':disp' => $dispatchStatus,
+                ':lat' => $checkinLat,
+                ':lng' => $checkinLng,
+                ':photo' => $safePhoto,
+                ':remarks' => $remarks,
+            ]);
+
+            if ($visitOutcome === 'Order Booked' && count($validatedItems) > 0) {
+                $insItem = $pdo->prepare(
+                    'INSERT INTO order_items (order_id, product_id, fragrance, qty_outers, applied_rate, scheme_applied, line_total)
+                     VALUES (:oid, :pid, :frag, :qty, :rate, :scheme, :total)'
+                );
+                $insLedger = $pdo->prepare(
+                    'INSERT INTO inventory_ledger (product_id, fragrance, movement_type, qty_outers, reference_note)
+                     VALUES (:pid, :frag, "RESERVED_ORDER", :qty, :note)'
+                );
+                $shortId = substr($orderId, 0, 8);
+                foreach ($validatedItems as $it) {
+                    $insItem->execute([
+                        ':oid' => $orderId,
+                        ':pid' => $it['product_id'],
+                        ':frag' => $it['fragrance'],
+                        ':qty' => $it['qty_outers'],
+                        ':rate' => $it['applied_rate'],
+                        ':scheme' => $it['scheme_applied'],
+                        ':total' => $it['line_total'],
+                    ]);
+                    $insLedger->execute([
+                        ':pid' => $it['product_id'],
+                        ':frag' => $it['fragrance'],
+                        ':qty' => $it['qty_outers'],
+                        ':note' => "Reserved for {$account['business_name']} (Order $shortId)",
+                    ]);
+                }
+
+                if ($isRepeat === 1 && !(bool)$account['is_repeat_customer']) {
+                    $updAcc = $pdo->prepare('UPDATE accounts SET is_repeat_customer = 1 WHERE id = :id');
+                    $updAcc->execute([':id' => $accountId]);
+                }
+            }
+            $pdo->commit();
+        } catch (Throwable $e) {
+            $pdo->rollBack();
+            throw $e;
+        }
+
+        $fetchStmt = $pdo->prepare('SELECT * FROM orders WHERE id = :id');
+        $fetchStmt->execute([':id' => $orderId]);
+        json_response(201, ['order' => $fetchStmt->fetch(), 'deduplicated' => false]);
+    }
+
+    // PATCH /api/orders/:id/dispatch
+    if ($method === 'PATCH' && preg_match('#^/orders/([^/]+)/dispatch$#', $route, $m)) {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin', 'admin', 'marketing_coordinator', 'sales_manager', 'production', 'delivery']);
+
+        $orderId = $m[1];
+        $body = read_json_body();
+        $dispatchStatus = (string)($body['dispatchStatus'] ?? '');
+        if (!preg_match(UUID_RE, $orderId) || !in_array($dispatchStatus, VALID_DISPATCH, true)) {
+            json_response(400, ['error' => 'Invalid order ID or dispatch status.']);
+        }
+        if ($user['role'] === 'delivery' && $dispatchStatus === 'Cancelled') {
+            json_response(403, ['error' => 'Delivery staff cannot cancel orders.']);
+        }
+
+        $pdo->beginTransaction();
+        try {
+            $sel = $pdo->prepare('SELECT * FROM orders WHERE id = :id LIMIT 1');
+            $sel->execute([':id' => $orderId]);
+            $existing = $sel->fetch();
+            if (!$existing) {
+                $pdo->rollBack();
+                json_response(404, ['error' => 'Order not found.']);
+            }
+            if ($existing['dispatch_status'] === 'Cancelled' && $dispatchStatus !== 'Cancelled') {
+                $pdo->rollBack();
+                json_response(400, ['error' => 'Cancelled orders cannot be dispatched or delivered.']);
+            }
+
+            $upd = $pdo->prepare('UPDATE orders SET dispatch_status = :status WHERE id = :id');
+            $upd->execute([':status' => $dispatchStatus, ':id' => $orderId]);
+
+            if ($existing['dispatch_status'] === 'Pending' && in_array($dispatchStatus, ['Dispatched', 'Delivered', 'Cancelled'], true)) {
+                $itemsStmt = $pdo->prepare('SELECT * FROM order_items WHERE order_id = :oid');
+                $itemsStmt->execute([':oid' => $orderId]);
+                $items = $itemsStmt->fetchAll();
+                $shortId = substr($orderId, 0, 8);
+                $insLedger = $pdo->prepare(
+                    'INSERT INTO inventory_ledger (product_id, fragrance, movement_type, qty_outers, reference_note)
+                     VALUES (:pid, :frag, :mtype, :qty, :note)'
+                );
+                foreach ($items as $it) {
+                    if ($dispatchStatus === 'Dispatched' || $dispatchStatus === 'Delivered') {
+                        $insLedger->execute([
+                            ':pid' => $it['product_id'],
+                            ':frag' => $it['fragrance'],
+                            ':mtype' => 'RESERVED_ORDER',
+                            ':qty' => -(int)$it['qty_outers'],
+                            ':note' => "Released reservation on {$dispatchStatus} (Order $shortId)",
+                        ]);
+                        $insLedger->execute([
+                            ':pid' => $it['product_id'],
+                            ':frag' => $it['fragrance'],
+                            ':mtype' => 'OUT_DISPATCH',
+                            ':qty' => (int)$it['qty_outers'],
+                            ':note' => "Warehouse {$dispatchStatus} order $shortId",
+                        ]);
+                    } else {
+                        $insLedger->execute([
+                            ':pid' => $it['product_id'],
+                            ':frag' => $it['fragrance'],
+                            ':mtype' => 'RESERVED_ORDER',
+                            ':qty' => -(int)$it['qty_outers'],
+                            ':note' => "Released reservation on cancellation (Order $shortId)",
+                        ]);
+                    }
+                }
+            }
+            $pdo->commit();
+        } catch (Throwable $e) {
+            $pdo->rollBack();
+            throw $e;
+        }
+
+        $sel = $pdo->prepare('SELECT * FROM orders WHERE id = :id');
+        $sel->execute([':id' => $orderId]);
+        json_response(200, $sel->fetch() ?: []);
+    }
+
+    // POST /api/accounts
+    if ($method === 'POST' && $route === '/accounts') {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'sales_manager', 'sales_rep']);
+
+        $body = read_json_body();
+        $businessName = trim((string)($body['businessName'] ?? ''));
+        $phone = trim((string)($body['phone'] ?? ''));
+        $accountType = (string)($body['accountType'] ?? '');
+        $zone = trim((string)($body['zone'] ?? ''));
+
+        if ($businessName === '') {
+            json_response(400, ['error' => 'Shop / business name is required.']);
+        }
+        if ($phone === '') {
+            json_response(400, ['error' => 'Phone number is required.']);
+        }
+        if (!in_array($accountType, VALID_TIERS, true)) {
+            json_response(400, ['error' => 'Account tier must be retailer, wholesaler, or distributor.']);
+        }
+        if ($zone === '') {
+            json_response(400, ['error' => 'Market zone is required.']);
+        }
+
+        $id = uuidv4();
+        $contact = isset($body['contactPerson']) && is_string($body['contactPerson']) ? trim($body['contactPerson']) : null;
+        $address = isset($body['address']) && is_string($body['address']) ? trim($body['address']) : null;
+        $potential = isset($body['potentialTier']) && is_string($body['potentialTier']) ? trim($body['potentialTier']) : 'High';
+        $lat = isset($body['latitude']) && is_numeric($body['latitude']) ? (float)$body['latitude'] : null;
+        $lng = isset($body['longitude']) && is_numeric($body['longitude']) ? (float)$body['longitude'] : null;
+
+        $ins = $pdo->prepare(
+            'INSERT INTO accounts (id, business_name, contact_person, phone, account_type, zone, address, potential_tier, latitude, longitude, is_repeat_customer)
+             VALUES (:id, :name, :contact, :phone, :type, :zone, :address, :potential, :lat, :lng, 0)'
+        );
+        $ins->execute([
+            ':id' => $id,
+            ':name' => $businessName,
+            ':contact' => $contact !== '' ? $contact : null,
+            ':phone' => $phone,
+            ':type' => $accountType,
+            ':zone' => $zone,
+            ':address' => $address !== '' ? $address : null,
+            ':potential' => $potential,
+            ':lat' => $lat,
+            ':lng' => $lng,
+        ]);
+
+        $sel = $pdo->prepare('SELECT * FROM accounts WHERE id = :id');
+        $sel->execute([':id' => $id]);
+        $a = $sel->fetch();
+        json_response(201, [
+            'id' => (string)$a['id'],
+            'businessName' => (string)$a['business_name'],
+            'contactPerson' => $a['contact_person'],
+            'phone' => (string)$a['phone'],
+            'accountType' => (string)$a['account_type'],
+            'zone' => (string)$a['zone'],
+            'address' => $a['address'],
+            'potentialTier' => $a['potential_tier'],
+            'latitude' => $a['latitude'] !== null ? (float)$a['latitude'] : null,
+            'longitude' => $a['longitude'] !== null ? (float)$a['longitude'] : null,
+            'isRepeatCustomer' => (bool)$a['is_repeat_customer'],
+            'createdAt' => iso_ist((string)$a['created_at']) ?? '',
+        ]);
+    }
+
+    // POST /api/beats
+    if ($method === 'POST' && $route === '/beats') {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin', 'admin', 'marketing_coordinator', 'sales_manager']);
+
+        $body = read_json_body();
+        $salesRepId = (string)($body['salesRepId'] ?? '');
+        $zoneName = trim((string)($body['zoneName'] ?? ''));
+        if (!preg_match(UUID_RE, $salesRepId) || $zoneName === '') {
+            json_response(400, ['error' => 'Sales rep and zone name are required.']);
+        }
+        $rawDate = $body['beatDate'] ?? null;
+        $beatDate = (is_string($rawDate) && preg_match(DATE_RE, $rawDate)) ? $rawDate : today_ist();
+        $targetVisits = isset($body['targetVisits']) && is_numeric($body['targetVisits'])
+            ? max(1, (int)$body['targetVisits'])
+            : 45;
+        $targetConversions = isset($body['targetConversions']) && is_numeric($body['targetConversions'])
+            ? max(1, (int)$body['targetConversions'])
+            : 25;
+        $targetNewShops = isset($body['targetNewShops']) && is_numeric($body['targetNewShops'])
+            ? max(0, (int)$body['targetNewShops'])
+            : 10;
+        $status = ($body['status'] ?? '') === 'Pending' ? 'Pending' : 'Approved';
+
+        $sel = $pdo->prepare('SELECT * FROM daily_beats WHERE beat_date = :d AND sales_rep_id = :r LIMIT 1');
+        $sel->execute([':d' => $beatDate, ':r' => $salesRepId]);
+        $existing = $sel->fetch();
+
+        if ($existing) {
+            $upd = $pdo->prepare(
+                'UPDATE daily_beats
+                 SET zone_name = :zone, target_visits = :tv, target_conversions = :tc, target_new_shops = :tn, status = :st
+                 WHERE id = :id'
+            );
+            $upd->execute([
+                ':zone' => $zoneName,
+                ':tv' => $targetVisits,
+                ':tc' => $targetConversions,
+                ':tn' => $targetNewShops,
+                ':st' => $status,
+                ':id' => $existing['id'],
+            ]);
+            $beatId = (int)$existing['id'];
+        } else {
+            $ins = $pdo->prepare(
+                'INSERT INTO daily_beats (beat_date, sales_rep_id, zone_name, target_visits, target_conversions, target_new_shops, status)
+                 VALUES (:d, :r, :zone, :tv, :tc, :tn, :st)'
+            );
+            $ins->execute([
+                ':d' => $beatDate,
+                ':r' => $salesRepId,
+                ':zone' => $zoneName,
+                ':tv' => $targetVisits,
+                ':tc' => $targetConversions,
+                ':tn' => $targetNewShops,
+                ':st' => $status,
+            ]);
+            $beatId = (int)$pdo->lastInsertId();
+        }
+
+        $sel = $pdo->prepare('SELECT * FROM daily_beats WHERE id = :id');
+        $sel->execute([':id' => $beatId]);
+        json_response(200, $sel->fetch() ?: []);
+    }
+
+    // POST /api/beats/checkin
+    if ($method === 'POST' && $route === '/beats/checkin') {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'sales_manager', 'sales_rep']);
+
+        $body = read_json_body();
+        $salesRepId = $user['role'] === 'sales_rep'
+            ? (string)$user['id']
+            : (string)($body['salesRepId'] ?? '');
+        $checkinType = (string)($body['checkinType'] ?? '');
+        if (!preg_match(UUID_RE, $salesRepId)) {
+            json_response(400, ['error' => 'Valid sales rep ID is required.']);
+        }
+        $repCheck = $pdo->prepare('SELECT id FROM users WHERE id = :id AND is_active = 1 LIMIT 1');
+        $repCheck->execute([':id' => $salesRepId]);
+        if (!$repCheck->fetch()) {
+            json_response(400, ['error' => 'Selected sales rep is inactive or not found.']);
+        }
+        if ($checkinType !== 'reporting' && $checkinType !== 'first_outlet') {
+            json_response(400, ['error' => 'Invalid check-in type.']);
+        }
+        $safePhoto = validate_photo_url($body['photoUrl'] ?? null);
+        if ($checkinType === 'first_outlet' && $safePhoto === null) {
+            json_response(400, ['error' => 'A storefront photo is mandatory for the 9:30 AM first outlet check-in.']);
+        }
+        $rawDate = $body['beatDate'] ?? null;
+        $beatDate = (is_string($rawDate) && preg_match(DATE_RE, $rawDate)) ? $rawDate : today_ist();
+        $zoneName = trim((string)($body['zoneName'] ?? '')) ?: 'Badnapur & Karmad';
+        $lat = isset($body['lat']) && is_numeric($body['lat']) ? (float)$body['lat'] : null;
+        $lng = isset($body['lng']) && is_numeric($body['lng']) ? (float)$body['lng'] : null;
+        $nowSql = (new DateTimeImmutable('now', new DateTimeZone('Asia/Kolkata')))->format('Y-m-d H:i:s');
+
+        $sel = $pdo->prepare('SELECT * FROM daily_beats WHERE beat_date = :d AND sales_rep_id = :r LIMIT 1');
+        $sel->execute([':d' => $beatDate, ':r' => $salesRepId]);
+        $existing = $sel->fetch();
+
+        if ($existing) {
+            if ($checkinType === 'reporting') {
+                $upd = $pdo->prepare(
+                    'UPDATE daily_beats SET reporting_checkin_at = :now, reporting_lat = :lat, reporting_lng = :lng WHERE id = :id'
+                );
+                $upd->execute([
+                    ':now' => $nowSql,
+                    ':lat' => $lat ?? $existing['reporting_lat'],
+                    ':lng' => $lng ?? $existing['reporting_lng'],
+                    ':id' => $existing['id'],
+                ]);
+            } else {
+                $upd = $pdo->prepare(
+                    'UPDATE daily_beats SET first_outlet_checkin_at = :now, first_outlet_photo_url = :photo WHERE id = :id'
+                );
+                $upd->execute([
+                    ':now' => $nowSql,
+                    ':photo' => $safePhoto ?? $existing['first_outlet_photo_url'],
+                    ':id' => $existing['id'],
+                ]);
+            }
+            $beatId = (int)$existing['id'];
+        } else {
+            $ins = $pdo->prepare(
+                'INSERT INTO daily_beats (beat_date, sales_rep_id, zone_name, target_visits, target_conversions, target_new_shops, reporting_checkin_at, reporting_lat, reporting_lng, first_outlet_checkin_at, first_outlet_photo_url, status)
+                 VALUES (:d, :r, :zone, 45, 25, 10, :rep_at, :rep_lat, :rep_lng, :first_at, :first_photo, "Approved")'
+            );
+            $ins->execute([
+                ':d' => $beatDate,
+                ':r' => $salesRepId,
+                ':zone' => $zoneName,
+                ':rep_at' => $checkinType === 'reporting' ? $nowSql : null,
+                ':rep_lat' => $checkinType === 'reporting' ? $lat : null,
+                ':rep_lng' => $checkinType === 'reporting' ? $lng : null,
+                ':first_at' => $checkinType === 'first_outlet' ? $nowSql : null,
+                ':first_photo' => $checkinType === 'first_outlet' ? $safePhoto : null,
+            ]);
+            $beatId = (int)$pdo->lastInsertId();
+        }
+
+        $sel = $pdo->prepare('SELECT * FROM daily_beats WHERE id = :id');
+        $sel->execute([':id' => $beatId]);
+        json_response(200, $sel->fetch() ?: []);
+    }
+
+    // POST /api/leads
+    if ($method === 'POST' && $route === '/leads') {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin', 'admin', 'marketing_coordinator', 'sales_manager', 'sales_rep']);
+
+        $body = read_json_body();
+        $businessName = trim((string)($body['businessName'] ?? ''));
+        $phone = trim((string)($body['phone'] ?? ''));
+        $cityZone = trim((string)($body['cityZone'] ?? ''));
+        if ($businessName === '' || $phone === '' || $cityZone === '') {
+            json_response(400, ['error' => 'Business name, phone, and city/zone are required.']);
+        }
+        $id = uuidv4();
+        $contact = isset($body['contactPerson']) && is_string($body['contactPerson']) ? trim($body['contactPerson']) : null;
+        $leadType = in_array((string)($body['leadType'] ?? ''), VALID_TIERS, true) ? (string)$body['leadType'] : 'wholesaler';
+        $source = is_string($body['source'] ?? null) ? substr(trim($body['source']), 0, 60) : 'Field Survey';
+        $rawNext = $body['nextFollowupDate'] ?? null;
+        $nextDate = (is_string($rawNext) && preg_match(DATE_RE, $rawNext)) ? $rawNext : today_ist();
+        $notes = isset($body['competitorNotes']) && is_string($body['competitorNotes']) ? substr(trim($body['competitorNotes']), 0, 500) : null;
+
+        $ins = $pdo->prepare(
+            'INSERT INTO leads (id, business_name, contact_person, phone, city_zone, lead_type, source, stage, next_followup_date, competitor_notes)
+             VALUES (:id, :name, :contact, :phone, :zone, :type, :source, "New Lead", :next_date, :notes)'
+        );
+        $ins->execute([
+            ':id' => $id,
+            ':name' => $businessName,
+            ':contact' => $contact !== '' ? $contact : null,
+            ':phone' => $phone,
+            ':zone' => $cityZone,
+            ':type' => $leadType,
+            ':source' => $source !== '' ? $source : 'Field Survey',
+            ':next_date' => $nextDate,
+            ':notes' => $notes !== '' ? $notes : null,
+        ]);
+
+        $sel = $pdo->prepare('SELECT * FROM leads WHERE id = :id');
+        $sel->execute([':id' => $id]);
+        json_response(201, $sel->fetch() ?: []);
+    }
+
+    // PATCH /api/leads/:id
+    if ($method === 'PATCH' && preg_match('#^/leads/([^/]+)$#', $route, $m)) {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin', 'admin', 'marketing_coordinator', 'sales_manager']);
+
+        $leadId = $m[1];
+        $body = read_json_body();
+        $stage = (string)($body['stage'] ?? '');
+        if (!preg_match(UUID_RE, $leadId) || !in_array($stage, VALID_STAGES, true)) {
+            json_response(400, ['error' => 'Invalid lead ID or pipeline stage.']);
+        }
+
+        $pdo->beginTransaction();
+        try {
+            $sel = $pdo->prepare('SELECT * FROM leads WHERE id = :id LIMIT 1');
+            $sel->execute([':id' => $leadId]);
+            $existing = $sel->fetch();
+            if (!$existing) {
+                $pdo->rollBack();
+                json_response(404, ['error' => 'Lead not found.']);
+            }
+
+            $notes = array_key_exists('competitorNotes', $body) && is_string($body['competitorNotes'])
+                ? substr(trim($body['competitorNotes']), 0, 500)
+                : $existing['competitor_notes'];
+            if ($notes === '') {
+                $notes = null;
+            }
+            $nextDate = $existing['next_followup_date'];
+            if (array_key_exists('nextFollowupDate', $body)) {
+                $rawNext = $body['nextFollowupDate'];
+                if ($rawNext === null || $rawNext === '') {
+                    $nextDate = null;
+                } elseif (is_string($rawNext) && preg_match(DATE_RE, $rawNext)) {
+                    $nextDate = $rawNext;
+                }
+            }
+            $upd = $pdo->prepare('UPDATE leads SET stage = :stage, next_followup_date = :next_date, competitor_notes = :notes WHERE id = :id');
+            $upd->execute([
+                ':stage' => $stage,
+                ':next_date' => $nextDate,
+                ':notes' => $notes,
+                ':id' => $leadId,
+            ]);
+
+            $createdAccount = null;
+            $linkedExistingAccount = null;
+            if ($existing['stage'] !== 'Converted' && $stage === 'Converted') {
+                $dupAccStmt = $pdo->prepare('SELECT id, business_name FROM accounts WHERE phone = :phone LIMIT 1');
+                $dupAccStmt->execute([':phone' => $existing['phone']]);
+                $dupAcc = $dupAccStmt->fetch();
+                if ($dupAcc) {
+                    $linkedExistingAccount = [
+                        'id' => (string)$dupAcc['id'],
+                        'businessName' => (string)$dupAcc['business_name'],
+                    ];
+                } else {
+                    $accId = uuidv4();
+                    $insAcc = $pdo->prepare(
+                        'INSERT INTO accounts (id, business_name, contact_person, phone, account_type, zone, address, potential_tier, is_repeat_customer)
+                         VALUES (:id, :name, :contact, :phone, :type, :zone, :address, :potential, 0)'
+                    );
+                    $accType = $existing['lead_type'] ?: 'wholesaler';
+                    $insAcc->execute([
+                        ':id' => $accId,
+                        ':name' => $existing['business_name'],
+                        ':contact' => $existing['contact_person'],
+                        ':phone' => $existing['phone'],
+                        ':type' => $accType,
+                        ':zone' => $existing['city_zone'],
+                        ':address' => "Converted from {$existing['source']} lead",
+                        ':potential' => $accType === 'distributor' ? 'Very High' : 'High',
+                    ]);
+                    $accSel = $pdo->prepare('SELECT * FROM accounts WHERE id = :id');
+                    $accSel->execute([':id' => $accId]);
+                    $accRow = $accSel->fetch();
+                    if ($accRow) {
+                        $createdAccount = [
+                            'id' => (string)$accRow['id'],
+                            'businessName' => (string)$accRow['business_name'],
+                        ];
+                    }
+                }
+            }
+            $pdo->commit();
+        } catch (Throwable $e) {
+            $pdo->rollBack();
+            throw $e;
+        }
+
+        $sel = $pdo->prepare('SELECT * FROM leads WHERE id = :id');
+        $sel->execute([':id' => $leadId]);
+        json_response(200, [
+            'lead' => $sel->fetch(),
+            'createdAccount' => $createdAccount,
+            'linkedExistingAccount' => $linkedExistingAccount,
+        ]);
+    }
+
+    // POST /api/competitor-surveys
+    if ($method === 'POST' && $route === '/competitor-surveys') {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin', 'admin', 'marketing_coordinator', 'sales_manager', 'sales_rep']);
+
+        $body = read_json_body();
+        $zone = trim((string)($body['zone'] ?? ''));
+        $brand = trim((string)($body['competitorBrand'] ?? ''));
+        $packSize = trim((string)($body['packSize'] ?? ''));
+        if ($zone === '' || $brand === '' || $packSize === '' || !isset($body['price']) || !is_numeric($body['price'])) {
+            json_response(400, ['error' => 'Zone, competitor brand, pack size, and price are required.']);
+        }
+        $scheme = isset($body['scheme']) && is_string($body['scheme']) ? trim($body['scheme']) : null;
+        $notes = isset($body['notes']) && is_string($body['notes']) ? trim($body['notes']) : null;
+
+        $ins = $pdo->prepare(
+            'INSERT INTO competitor_surveys (zone, competitor_brand, pack_size, price, scheme, notes, logged_by)
+             VALUES (:zone, :brand, :pack, :price, :scheme, :notes, :uid)'
+        );
+        $ins->execute([
+            ':zone' => $zone,
+            ':brand' => $brand,
+            ':pack' => $packSize,
+            ':price' => number_format((float)$body['price'], 2, '.', ''),
+            ':scheme' => $scheme !== '' ? $scheme : null,
+            ':notes' => $notes !== '' ? $notes : null,
+            ':uid' => $user['id'],
+        ]);
+        $id = (int)$pdo->lastInsertId();
+        $sel = $pdo->prepare('SELECT * FROM competitor_surveys WHERE id = :id');
+        $sel->execute([':id' => $id]);
+        json_response(201, $sel->fetch() ?: []);
+    }
+
+    // POST /api/production/batches
+    if ($method === 'POST' && $route === '/production/batches') {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin', 'admin', 'marketing_coordinator', 'production']);
+
+        $body = read_json_body();
+        $productId = (int)($body['productId'] ?? 0);
+        $fragrance = trim((string)($body['fragrance'] ?? ''));
+        $outers = (int)($body['outersProduced'] ?? 0);
+        if ($productId < 1 || $fragrance === '' || $outers < 1) {
+            json_response(400, ['error' => 'SKU, fragrance, and outers produced (>=1) are required.']);
+        }
+        $rawDate = $body['batchDate'] ?? null;
+        $batchDate = (is_string($rawDate) && preg_match(DATE_RE, $rawDate)) ? $rawDate : today_ist();
+        $wastageQty = isset($body['wastageQty']) && is_numeric($body['wastageQty']) ? (float)$body['wastageQty'] : 0.0;
+        $wastageNotes = isset($body['wastageNotes']) && is_string($body['wastageNotes']) ? trim($body['wastageNotes']) : null;
+        $rawConsumed = isset($body['rawMaterialConsumed']) && is_string($body['rawMaterialConsumed']) ? trim($body['rawMaterialConsumed']) : null;
+
+        $pdo->beginTransaction();
+        try {
+            $ins = $pdo->prepare(
+                'INSERT INTO production_batches (batch_date, product_id, fragrance, outers_produced, wastage_qty, wastage_notes, raw_material_consumed, logged_by)
+                 VALUES (:bdate, :pid, :frag, :qty, :wqty, :wnotes, :raw, :uid)'
+            );
+            $ins->execute([
+                ':bdate' => $batchDate,
+                ':pid' => $productId,
+                ':frag' => $fragrance,
+                ':qty' => $outers,
+                ':wqty' => number_format($wastageQty, 2, '.', ''),
+                ':wnotes' => $wastageNotes !== '' ? $wastageNotes : null,
+                ':raw' => $rawConsumed !== '' ? $rawConsumed : null,
+                ':uid' => $user['id'],
+            ]);
+            $batchId = (int)$pdo->lastInsertId();
+
+            $insLedger = $pdo->prepare(
+                'INSERT INTO inventory_ledger (product_id, fragrance, movement_type, qty_outers, reference_note)
+                 VALUES (:pid, :frag, "IN_PRODUCTION", :qty, :note)'
+            );
+            $insLedger->execute([
+                ':pid' => $productId,
+                ':frag' => $fragrance,
+                ':qty' => $outers,
+                ':note' => "Factory Batch #$batchId ($batchDate)",
+            ]);
+            $pdo->commit();
+        } catch (Throwable $e) {
+            $pdo->rollBack();
+            throw $e;
+        }
+
+        $sel = $pdo->prepare('SELECT * FROM production_batches WHERE id = :id');
+        $sel->execute([':id' => $batchId]);
+        json_response(201, $sel->fetch() ?: []);
+    }
+
+    // POST /api/inventory/movements
+    if ($method === 'POST' && $route === '/inventory/movements') {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin', 'admin', 'marketing_coordinator', 'sales_manager', 'production']);
+
+        $body = read_json_body();
+        $productId = (int)($body['productId'] ?? 0);
+        $fragrance = trim((string)($body['fragrance'] ?? ''));
+        $movementType = (string)($body['movementType'] ?? '');
+        $qtyOuters = (int)($body['qtyOuters'] ?? 0);
+        if ($productId < 1 || $fragrance === '' || !in_array($movementType, VALID_MOVEMENTS, true) || $qtyOuters < 1) {
+            json_response(400, ['error' => 'Valid SKU, fragrance, movement type, and quantity are required.']);
+        }
+        $refNote = isset($body['referenceNote']) && is_string($body['referenceNote']) ? trim($body['referenceNote']) : null;
+
+        $ins = $pdo->prepare(
+            'INSERT INTO inventory_ledger (product_id, fragrance, movement_type, qty_outers, reference_note)
+             VALUES (:pid, :frag, :mtype, :qty, :note)'
+        );
+        $ins->execute([
+            ':pid' => $productId,
+            ':frag' => $fragrance,
+            ':mtype' => $movementType,
+            ':qty' => $qtyOuters,
+            ':note' => $refNote !== '' ? $refNote : null,
+        ]);
+        $id = (int)$pdo->lastInsertId();
+        $sel = $pdo->prepare('SELECT * FROM inventory_ledger WHERE id = :id');
+        $sel->execute([':id' => $id]);
+        json_response(201, $sel->fetch() ?: []);
+    }
+
+    // PATCH /api/raw-materials/:id
+    if ($method === 'PATCH' && preg_match('#^/raw-materials/(\d+)$#', $route, $m)) {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin', 'admin', 'marketing_coordinator', 'production']);
+
+        $id = (int)$m[1];
+        $body = read_json_body();
+        if (!isset($body['currentStock']) || !is_numeric($body['currentStock'])) {
+            json_response(400, ['error' => 'Valid raw material ID and stock quantity required.']);
+        }
+        $stock = max(0.0, (float)$body['currentStock']);
+        if (isset($body['minReorderLevel']) && is_numeric($body['minReorderLevel'])) {
+            $minLevel = max(0.0, (float)$body['minReorderLevel']);
+            $upd = $pdo->prepare('UPDATE raw_materials SET current_stock = :stock, min_reorder_level = :min WHERE id = :id');
+            $upd->execute([
+                ':stock' => number_format($stock, 2, '.', ''),
+                ':min' => number_format($minLevel, 2, '.', ''),
+                ':id' => $id,
+            ]);
+        } else {
+            $upd = $pdo->prepare('UPDATE raw_materials SET current_stock = :stock WHERE id = :id');
+            $upd->execute([
+                ':stock' => number_format($stock, 2, '.', ''),
+                ':id' => $id,
+            ]);
+        }
+        $sel = $pdo->prepare('SELECT * FROM raw_materials WHERE id = :id');
+        $sel->execute([':id' => $id]);
+        json_response(200, $sel->fetch() ?: []);
+    }
+
+    // PATCH /api/prices/:id
+    if ($method === 'PATCH' && preg_match('#^/prices/(\d+)$#', $route, $m)) {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin', 'marketing_coordinator']);
+
+        $id = (int)$m[1];
+        $body = read_json_body();
+        if (!isset($body['priceWithScheme']) || !is_numeric($body['priceWithScheme']) || (float)$body['priceWithScheme'] < 0) {
+            json_response(400, ['error' => 'Valid price entry ID and non-negative rate required.']);
+        }
+        $rate = (float)$body['priceWithScheme'];
+        $without = (isset($body['priceWithoutScheme']) && $body['priceWithoutScheme'] !== '' && is_numeric($body['priceWithoutScheme']))
+            ? number_format((float)$body['priceWithoutScheme'], 2, '.', '')
+            : null;
+        $notes = array_key_exists('notes', $body) && is_string($body['notes']) ? trim($body['notes']) : null;
+
+        $upd = $pdo->prepare(
+            'UPDATE product_prices SET price_with_scheme = :rate, price_without_scheme = :without, notes = COALESCE(:notes, notes) WHERE id = :id'
+        );
+        $upd->execute([
+            ':rate' => number_format($rate, 2, '.', ''),
+            ':without' => $without,
+            ':notes' => $notes,
+            ':id' => $id,
+        ]);
+        $sel = $pdo->prepare('SELECT * FROM product_prices WHERE id = :id');
+        $sel->execute([':id' => $id]);
+        json_response(200, $sel->fetch() ?: []);
+    }
+
+    // POST /api/users (Create team user with local password)
+    if ($method === 'POST' && $route === '/users') {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin', 'admin', 'owner', 'marketing_coordinator']);
+
+        $body = read_json_body();
+        $fullName = trim((string)($body['fullName'] ?? ''));
+        $email = trim(strtolower((string)($body['email'] ?? '')));
+        $phone = trim((string)($body['phone'] ?? ''));
+        $password = (string)($body['password'] ?? '');
+        $role = (string)($body['role'] ?? 'sales_rep');
+        $assignedZone = trim((string)($body['assignedZone'] ?? '')) ?: 'Badnapur & Karmad';
+
+        if ($fullName === '' || $phone === '' || strlen($password) < 6) {
+            json_response(400, ['error' => 'Full name, phone number, and password (min 6 characters) are required.']);
+        }
+        if (!in_array($role, VALID_ROLES, true)) {
+            json_response(400, ['error' => 'Valid team role is required.']);
+        }
+        if ($role === 'superadmin' && $user['role'] !== 'superadmin') {
+            json_response(403, ['error' => 'Only a Super Admin can create another Super Admin account.']);
+        }
+
+        $id = uuidv4();
+        $ins = $pdo->prepare(
+            'INSERT INTO users (id, email, full_name, phone, password_hash, role, assigned_zone, is_active)
+             VALUES (:id, :email, :name, :phone, :hash, :role, :zone, 1)'
+        );
+        $ins->execute([
+            ':id' => $id,
+            ':email' => $email !== '' ? $email : null,
+            ':name' => $fullName,
+            ':phone' => $phone,
+            ':hash' => password_hash($password, PASSWORD_DEFAULT),
+            ':role' => $role,
+            ':zone' => $assignedZone,
+        ]);
+
+        $sel = $pdo->prepare('SELECT * FROM users WHERE id = :id');
+        $sel->execute([':id' => $id]);
+        json_response(201, format_user($sel->fetch()));
+    }
+
+    // PATCH /api/users/:id
+    if ($method === 'PATCH' && preg_match('#^/users/([^/]+)$#', $route, $m)) {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin', 'admin', 'owner', 'marketing_coordinator']);
+
+        $userId = $m[1];
+        $body = read_json_body();
+        $role = (string)($body['role'] ?? '');
+        if (!preg_match(UUID_RE, $userId) || !in_array($role, VALID_ROLES, true)) {
+            json_response(400, ['error' => 'Valid user ID and role required.']);
+        }
+
+        $targetSel = $pdo->prepare('SELECT * FROM users WHERE id = :id LIMIT 1');
+        $targetSel->execute([':id' => $userId]);
+        $targetUser = $targetSel->fetch();
+        if (!$targetUser) {
+            json_response(404, ['error' => 'User not found.']);
+        }
+
+        if (($targetUser['role'] === 'superadmin' || $role === 'superadmin') && $user['role'] !== 'superadmin') {
+            json_response(403, ['error' => 'Only a Super Admin can modify or assign the Super Admin role.']);
+        }
+
+        $assignedZone = isset($body['assignedZone']) && is_string($body['assignedZone'])
+            ? trim($body['assignedZone'])
+            : null;
+        $newPassword = isset($body['newPassword']) && is_string($body['newPassword'])
+            ? $body['newPassword']
+            : '';
+        $hasIsActive = array_key_exists('isActive', $body);
+        $isActiveVal = $hasIsActive ? (!empty($body['isActive']) ? 1 : 0) : (int)$targetUser['is_active'];
+
+        if ($hasIsActive && $isActiveVal === 0 && (string)$user['id'] === $userId) {
+            json_response(400, ['error' => 'You cannot deactivate your own currently signed-in account.']);
+        }
+
+        if ($newPassword !== '' && strlen($newPassword) < 6) {
+            json_response(400, ['error' => 'New password must be at least 6 characters.']);
+        }
+
+        $upd = $pdo->prepare(
+            'UPDATE users SET role = :role, assigned_zone = COALESCE(:zone, assigned_zone), is_active = :active WHERE id = :id'
+        );
+        $upd->execute([
+            ':role' => $role,
+            ':zone' => $assignedZone,
+            ':active' => $isActiveVal,
+            ':id' => $userId,
+        ]);
+
+        if ($newPassword !== '') {
+            $pwUpd = $pdo->prepare('UPDATE users SET password_hash = :hash WHERE id = :id');
+            $pwUpd->execute([
+                ':hash' => password_hash($newPassword, PASSWORD_DEFAULT),
+                ':id' => $userId,
+            ]);
+        }
+
+        // Revoke active sessions if password was reset or user was deactivated
+        if ($newPassword !== '' || $isActiveVal === 0) {
+            $delSess = $pdo->prepare('DELETE FROM auth_sessions WHERE user_id = :id');
+            $delSess->execute([':id' => $userId]);
+        }
+
+        $sel = $pdo->prepare('SELECT * FROM users WHERE id = :id');
+        $sel->execute([':id' => $userId]);
+        $row = $sel->fetch();
+        if (!$row) {
+            json_response(404, ['error' => 'User not found.']);
+        }
+        json_response(200, format_user($row));
+    }
+
+    json_response(404, ['error' => 'API endpoint not found.']);
+} catch (Throwable $e) {
+    error_log('Bliss CRM API error: ' . $e->getMessage());
+    $msg = $e instanceof PDOException && str_contains($e->getMessage(), 'Duplicate entry')
+        ? 'A record with this phone number or email already exists.'
+        : 'Server error processing request.';
+    json_response(500, ['error' => $msg]);
+}
