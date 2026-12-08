@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { BootstrapPayload, Lead, LeadStage, UserRole } from '../types';
 import { formatINR } from '../utils/istDate';
+import { mapSpreadsheetRows, parseCSVText, type ParsedImportRow } from '../utils/crmLogic';
 
 interface LeadsAndSurveysViewProps {
   data: BootstrapPayload;
@@ -55,109 +56,6 @@ interface LeadsAndSurveysViewProps {
     }
   ) => Promise<any>;
   onCreateSurvey: (payload: any) => Promise<void>;
-}
-
-interface ParsedImportRow {
-  businessName: string;
-  contactPerson: string;
-  phone: string;
-  cityZone: string;
-  leadType: string;
-  source: string;
-  notes: string;
-}
-
-function parseCSVText(text: string): string[][] {
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let cur = '';
-  let inQuotes = false;
-  const clean = text.replace(/^\uFEFF/, '');
-  for (let i = 0; i < clean.length; i++) {
-    const ch = clean[i];
-    if (inQuotes) {
-      if (ch === '"' && clean[i + 1] === '"') {
-        cur += '"';
-        i++;
-      } else if (ch === '"') {
-        inQuotes = false;
-      } else {
-        cur += ch;
-      }
-    } else if (ch === '"') {
-      inQuotes = true;
-    } else if (ch === ',') {
-      row.push(cur.trim());
-      cur = '';
-    } else if (ch === '\r') {
-      if (clean[i + 1] === '\n') i++;
-      row.push(cur.trim());
-      if (row.some((cell) => cell !== '')) rows.push(row);
-      row = [];
-      cur = '';
-    } else if (ch === '\n') {
-      row.push(cur.trim());
-      if (row.some((cell) => cell !== '')) rows.push(row);
-      row = [];
-      cur = '';
-    } else {
-      cur += ch;
-    }
-  }
-  row.push(cur.trim());
-  if (row.some((cell) => cell !== '')) rows.push(row);
-  return rows;
-}
-
-function mapSpreadsheetRows(rawRows: unknown[][]): ParsedImportRow[] {
-  if (rawRows.length < 2) return [];
-  const headers = rawRows[0].map((h) =>
-    String(h ?? '')
-      .trim()
-      .toLowerCase()
-      .replace(/[\s_-]+/g, '_')
-  );
-
-  const findCol = (aliases: string[]) =>
-    headers.findIndex((h) => aliases.some((a) => h === a || h.includes(a)));
-
-  const idxName = findCol(['business_name', 'shop_name', 'agency', 'party_name', 'business', 'name']);
-  const idxContact = findCol(['contact_person', 'contact', 'owner_name']);
-  const idxPhone = findCol(['phone', 'mobile', 'whatsapp', 'contact_no']);
-  const idxZone = findCol(['city_zone', 'city', 'zone', 'area', 'location']);
-  const idxType = findCol(['lead_type', 'type', 'tier', 'category']);
-  const idxSource = findCol(['source', 'channel']);
-  const idxNotes = findCol(['notes', 'competitor_notes', 'inquiry', 'remarks']);
-
-  const parsed: ParsedImportRow[] = [];
-  for (let i = 1; i < rawRows.length; i++) {
-    const r = rawRows[i];
-    if (!Array.isArray(r) || r.every((c) => c === null || c === undefined || String(c).trim() === '')) {
-      continue;
-    }
-    const cell = (idx: number, fallbackIdx: number) => {
-      const target = idx >= 0 ? idx : fallbackIdx;
-      return String(r[target] ?? '').trim();
-    };
-    const businessName = cell(idxName, 0);
-    const contactPerson = idxContact >= 0 ? cell(idxContact, 1) : idxName < 0 ? cell(-1, 1) : '';
-    const phone = cell(idxPhone, 2);
-    const cityZone = cell(idxZone, 3);
-    const leadType = cell(idxType, 4);
-    const source = cell(idxSource, 5);
-    const notes = cell(idxNotes, 6);
-    if (!businessName && !phone) continue;
-    parsed.push({
-      businessName,
-      contactPerson,
-      phone,
-      cityZone,
-      leadType,
-      source,
-      notes,
-    });
-  }
-  return parsed;
 }
 
 const STAGES: LeadStage[] = [

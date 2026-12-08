@@ -7,6 +7,8 @@ declare(strict_types=1);
 
 date_default_timezone_set('Asia/Kolkata');
 
+require_once __DIR__ . '/helpers.php';
+
 header('Content-Type: application/json; charset=utf-8');
 header('X-Content-Type-Options: nosniff');
 
@@ -14,16 +16,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
     http_response_code(204);
     exit;
 }
-
-const VALID_ROLES = ['superadmin', 'admin', 'owner', 'marketing_coordinator', 'sales_manager', 'sales_rep', 'production', 'delivery'];
-const VALID_OUTCOMES = ['Order Booked', 'No Order', 'Shop Closed', 'Follow-up Needed'];
-const VALID_TIERS = ['retailer', 'wholesaler', 'distributor'];
-const VALID_STAGES = ['New Lead', 'Contacted', 'Sample Sent', 'Negotiation', 'Converted', 'Lost'];
-const VALID_DISPATCH = ['Pending', 'Dispatched', 'Delivered', 'Cancelled'];
-const VALID_MOVEMENTS = ['IN_PRODUCTION', 'RESERVED_ORDER', 'OUT_DISPATCH', 'SAMPLE_ISSUED'];
-const DATE_RE = '/^\d{4}-\d{2}-\d{2}$/';
-const UUID_RE = '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i';
-const SAFE_JPEG_DATA_URL_RE = '/^data:image\/jpeg;base64,[A-Za-z0-9+\/=]+$/';
 
 function json_response(int $status, array $payload): never
 {
@@ -178,24 +170,9 @@ function require_auth(PDO $pdo): array
 
 function require_roles(array $user, array $allowedRoles): void
 {
-    if (!in_array((string)$user['role'], $allowedRoles, true)) {
+    if (!is_role_allowed($user, $allowedRoles)) {
         json_response(403, ['error' => 'You do not have permission for this action.']);
     }
-}
-
-function normalize_indian_phone(string $raw): string
-{
-    $digits = preg_replace('/\D+/', '', $raw) ?? '';
-    if (strlen($digits) === 11 && str_starts_with($digits, '0')) {
-        return substr($digits, 1);
-    }
-    if (strlen($digits) >= 12 && str_starts_with($digits, '91')) {
-        return substr($digits, -10);
-    }
-    if (strlen($digits) > 10) {
-        return substr($digits, -10);
-    }
-    return $digits;
 }
 
 /**
@@ -204,22 +181,11 @@ function normalize_indian_phone(string $raw): string
  */
 function assert_valid_gps(mixed $latVal, mixed $lngVal, string $errorMsg): array
 {
-    $lat = is_numeric($latVal) ? (float)$latVal : null;
-    $lng = is_numeric($lngVal) ? (float)$lngVal : null;
-    if (
-        $lat === null ||
-        $lng === null ||
-        !is_finite($lat) ||
-        !is_finite($lng) ||
-        $lat < -90.0 ||
-        $lat > 90.0 ||
-        $lng < -180.0 ||
-        $lng > 180.0 ||
-        ($lat == 0.0 && $lng == 0.0)
-    ) {
+    $pair = is_valid_gps_pair($latVal, $lngVal);
+    if ($pair === null) {
         json_response(400, ['error' => $errorMsg]);
     }
-    return [$lat, $lng];
+    return $pair;
 }
 
 function record_rep_location_pin(
@@ -251,15 +217,6 @@ function get_client_ip(): string
 {
     $raw = (string)($_SERVER['REMOTE_ADDR'] ?? '0.0.0.0');
     return substr(preg_replace('/[^0-9a-fA-F:\.]/', '', $raw) ?: '0.0.0.0', 0, 64);
-}
-
-function haversine_meters(float $lat1, float $lng1, float $lat2, float $lng2): int
-{
-    $r = 6371000.0;
-    $dLat = deg2rad($lat2 - $lat1);
-    $dLng = deg2rad($lng2 - $lng1);
-    $a = sin($dLat / 2) ** 2 + cos(deg2rad($lat1)) * cos(deg2rad($lat2)) * sin($dLng / 2) ** 2;
-    return (int)round(2 * $r * atan2(sqrt($a), sqrt(1 - $a)));
 }
 
 function validate_photo_url(mixed $photoUrl, string $prefix = 'photo'): ?string
@@ -394,9 +351,7 @@ function compute_validated_order_items(PDO $pdo, array $items, string $tier): ar
         }
 
         // Support alternate 30+1 scheme rate dynamically on any product advertising 30+1
-        $hasAltOption = str_contains($defaultScheme, '30+1');
-        $isAltSelected = $hasAltOption && str_contains($schemeApplied, '30+1');
-        $rate = $isAltSelected ? $baseRate + ($tier === 'distributor' ? 15.0 : 10.0) : $baseRate;
+        $rate = compute_order_item_rate($baseRate, $defaultScheme, $schemeApplied, $tier);
         $qty = max(1, (int)($rawItem['qtyOuters'] ?? 1));
         $lineTotal = $rate * $qty;
         $computedTotal += $lineTotal;
@@ -638,23 +593,14 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
             $reserved = $agg ? (int)$agg['reserved'] : 0;
             $dispatched = $agg ? (int)$agg['dispatched'] : 0;
             $sampleIssued = $agg ? (int)$agg['sample_issued'] : 0;
-            $physicalStock = $inProduction - $dispatched - $sampleIssued;
-            $availableStock = $physicalStock - $reserved;
-            $minStock = (int)$p['min_stock_outers'];
-            $stockSummary[] = [
+            $metrics = calculate_stock_metrics($inProduction, $reserved, $dispatched, $sampleIssued, $minStock);
+            $stockSummary[] = array_merge([
                 'productId' => $pid,
                 'productName' => (string)$p['product_name'],
                 'category' => (string)$p['category'],
                 'weightLabel' => (string)$p['weight_label'],
                 'minStockOuters' => $minStock,
-                'inProduction' => $inProduction,
-                'reserved' => $reserved,
-                'dispatched' => $dispatched,
-                'sampleIssued' => $sampleIssued,
-                'physicalStock' => $physicalStock,
-                'availableStock' => $availableStock,
-                'isLowStock' => $availableStock < $minStock,
-            ];
+            ], $metrics);
         }
         if ($isAdminOrManager || $isProduction) {
             $ledgerRows = $pdo->query('SELECT * FROM inventory_ledger ORDER BY created_at DESC, id DESC LIMIT 60')->fetchAll();

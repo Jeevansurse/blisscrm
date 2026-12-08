@@ -9,3 +9,4 @@ coverage/
 ssh-access/
 *.pem
 bliss-crm-main.zip
+*.pdf

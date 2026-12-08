@@ -30,6 +30,7 @@ import {
   formatINR,
   formatTimeIST,
 } from '../utils/istDate';
+import { calculateEffectiveSkuRate } from '../utils/crmLogic';
 import { useOnlineStatus } from '../hooks/usePWA';
 
 interface FieldSalesViewProps {
@@ -345,12 +346,7 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
     const prod = data.products.find((p) => p.id === productId);
     const rec = getTierPriceRecord(productId, tier);
     const base = rec ? Number(rec.priceWithScheme) : 0;
-    const hasAlt = Boolean(prod?.schemeLabel?.includes('30+1'));
-    if (hasAlt && variant === 'alt') {
-      if (tier === 'distributor') return base + 15;
-      return base + 10;
-    }
-    return base;
+    return calculateEffectiveSkuRate(base, prod?.schemeLabel, tier, variant);
   };
 
   const getStockForProduct = (productId: number) =>
