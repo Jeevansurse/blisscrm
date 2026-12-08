@@ -1,6 +1,18 @@
-import React, { useState } from 'react';
-import { AlertTriangle, Check, Factory, Save, UserPlus } from 'lucide-react';
-import { BootstrapPayload, UserRole } from '../types';
+import React, { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Check,
+  Edit3,
+  Factory,
+  FileSpreadsheet,
+  Plus,
+  Save,
+  Search,
+  UserPlus,
+  X,
+} from 'lucide-react';
+import writeXlsxFile, { type Row, type Sheet } from 'write-excel-file/browser';
+import { Account, BootstrapPayload, CustomerTier, Product, UserRole } from '../types';
 import { formatINR } from '../utils/istDate';
 
 interface ProductionAndPricingViewProps {
@@ -9,12 +21,15 @@ interface ProductionAndPricingViewProps {
   actualRole: UserRole;
   onLogBatch: (payload: any) => Promise<void>;
   onUpdateRawMaterial: (id: number, currentStock: number, minReorderLevel: number) => Promise<void>;
+  onCreateProduct: (payload: any) => Promise<void>;
+  onUpdateProduct: (productId: number, payload: any) => Promise<void>;
   onUpdatePrice: (
     id: number,
     priceWithScheme: number,
     priceWithoutScheme: number | null,
     notes: string
   ) => Promise<void>;
+  onUpdateAccount: (accountId: string, payload: any) => Promise<void>;
   onCreateUser: (payload: {
     fullName: string;
     phone: string;
@@ -25,10 +40,15 @@ interface ProductionAndPricingViewProps {
   }) => Promise<void>;
   onUpdateUserRole: (
     userId: string,
-    role: UserRole,
-    assignedZone: string,
-    newPassword?: string,
-    isActive?: boolean
+    payload: {
+      fullName?: string;
+      phone?: string;
+      email?: string;
+      role: UserRole;
+      assignedZone: string;
+      newPassword?: string;
+      isActive?: boolean;
+    }
   ) => Promise<void>;
 }
 
@@ -38,19 +58,29 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
   actualRole,
   onLogBatch,
   onUpdateRawMaterial,
+  onCreateProduct,
+  onUpdateProduct,
   onUpdatePrice,
+  onUpdateAccount,
   onCreateUser,
   onUpdateUserRole,
 }) => {
-  const [section, setSection] = useState<'batches' | 'materials' | 'pricing' | 'team'>('batches');
+  const [section, setSection] = useState<
+    'batches' | 'materials' | 'pricing' | 'team' | 'shops'
+  >('batches');
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const activeProducts = useMemo(
+    () => data.products.filter((p) => p.isActive),
+    [data.products]
+  );
 
   // Batch entry form
   const [batchForm, setBatchForm] = useState({
     batchDate: data.dateIST,
-    productId: data.products[0]?.id || 1,
-    fragrance: data.products[0]?.fragrances?.[0] || 'Lavender + Lavender Gold',
+    productId: activeProducts[0]?.id || data.products[0]?.id || 1,
+    fragrance: activeProducts[0]?.fragrances?.[0] || data.products[0]?.fragrances?.[0] || 'Standard',
     outersProduced: 25,
     wastageQty: '0.5',
     wastageNotes: '',
@@ -62,6 +92,36 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
   const [rmDrafts, setRmDrafts] = useState<Record<number, { stock: string; min: string }>>({});
   const [savingRmId, setSavingRmId] = useState<number | null>(null);
 
+  // Product Add / Edit
+  const [showAddProduct, setShowAddProduct] = useState(false);
+  const [newProductForm, setNewProductForm] = useState({
+    productName: '',
+    category: 'Combo Packs',
+    weightLabel: '',
+    stickCount: '',
+    fragrances: 'Mixed Assorted',
+    mrp: '',
+    schemeLabel: 'Standard Outer',
+    minStockOuters: '20',
+    retailerRate: '',
+    wholesalerRate: '',
+    distributorRate: '',
+  });
+  const [creatingProduct, setCreatingProduct] = useState(false);
+  const [editingProduct, setEditingProduct] = useState<{
+    id: number;
+    productName: string;
+    category: string;
+    weightLabel: string;
+    stickCount: string;
+    fragrances: string;
+    mrp: string;
+    schemeLabel: string;
+    minStockOuters: string;
+    isActive: boolean;
+  } | null>(null);
+  const [savingProduct, setSavingProduct] = useState(false);
+
   // Pricing draft edits
   const [priceDrafts, setPriceDrafts] = useState<
     Record<number, { rate: string; without: string; notes: string }>
@@ -70,7 +130,18 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
 
   // Team role edits & new user creation
   const [userDrafts, setUserDrafts] = useState<
-    Record<string, { role: UserRole; zone: string; newPassword: string; isActive: boolean }>
+    Record<
+      string,
+      {
+        fullName: string;
+        phone: string;
+        email: string;
+        role: UserRole;
+        zone: string;
+        newPassword: string;
+        isActive: boolean;
+      }
+    >
   >({});
   const [savingUserId, setSavingUserId] = useState<string | null>(null);
   const [newUserForm, setNewUserForm] = useState({
@@ -78,23 +149,40 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
     phone: '',
     email: '',
     role: 'sales_rep' as UserRole,
-    assignedZone: 'Badnapur & Karmad',
+    assignedZone: '',
     password: '',
   });
   const [creatingUser, setCreatingUser] = useState(false);
   const [teamError, setTeamError] = useState<string | null>(null);
 
+  // Shops Data Management
+  const [shopSearch, setShopSearch] = useState('');
+  const [shopTierFilter, setShopTierFilter] = useState<'all' | CustomerTier>('all');
+  const [editingShop, setEditingShop] = useState<{
+    id: string;
+    businessName: string;
+    contactPerson: string;
+    phone: string;
+    accountType: CustomerTier;
+    zone: string;
+    address: string;
+    potentialTier: string;
+  } | null>(null);
+  const [savingShop, setSavingShop] = useState(false);
+  const [exportingShops, setExportingShops] = useState(false);
+
   const selectedBatchProduct = data.products.find((p) => p.id === batchForm.productId);
+  const isOwnerReadOnly = actualRole === 'owner';
   const canLogProduction =
-    activeRole === 'superadmin' ||
-    activeRole === 'admin' ||
-    activeRole === 'production' ||
-    activeRole === 'marketing_coordinator';
-  const canEditMasterPricing =
-    activeRole === 'superadmin' || activeRole === 'marketing_coordinator';
+    !isOwnerReadOnly &&
+    (activeRole === 'superadmin' ||
+      activeRole === 'production' ||
+      activeRole === 'marketing_coordinator');
+  const canManageData =
+    !isOwnerReadOnly &&
+    (activeRole === 'superadmin' || activeRole === 'marketing_coordinator');
   const canManageTeam =
     activeRole === 'superadmin' ||
-    activeRole === 'admin' ||
     activeRole === 'owner' ||
     activeRole === 'marketing_coordinator';
   const isSuperAdmin = actualRole === 'superadmin' && activeRole === 'superadmin';
@@ -109,6 +197,23 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
     production: 'Factory Supervisor',
     delivery: 'Delivery Person',
   };
+
+  const filteredShops = useMemo(() => {
+    const q = shopSearch.trim().toLowerCase();
+    return data.accounts.filter((a) => {
+      if (shopTierFilter !== 'all' && a.accountType !== shopTierFilter) return false;
+      if (q) {
+        return (
+          a.businessName.toLowerCase().includes(q) ||
+          a.zone.toLowerCase().includes(q) ||
+          a.phone.toLowerCase().includes(q) ||
+          (a.contactPerson || '').toLowerCase().includes(q) ||
+          (a.address || '').toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [data.accounts, shopSearch, shopTierFilter]);
 
   const handleLogBatch = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -131,6 +236,205 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
     } finally {
       setLoggingBatch(false);
     }
+  };
+
+  const handleCreateProductSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newProductForm.productName.trim() || !newProductForm.weightLabel.trim() || creatingProduct) {
+      return;
+    }
+    setCreatingProduct(true);
+    setNotice(null);
+    setErrorMsg(null);
+    try {
+      const mrp = Number(newProductForm.mrp);
+      await onCreateProduct({
+        productName: newProductForm.productName.trim(),
+        category: newProductForm.category.trim() || 'Combo Packs',
+        weightLabel: newProductForm.weightLabel.trim(),
+        stickCount: newProductForm.stickCount.trim(),
+        fragrances: newProductForm.fragrances
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
+        mrp,
+        schemeLabel: newProductForm.schemeLabel.trim(),
+        minStockOuters: Number(newProductForm.minStockOuters) || 20,
+        retailerRate:
+          newProductForm.retailerRate.trim() !== '' ? Number(newProductForm.retailerRate) : mrp,
+        wholesalerRate:
+          newProductForm.wholesalerRate.trim() !== '' ? Number(newProductForm.wholesalerRate) : mrp,
+        distributorRate:
+          newProductForm.distributorRate.trim() !== '' ? Number(newProductForm.distributorRate) : mrp,
+      });
+      setNotice(`Added new SKU "${newProductForm.productName.trim()}" to Product Catalog.`);
+      setNewProductForm({
+        productName: '',
+        category: 'Combo Packs',
+        weightLabel: '',
+        stickCount: '',
+        fragrances: 'Mixed Assorted',
+        mrp: '',
+        schemeLabel: 'Standard Outer',
+        minStockOuters: '20',
+        retailerRate: '',
+        wholesalerRate: '',
+        distributorRate: '',
+      });
+      setShowAddProduct(false);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Could not add product.');
+    } finally {
+      setCreatingProduct(false);
+    }
+  };
+
+  const handleSaveEditedProduct = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingProduct || savingProduct) return;
+    setSavingProduct(true);
+    setNotice(null);
+    setErrorMsg(null);
+    try {
+      await onUpdateProduct(editingProduct.id, {
+        productName: editingProduct.productName.trim(),
+        category: editingProduct.category.trim(),
+        weightLabel: editingProduct.weightLabel.trim(),
+        stickCount: editingProduct.stickCount.trim(),
+        fragrances: editingProduct.fragrances
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
+        mrp: Number(editingProduct.mrp),
+        schemeLabel: editingProduct.schemeLabel.trim(),
+        minStockOuters: Number(editingProduct.minStockOuters) || 20,
+        isActive: editingProduct.isActive,
+      });
+      setNotice(`Updated product "${editingProduct.productName.trim()}".`);
+      setEditingProduct(null);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Could not update product.');
+    } finally {
+      setSavingProduct(false);
+    }
+  };
+
+  const handleSaveEditedShop = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingShop || savingShop) return;
+    setSavingShop(true);
+    setNotice(null);
+    setErrorMsg(null);
+    try {
+      await onUpdateAccount(editingShop.id, {
+        businessName: editingShop.businessName.trim(),
+        contactPerson: editingShop.contactPerson.trim(),
+        phone: editingShop.phone.trim(),
+        accountType: editingShop.accountType,
+        zone: editingShop.zone.trim(),
+        address: editingShop.address.trim(),
+        potentialTier: editingShop.potentialTier,
+      });
+      setNotice(`Updated shop "${editingShop.businessName.trim()}".`);
+      setEditingShop(null);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Could not update shop details.');
+    } finally {
+      setSavingShop(false);
+    }
+  };
+
+  const handleExportShopsExcel = async () => {
+    if (filteredShops.length === 0 || exportingShops) return;
+    setExportingShops(true);
+    setErrorMsg(null);
+    try {
+      const headerStyle = {
+        fontWeight: 'bold' as const,
+        backgroundColor: '#f4f4f5',
+        textColor: '#18181b',
+      };
+      const headers: Row = [
+        { value: 'Shop / Business Name', type: String, ...headerStyle },
+        { value: 'Tier', type: String, ...headerStyle },
+        { value: 'Contact Person', type: String, ...headerStyle },
+        { value: 'Phone', type: String, ...headerStyle },
+        { value: 'Zone', type: String, ...headerStyle },
+        { value: 'Full Address', type: String, ...headerStyle },
+        { value: 'Potential', type: String, ...headerStyle },
+        { value: 'Repeat Customer', type: String, ...headerStyle },
+        { value: 'Latitude', type: String, ...headerStyle },
+        { value: 'Longitude', type: String, ...headerStyle },
+        { value: 'Created (IST)', type: String, ...headerStyle },
+      ];
+      const rows: Row[] = filteredShops.map((a) => [
+        { value: a.businessName, type: String },
+        { value: a.accountType.toUpperCase(), type: String },
+        { value: a.contactPerson || '', type: String },
+        { value: a.phone, type: String },
+        { value: a.zone, type: String },
+        { value: a.address || '', type: String, wrap: true },
+        { value: a.potentialTier || 'Standard', type: String },
+        { value: a.isRepeatCustomer ? 'Yes' : 'No', type: String },
+        { value: a.latitude !== null ? String(a.latitude) : '', type: String },
+        { value: a.longitude !== null ? String(a.longitude) : '', type: String },
+        { value: a.createdAt ? a.createdAt.slice(0, 10) : '', type: String },
+      ]);
+      const sheets: Sheet<File>[] = [
+        {
+          sheet: 'Shops Directory',
+          data: [headers, ...rows],
+          stickyRowsCount: 1,
+          columns: [
+            { width: 30 },
+            { width: 14 },
+            { width: 20 },
+            { width: 15 },
+            { width: 18 },
+            { width: 38 },
+            { width: 14 },
+            { width: 14 },
+            { width: 13 },
+            { width: 13 },
+            { width: 14 },
+          ],
+        },
+      ];
+      await writeXlsxFile(sheets).toFile(`bliss-shops-directory-${data.dateIST}.xlsx`);
+      setNotice(`Exported ${filteredShops.length} shops to Excel.`);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Could not export shops Excel file.');
+    } finally {
+      setExportingShops(false);
+    }
+  };
+
+  const openProductEditor = (prod: Product) => {
+    setEditingProduct({
+      id: prod.id,
+      productName: prod.productName,
+      category: prod.category,
+      weightLabel: prod.weightLabel,
+      stickCount: prod.stickCount || '',
+      fragrances: prod.fragrances.join(', '),
+      mrp: String(Number(prod.mrp)),
+      schemeLabel: prod.schemeLabel || '',
+      minStockOuters: String(prod.minStockOuters),
+      isActive: prod.isActive,
+    });
+  };
+
+  const openShopEditor = (acc: Account) => {
+    setEditingShop({
+      id: acc.id,
+      businessName: acc.businessName,
+      contactPerson: acc.contactPerson || '',
+      phone: acc.phone,
+      accountType: acc.accountType,
+      zone: acc.zone,
+      address: acc.address || '',
+      potentialTier: acc.potentialTier || 'High',
+    });
   };
 
   return (
@@ -168,7 +472,7 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
               : 'text-zinc-600 hover:text-zinc-900'
           }`}
         >
-          3-Tier Master Pricing ({data.products.length} SKUs)
+          Products &amp; Pricing ({data.products.length} SKUs)
         </button>
         <button
           type="button"
@@ -181,6 +485,19 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
         >
           Team &amp; Roles ({data.users.length})
         </button>
+        {canManageData && (
+          <button
+            type="button"
+            onClick={() => setSection('shops')}
+            className={`px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap ${
+              section === 'shops'
+                ? 'bg-white text-zinc-900 shadow-xs'
+                : 'text-zinc-600 hover:text-zinc-900'
+            }`}
+          >
+            Shops Data ({data.accounts.length})
+          </button>
+        )}
       </div>
 
       {errorMsg && (
@@ -257,7 +574,7 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
                     }}
                     className="w-full min-h-[42px] border border-zinc-200 rounded-xl px-3 text-sm bg-white"
                   >
-                    {data.products.map((p) => (
+                    {activeProducts.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.productName} ({p.weightLabel})
                       </option>
@@ -493,22 +810,142 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
         </div>
       )}
 
-      {/* SECTION 3: 3-TIER MASTER PRICING ENGINE */}
+      {/* SECTION 3: PRODUCTS & 3-TIER MASTER PRICING */}
       {section === 'pricing' && (
-        <div className="bg-white border border-zinc-200 rounded-2xl p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="bg-white border border-zinc-200 rounded-2xl p-5 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="font-display text-base font-semibold text-zinc-900">
                 Master Product Catalog &amp; 3-Tier Rate Card
               </h3>
               <p className="text-xs text-zinc-500">
                 Auto-locked in Field Sales cart ·{' '}
-                {canEditMasterPricing
+                {canManageData
                   ? 'Super Admin / Marketing Coordinator edit mode active'
                   : 'Read-only rate card'}
               </p>
             </div>
+            {canManageData && (
+              <button
+                type="button"
+                onClick={() => setShowAddProduct((prev) => !prev)}
+                className="min-h-[38px] px-3.5 py-2 rounded-xl bg-amber-800 hover:bg-amber-900 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                {showAddProduct ? 'Close Form' : 'Add New Product'}
+              </button>
+            )}
           </div>
+
+          {canManageData && showAddProduct && (
+            <form
+              onSubmit={handleCreateProductSubmit}
+              className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 p-4 rounded-xl bg-zinc-50 border border-zinc-200/80"
+            >
+              <input
+                required
+                value={newProductForm.productName}
+                onChange={(e) =>
+                  setNewProductForm({ ...newProductForm, productName: e.target.value })
+                }
+                placeholder="Product / SKU Name *"
+                className="min-h-[40px] border border-zinc-200 rounded-lg px-3 text-xs bg-white"
+              />
+              <input
+                required
+                value={newProductForm.category}
+                onChange={(e) =>
+                  setNewProductForm({ ...newProductForm, category: e.target.value })
+                }
+                placeholder="Category (e.g. Combo Packs) *"
+                className="min-h-[40px] border border-zinc-200 rounded-lg px-3 text-xs bg-white"
+              />
+              <input
+                required
+                value={newProductForm.weightLabel}
+                onChange={(e) =>
+                  setNewProductForm({ ...newProductForm, weightLabel: e.target.value })
+                }
+                placeholder="Weight / Pack (e.g. 115 Gm) *"
+                className="min-h-[40px] border border-zinc-200 rounded-lg px-3 text-xs bg-white"
+              />
+              <input
+                value={newProductForm.stickCount}
+                onChange={(e) =>
+                  setNewProductForm({ ...newProductForm, stickCount: e.target.value })
+                }
+                placeholder="Sticks / Pack (optional)"
+                className="min-h-[40px] border border-zinc-200 rounded-lg px-3 text-xs bg-white"
+              />
+              <input
+                required
+                value={newProductForm.fragrances}
+                onChange={(e) =>
+                  setNewProductForm({ ...newProductForm, fragrances: e.target.value })
+                }
+                placeholder="Fragrances (comma separated) *"
+                className="sm:col-span-2 min-h-[40px] border border-zinc-200 rounded-lg px-3 text-xs bg-white"
+              />
+              <input
+                value={newProductForm.schemeLabel}
+                onChange={(e) =>
+                  setNewProductForm({ ...newProductForm, schemeLabel: e.target.value })
+                }
+                placeholder="Scheme Label (e.g. 1 Outer = 24+4)"
+                className="min-h-[40px] border border-zinc-200 rounded-lg px-3 text-xs bg-white"
+              />
+              <input
+                required
+                type="number"
+                step="0.5"
+                min={0}
+                value={newProductForm.mrp}
+                onChange={(e) => setNewProductForm({ ...newProductForm, mrp: e.target.value })}
+                placeholder="MRP (₹) *"
+                className="min-h-[40px] border border-zinc-200 rounded-lg px-3 text-xs font-mono-num bg-white"
+              />
+              <input
+                type="number"
+                step="0.5"
+                min={0}
+                value={newProductForm.retailerRate}
+                onChange={(e) =>
+                  setNewProductForm({ ...newProductForm, retailerRate: e.target.value })
+                }
+                placeholder="Retailer Rate (defaults MRP)"
+                className="min-h-[40px] border border-zinc-200 rounded-lg px-3 text-xs font-mono-num bg-white"
+              />
+              <input
+                type="number"
+                step="0.5"
+                min={0}
+                value={newProductForm.wholesalerRate}
+                onChange={(e) =>
+                  setNewProductForm({ ...newProductForm, wholesalerRate: e.target.value })
+                }
+                placeholder="Wholesaler Rate (defaults Retailer)"
+                className="min-h-[40px] border border-zinc-200 rounded-lg px-3 text-xs font-mono-num bg-white"
+              />
+              <input
+                type="number"
+                step="0.5"
+                min={0}
+                value={newProductForm.distributorRate}
+                onChange={(e) =>
+                  setNewProductForm({ ...newProductForm, distributorRate: e.target.value })
+                }
+                placeholder="Distributor Rate (defaults Wholesaler)"
+                className="min-h-[40px] border border-zinc-200 rounded-lg px-3 text-xs font-mono-num bg-white"
+              />
+              <button
+                type="submit"
+                disabled={creatingProduct}
+                className="min-h-[40px] rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-semibold px-4 cursor-pointer"
+              >
+                {creatingProduct ? 'Adding...' : 'Save New Product'}
+              </button>
+            </form>
+          )}
 
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
@@ -519,7 +956,8 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
                   <th className="py-2.5 pr-4 font-medium text-right">MRP</th>
                   <th className="py-2.5 pr-4 font-medium text-right">Retailer (₹)</th>
                   <th className="py-2.5 pr-4 font-medium text-right">Wholesaler (₹)</th>
-                  <th className="py-2.5 font-medium text-right">Distributor (₹)</th>
+                  <th className="py-2.5 pr-4 font-medium text-right">Distributor (₹)</th>
+                  {canManageData && <th className="py-2.5 font-medium text-right">Product</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-100">
@@ -530,7 +968,14 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
                   return (
                     <tr key={prod.id} className="hover:bg-zinc-50/70">
                       <td className="py-3 pr-4">
-                        <p className="font-semibold text-zinc-900">{prod.productName}</p>
+                        <p className="font-semibold text-zinc-900">
+                          {prod.productName}
+                          {!prod.isActive && (
+                            <span className="ml-2 px-1.5 py-0.5 rounded bg-red-100 text-red-700 text-[10px]">
+                              Inactive
+                            </span>
+                          )}
+                        </p>
                         <p className="text-zinc-500">
                           {prod.category} · {prod.fragrances.length} fragrances
                         </p>
@@ -555,12 +1000,15 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
                         }
                         const draft = priceDrafts[pr.id] || {
                           rate: String(Number(pr.priceWithScheme)),
-                          without: pr.priceWithoutScheme !== null ? String(Number(pr.priceWithoutScheme)) : '',
+                          without:
+                            pr.priceWithoutScheme !== null
+                              ? String(Number(pr.priceWithoutScheme))
+                              : '',
                           notes: pr.notes || '',
                         };
                         return (
                           <td key={pr.id} className="py-3 pr-4 text-right align-top">
-                            {canEditMasterPricing ? (
+                            {canManageData ? (
                               <div className="inline-flex flex-col items-end gap-1">
                                 <div className="inline-flex items-center gap-1 justify-end">
                                   <input
@@ -613,7 +1061,9 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
                                       setErrorMsg(null);
                                       try {
                                         const withoutNum =
-                                          draft.without.trim() === '' ? null : Number(draft.without);
+                                          draft.without.trim() === ''
+                                            ? null
+                                            : Number(draft.without);
                                         await onUpdatePrice(
                                           pr.id,
                                           Number(draft.rate),
@@ -651,6 +1101,18 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
                           </td>
                         );
                       })}
+                      {canManageData && (
+                        <td className="py-3 text-right align-top">
+                          <button
+                            type="button"
+                            onClick={() => openProductEditor(prod)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700 font-medium cursor-pointer"
+                          >
+                            <Edit3 className="w-3 h-3" />
+                            Edit
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   );
                 })}
@@ -693,7 +1155,7 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
                     phone: '',
                     email: '',
                     role: 'sales_rep',
-                    assignedZone: 'Badnapur & Karmad',
+                    assignedZone: '',
                     password: '',
                   });
                 } catch (err: any) {
@@ -744,7 +1206,7 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
               <input
                 value={newUserForm.assignedZone}
                 onChange={(e) => setNewUserForm({ ...newUserForm, assignedZone: e.target.value })}
-                placeholder="Default Zone (e.g. Badnapur & Karmad)"
+                placeholder="Default Zone (optional)"
                 className="sm:col-span-4 min-h-[40px] border border-zinc-200 rounded-lg px-3 text-xs bg-white"
               />
               <input
@@ -783,6 +1245,9 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
               <tbody className="divide-y divide-zinc-100">
                 {data.users.map((u) => {
                   const draft = userDrafts[u.id] || {
+                    fullName: u.fullName,
+                    phone: u.phone,
+                    email: u.email || '',
                     role: u.role,
                     zone: u.assignedZone || '',
                     newPassword: '',
@@ -791,18 +1256,62 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
                   const canEditThisUser =
                     canManageTeam && (u.role !== 'superadmin' || isSuperAdmin);
                   return (
-                    <tr key={u.id} className="hover:bg-zinc-50/70">
-                      <td className="py-3 pr-4 font-semibold text-zinc-900">
-                        {u.fullName}
-                        {!u.isActive && (
-                          <span className="ml-2 px-1.5 py-0.5 rounded bg-red-100 text-red-700 text-[10px]">
-                            Inactive
+                    <tr key={u.id} className="hover:bg-zinc-50/70 align-top">
+                      <td className="py-3 pr-4">
+                        {canEditThisUser && canManageData ? (
+                          <input
+                            value={draft.fullName}
+                            onChange={(e) =>
+                              setUserDrafts((prev) => ({
+                                ...prev,
+                                [u.id]: { ...draft, fullName: e.target.value },
+                              }))
+                            }
+                            className="border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs font-semibold w-40"
+                          />
+                        ) : (
+                          <span className="font-semibold text-zinc-900">
+                            {u.fullName}
+                            {!u.isActive && (
+                              <span className="ml-2 px-1.5 py-0.5 rounded bg-red-100 text-red-700 text-[10px]">
+                                Inactive
+                              </span>
+                            )}
                           </span>
                         )}
                       </td>
                       <td className="py-3 pr-4 font-mono-num text-zinc-600">
-                        <p>{u.phone}</p>
-                        {u.email && <p className="text-[11px] text-zinc-400">{u.email}</p>}
+                        {canEditThisUser && canManageData ? (
+                          <div className="space-y-1">
+                            <input
+                              value={draft.phone}
+                              onChange={(e) =>
+                                setUserDrafts((prev) => ({
+                                  ...prev,
+                                  [u.id]: { ...draft, phone: e.target.value },
+                                }))
+                              }
+                              className="border border-zinc-200 rounded-lg px-2 py-1 text-xs w-36"
+                            />
+                            <input
+                              type="email"
+                              value={draft.email}
+                              placeholder="Email (optional)"
+                              onChange={(e) =>
+                                setUserDrafts((prev) => ({
+                                  ...prev,
+                                  [u.id]: { ...draft, email: e.target.value },
+                                }))
+                              }
+                              className="block border border-zinc-200 rounded-lg px-2 py-1 text-[11px] w-36 font-sans"
+                            />
+                          </div>
+                        ) : (
+                          <>
+                            <p>{u.phone}</p>
+                            {u.email && <p className="text-[11px] text-zinc-400">{u.email}</p>}
+                          </>
+                        )}
                       </td>
                       <td className="py-3 pr-4">
                         {canEditThisUser ? (
@@ -826,9 +1335,7 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
                             <option value="production">Factory Supervisor</option>
                           </select>
                         ) : (
-                          <span className="text-zinc-700">
-                            {roleLabels[u.role] || u.role}
-                          </span>
+                          <span className="text-zinc-700">{roleLabels[u.role] || u.role}</span>
                         )}
                       </td>
                       <td className="py-3 pr-4">
@@ -841,7 +1348,7 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
                                 [u.id]: { ...draft, zone: e.target.value },
                               }))
                             }
-                            className="border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs w-40"
+                            className="border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs w-36"
                           />
                         ) : (
                           <span className="text-zinc-600">{u.assignedZone || '—'}</span>
@@ -885,7 +1392,7 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
                                 }))
                               }
                               placeholder="Optional new password"
-                              className="border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs w-40"
+                              className="border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs w-36"
                             />
                           ) : (
                             <span className="text-zinc-400">—</span>
@@ -903,19 +1410,27 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
                                 setNotice(null);
                                 setTeamError(null);
                                 try {
-                                  await onUpdateUserRole(
-                                    u.id,
-                                    draft.role,
-                                    draft.zone,
-                                    draft.newPassword || undefined,
-                                    draft.isActive
-                                  );
+                                  await onUpdateUserRole(u.id, {
+                                    ...(canManageData
+                                      ? {
+                                          fullName: draft.fullName.trim(),
+                                          phone: draft.phone.trim(),
+                                          email: draft.email.trim(),
+                                        }
+                                      : {}),
+                                    role: draft.role,
+                                    assignedZone: draft.zone,
+                                    ...(draft.newPassword
+                                      ? { newPassword: draft.newPassword }
+                                      : {}),
+                                    isActive: draft.isActive,
+                                  });
                                   setUserDrafts((prev) => {
                                     const copy = { ...prev };
                                     delete copy[u.id];
                                     return copy;
                                   });
-                                  setNotice(`Updated settings for ${u.fullName}.`);
+                                  setNotice(`Updated settings for ${draft.fullName || u.fullName}.`);
                                 } catch (err: any) {
                                   setTeamError(err?.message || 'Could not update user.');
                                 } finally {
@@ -935,6 +1450,334 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
               </tbody>
             </table>
           </div>
+        </div>
+      )}
+
+      {/* SECTION 5: SHOPS DATA MANAGEMENT (SUPER ADMIN & MARKETING COORDINATOR) */}
+      {section === 'shops' && canManageData && (
+        <div className="bg-white border border-zinc-200 rounded-2xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="font-display text-base font-semibold text-zinc-900">
+                Shops &amp; Outlets Data Management ({filteredShops.length})
+              </h3>
+              <p className="text-xs text-zinc-500">
+                Edit outlet names, contacts, phone numbers, tiers, zones, addresses, or export the full shop directory to Excel
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={filteredShops.length === 0 || exportingShops}
+              onClick={handleExportShopsExcel}
+              className="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              {exportingShops ? 'Exporting...' : 'Export Shops (.xlsx)'}
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="relative flex-1 min-w-[220px]">
+              <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={shopSearch}
+                onChange={(e) => setShopSearch(e.target.value)}
+                placeholder="Search shop name, contact, phone, zone, or address..."
+                className="w-full min-h-[38px] pl-9 pr-3 border border-zinc-200 rounded-xl text-xs bg-zinc-50 focus:bg-white focus:outline-none focus:border-amber-700"
+              />
+            </div>
+            <div className="flex items-center gap-1.5">
+              {(['all', 'retailer', 'wholesaler', 'distributor'] as const).map((tier) => (
+                <button
+                  key={tier}
+                  type="button"
+                  onClick={() => setShopTierFilter(tier)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium capitalize cursor-pointer ${
+                    shopTierFilter === tier
+                      ? 'bg-zinc-900 text-white'
+                      : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200'
+                  }`}
+                >
+                  {tier}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-zinc-200 text-zinc-500">
+                  <th className="py-2.5 pr-4 font-medium">Business Name</th>
+                  <th className="py-2.5 pr-4 font-medium">Contact &amp; Phone</th>
+                  <th className="py-2.5 pr-4 font-medium">Tier &amp; Potential</th>
+                  <th className="py-2.5 pr-4 font-medium">Zone &amp; Address</th>
+                  <th className="py-2.5 font-medium text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-100">
+                {filteredShops.map((acc) => (
+                  <tr key={acc.id} className="hover:bg-zinc-50/70 align-top">
+                    <td className="py-3 pr-4 font-semibold text-zinc-900">{acc.businessName}</td>
+                    <td className="py-3 pr-4 text-zinc-600">
+                      <p>{acc.contactPerson || '—'}</p>
+                      <p className="font-mono-num text-zinc-800">{acc.phone}</p>
+                    </td>
+                    <td className="py-3 pr-4 capitalize text-zinc-700">
+                      <p className="font-medium">{acc.accountType}</p>
+                      <p className="text-zinc-500">{acc.potentialTier || 'Standard'}</p>
+                    </td>
+                    <td className="py-3 pr-4 max-w-[280px]">
+                      <p className="font-medium text-zinc-800">{acc.zone}</p>
+                      <p className="text-zinc-500">{acc.address || '—'}</p>
+                    </td>
+                    <td className="py-3 text-right">
+                      <button
+                        type="button"
+                        onClick={() => openShopEditor(acc)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700 font-medium cursor-pointer"
+                      >
+                        <Edit3 className="w-3 h-3" />
+                        Edit
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Edit Product */}
+      {editingProduct && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
+          <form
+            onSubmit={handleSaveEditedProduct}
+            className="w-full max-w-md bg-white rounded-2xl border border-zinc-200 p-6 space-y-4 shadow-xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-base font-bold text-zinc-900">Edit Product SKU</h3>
+              <button
+                type="button"
+                onClick={() => setEditingProduct(null)}
+                className="p-1.5 text-zinc-500 hover:bg-zinc-100 rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-3 text-xs">
+              <input
+                required
+                value={editingProduct.productName}
+                onChange={(e) =>
+                  setEditingProduct({ ...editingProduct, productName: e.target.value })
+                }
+                placeholder="Product Name *"
+                className="w-full min-h-[40px] border border-zinc-200 rounded-xl px-3 text-sm"
+              />
+              <div className="grid grid-cols-2 gap-3">
+                <input
+                  required
+                  value={editingProduct.category}
+                  onChange={(e) =>
+                    setEditingProduct({ ...editingProduct, category: e.target.value })
+                  }
+                  placeholder="Category *"
+                  className="min-h-[40px] border border-zinc-200 rounded-xl px-3 text-sm"
+                />
+                <input
+                  required
+                  value={editingProduct.weightLabel}
+                  onChange={(e) =>
+                    setEditingProduct({ ...editingProduct, weightLabel: e.target.value })
+                  }
+                  placeholder="Weight Label *"
+                  className="min-h-[40px] border border-zinc-200 rounded-xl px-3 text-sm"
+                />
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <input
+                  value={editingProduct.stickCount}
+                  onChange={(e) =>
+                    setEditingProduct({ ...editingProduct, stickCount: e.target.value })
+                  }
+                  placeholder="Sticks"
+                  className="min-h-[40px] border border-zinc-200 rounded-xl px-3 text-sm"
+                />
+                <input
+                  required
+                  type="number"
+                  step="0.5"
+                  min={0}
+                  value={editingProduct.mrp}
+                  onChange={(e) => setEditingProduct({ ...editingProduct, mrp: e.target.value })}
+                  placeholder="MRP (₹) *"
+                  className="min-h-[40px] border border-zinc-200 rounded-xl px-3 text-sm font-mono-num"
+                />
+                <input
+                  type="number"
+                  min={0}
+                  value={editingProduct.minStockOuters}
+                  onChange={(e) =>
+                    setEditingProduct({ ...editingProduct, minStockOuters: e.target.value })
+                  }
+                  placeholder="Min Stock"
+                  className="min-h-[40px] border border-zinc-200 rounded-xl px-3 text-sm font-mono-num"
+                />
+              </div>
+              <input
+                value={editingProduct.schemeLabel}
+                onChange={(e) =>
+                  setEditingProduct({ ...editingProduct, schemeLabel: e.target.value })
+                }
+                placeholder="Scheme Label"
+                className="w-full min-h-[40px] border border-zinc-200 rounded-xl px-3 text-sm"
+              />
+              <input
+                value={editingProduct.fragrances}
+                onChange={(e) =>
+                  setEditingProduct({ ...editingProduct, fragrances: e.target.value })
+                }
+                placeholder="Fragrances (comma separated)"
+                className="w-full min-h-[40px] border border-zinc-200 rounded-xl px-3 text-sm"
+              />
+              <label className="flex items-center gap-2 pt-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={editingProduct.isActive}
+                  onChange={(e) =>
+                    setEditingProduct({ ...editingProduct, isActive: e.target.checked })
+                  }
+                  className="w-4 h-4 accent-amber-800 rounded"
+                />
+                <span className="text-xs font-medium text-zinc-700">Active in Order Booking</span>
+              </label>
+            </div>
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setEditingProduct(null)}
+                className="flex-1 min-h-[42px] rounded-xl border border-zinc-200 text-xs font-semibold text-zinc-700 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingProduct}
+                className="flex-1 min-h-[42px] rounded-xl bg-amber-800 hover:bg-amber-900 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+              >
+                {savingProduct ? 'Saving...' : 'Save Product'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal: Edit Shop */}
+      {editingShop && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
+          <form
+            onSubmit={handleSaveEditedShop}
+            className="w-full max-w-md bg-white rounded-2xl border border-zinc-200 p-6 space-y-4 shadow-xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-base font-bold text-zinc-900">
+                Edit Shop / Outlet Details
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingShop(null)}
+                className="p-1.5 text-zinc-500 hover:bg-zinc-100 rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-3">
+              <input
+                required
+                value={editingShop.businessName}
+                onChange={(e) => setEditingShop({ ...editingShop, businessName: e.target.value })}
+                placeholder="Business / Shop Name *"
+                className="w-full min-h-[42px] border border-zinc-200 rounded-xl px-3 text-sm"
+              />
+              <div className="grid grid-cols-2 gap-3">
+                <input
+                  value={editingShop.contactPerson}
+                  onChange={(e) =>
+                    setEditingShop({ ...editingShop, contactPerson: e.target.value })
+                  }
+                  placeholder="Contact Person"
+                  className="min-h-[42px] border border-zinc-200 rounded-xl px-3 text-sm"
+                />
+                <input
+                  required
+                  value={editingShop.phone}
+                  onChange={(e) => setEditingShop({ ...editingShop, phone: e.target.value })}
+                  placeholder="Phone *"
+                  className="min-h-[42px] border border-zinc-200 rounded-xl px-3 text-sm font-mono-num"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <select
+                  value={editingShop.accountType}
+                  onChange={(e) =>
+                    setEditingShop({
+                      ...editingShop,
+                      accountType: e.target.value as CustomerTier,
+                    })
+                  }
+                  className="min-h-[42px] border border-zinc-200 rounded-xl px-3 text-sm bg-white"
+                >
+                  <option value="retailer">Retailer</option>
+                  <option value="wholesaler">Wholesaler</option>
+                  <option value="distributor">Distributor</option>
+                </select>
+                <select
+                  value={editingShop.potentialTier}
+                  onChange={(e) =>
+                    setEditingShop({ ...editingShop, potentialTier: e.target.value })
+                  }
+                  className="min-h-[42px] border border-zinc-200 rounded-xl px-3 text-sm bg-white"
+                >
+                  <option value="Very High">Very High</option>
+                  <option value="High">High</option>
+                  <option value="Medium High">Medium High</option>
+                  <option value="Standard">Standard</option>
+                </select>
+              </div>
+              <input
+                required
+                value={editingShop.zone}
+                onChange={(e) => setEditingShop({ ...editingShop, zone: e.target.value })}
+                placeholder="Market Zone *"
+                className="w-full min-h-[42px] border border-zinc-200 rounded-xl px-3 text-sm"
+              />
+              <input
+                value={editingShop.address}
+                onChange={(e) => setEditingShop({ ...editingShop, address: e.target.value })}
+                placeholder="Full Address"
+                className="w-full min-h-[42px] border border-zinc-200 rounded-xl px-3 text-sm"
+              />
+            </div>
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setEditingShop(null)}
+                className="flex-1 min-h-[42px] rounded-xl border border-zinc-200 text-xs font-semibold text-zinc-700 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingShop}
+                className="flex-1 min-h-[42px] rounded-xl bg-amber-800 hover:bg-amber-900 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+              >
+                {savingShop ? 'Saving...' : 'Save Changes'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

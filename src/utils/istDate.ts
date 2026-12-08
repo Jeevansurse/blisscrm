@@ -74,7 +74,6 @@ export function buildShopkeeperWhatsAppReceipt(params: {
   businessName: string;
   tier: string;
   dateIST: string;
-  paymentMode: string;
   items: CartItem[];
   totalAmount: number;
 }): string {
@@ -87,7 +86,7 @@ export function buildShopkeeperWhatsAppReceipt(params: {
 
   return `*BLISS PREMIUM AGARBATTI – ORDER CONFIRMATION*
 Party: *${params.businessName}* (${params.tier.toUpperCase()})
-Date: ${params.dateIST} | Payment: ${params.paymentMode}
+Date: ${params.dateIST}
 
 ${lines}
 

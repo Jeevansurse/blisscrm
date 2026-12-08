@@ -847,7 +847,7 @@ try {
     // PATCH /api/orders/:id/dispatch
     if ($method === 'PATCH' && preg_match('#^/orders/([^/]+)/dispatch$#', $route, $m)) {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'admin', 'marketing_coordinator', 'sales_manager', 'production', 'delivery']);
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'sales_manager', 'production', 'delivery']);
 
         $orderId = $m[1];
         $body = read_json_body();
@@ -990,10 +990,88 @@ try {
         ]);
     }
 
+    // PATCH /api/accounts/:id (Data management: Super Admin & Marketing Coordinator)
+    if ($method === 'PATCH' && preg_match('#^/accounts/([^/]+)$#', $route, $m)) {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin', 'marketing_coordinator']);
+
+        $accId = $m[1];
+        if (!preg_match(UUID_RE, $accId)) {
+            json_response(400, ['error' => 'Invalid shop/account ID.']);
+        }
+        $sel = $pdo->prepare('SELECT * FROM accounts WHERE id = :id LIMIT 1');
+        $sel->execute([':id' => $accId]);
+        $existing = $sel->fetch();
+        if (!$existing) {
+            json_response(404, ['error' => 'Shop account not found.']);
+        }
+
+        $body = read_json_body();
+        $businessName = array_key_exists('businessName', $body)
+            ? trim((string)$body['businessName'])
+            : (string)$existing['business_name'];
+        $phone = array_key_exists('phone', $body)
+            ? trim((string)$body['phone'])
+            : (string)$existing['phone'];
+        $accountType = array_key_exists('accountType', $body)
+            ? (string)$body['accountType']
+            : (string)$existing['account_type'];
+        $zone = array_key_exists('zone', $body)
+            ? trim((string)$body['zone'])
+            : (string)$existing['zone'];
+
+        if ($businessName === '' || $phone === '' || $zone === '' || !in_array($accountType, VALID_TIERS, true)) {
+            json_response(400, ['error' => 'Valid business name, phone, zone, and tier (retailer/wholesaler/distributor) are required.']);
+        }
+
+        $contact = array_key_exists('contactPerson', $body)
+            ? (is_string($body['contactPerson']) ? trim($body['contactPerson']) : null)
+            : $existing['contact_person'];
+        $address = array_key_exists('address', $body)
+            ? (is_string($body['address']) ? trim($body['address']) : null)
+            : $existing['address'];
+        $potential = array_key_exists('potentialTier', $body) && is_string($body['potentialTier'])
+            ? trim($body['potentialTier'])
+            : (string)$existing['potential_tier'];
+
+        $upd = $pdo->prepare(
+            'UPDATE accounts
+             SET business_name = :name, contact_person = :contact, phone = :phone, account_type = :type, zone = :zone, address = :address, potential_tier = :potential
+             WHERE id = :id'
+        );
+        $upd->execute([
+            ':name' => $businessName,
+            ':contact' => ($contact !== null && $contact !== '') ? $contact : null,
+            ':phone' => $phone,
+            ':type' => $accountType,
+            ':zone' => $zone,
+            ':address' => ($address !== null && $address !== '') ? $address : null,
+            ':potential' => $potential !== '' ? $potential : 'High',
+            ':id' => $accId,
+        ]);
+
+        $sel->execute([':id' => $accId]);
+        $a = $sel->fetch();
+        json_response(200, [
+            'id' => (string)$a['id'],
+            'businessName' => (string)$a['business_name'],
+            'contactPerson' => $a['contact_person'],
+            'phone' => (string)$a['phone'],
+            'accountType' => (string)$a['account_type'],
+            'zone' => (string)$a['zone'],
+            'address' => $a['address'],
+            'potentialTier' => $a['potential_tier'],
+            'latitude' => $a['latitude'] !== null ? (float)$a['latitude'] : null,
+            'longitude' => $a['longitude'] !== null ? (float)$a['longitude'] : null,
+            'isRepeatCustomer' => (bool)$a['is_repeat_customer'],
+            'createdAt' => iso_ist((string)$a['created_at']) ?? '',
+        ]);
+    }
+
     // POST /api/beats
     if ($method === 'POST' && $route === '/beats') {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'admin', 'marketing_coordinator', 'sales_manager']);
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'sales_manager']);
 
         $body = read_json_body();
         $salesRepId = (string)($body['salesRepId'] ?? '');
@@ -1139,7 +1217,7 @@ try {
     // POST /api/leads
     if ($method === 'POST' && $route === '/leads') {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'admin', 'marketing_coordinator', 'sales_manager', 'sales_rep']);
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'sales_manager', 'sales_rep']);
 
         $body = read_json_body();
         $businessName = trim((string)($body['businessName'] ?? ''));
@@ -1150,7 +1228,8 @@ try {
         }
         $id = uuidv4();
         $contact = isset($body['contactPerson']) && is_string($body['contactPerson']) ? trim($body['contactPerson']) : null;
-        $leadType = in_array((string)($body['leadType'] ?? ''), VALID_TIERS, true) ? (string)$body['leadType'] : 'wholesaler';
+        $rawLeadType = trim((string)($body['leadType'] ?? ''));
+        $leadType = $rawLeadType !== '' ? substr($rawLeadType, 0, 32) : 'wholesaler';
         $source = is_string($body['source'] ?? null) ? substr(trim($body['source']), 0, 60) : 'Field Survey';
         $rawNext = $body['nextFollowupDate'] ?? null;
         $nextDate = (is_string($rawNext) && preg_match(DATE_RE, $rawNext)) ? $rawNext : today_ist();
@@ -1180,7 +1259,7 @@ try {
     // PATCH /api/leads/:id
     if ($method === 'PATCH' && preg_match('#^/leads/([^/]+)$#', $route, $m)) {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'admin', 'marketing_coordinator', 'sales_manager']);
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'sales_manager']);
 
         $leadId = $m[1];
         $body = read_json_body();
@@ -1239,7 +1318,11 @@ try {
                         'INSERT INTO accounts (id, business_name, contact_person, phone, account_type, zone, address, potential_tier, is_repeat_customer)
                          VALUES (:id, :name, :contact, :phone, :type, :zone, :address, :potential, 0)'
                     );
-                    $accType = $existing['lead_type'] ?: 'wholesaler';
+                    $rawType = (string)($existing['lead_type'] ?: 'wholesaler');
+                    $accType = in_array($rawType, VALID_TIERS, true) ? $rawType : 'wholesaler';
+                    $convNote = $accType === $rawType
+                        ? "Converted from {$existing['source']} lead"
+                        : "Converted from {$existing['source']} lead ({$rawType})";
                     $insAcc->execute([
                         ':id' => $accId,
                         ':name' => $existing['business_name'],
@@ -1247,7 +1330,7 @@ try {
                         ':phone' => $existing['phone'],
                         ':type' => $accType,
                         ':zone' => $existing['city_zone'],
-                        ':address' => "Converted from {$existing['source']} lead",
+                        ':address' => $convNote,
                         ':potential' => $accType === 'distributor' ? 'Very High' : 'High',
                     ]);
                     $accSel = $pdo->prepare('SELECT * FROM accounts WHERE id = :id');
@@ -1279,7 +1362,7 @@ try {
     // POST /api/competitor-surveys
     if ($method === 'POST' && $route === '/competitor-surveys') {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'admin', 'marketing_coordinator', 'sales_manager', 'sales_rep']);
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'sales_manager', 'sales_rep']);
 
         $body = read_json_body();
         $zone = trim((string)($body['zone'] ?? ''));
@@ -1313,7 +1396,7 @@ try {
     // POST /api/production/batches
     if ($method === 'POST' && $route === '/production/batches') {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'admin', 'marketing_coordinator', 'production']);
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'production']);
 
         $body = read_json_body();
         $productId = (int)($body['productId'] ?? 0);
@@ -1370,7 +1453,7 @@ try {
     // POST /api/inventory/movements
     if ($method === 'POST' && $route === '/inventory/movements') {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'admin', 'marketing_coordinator', 'sales_manager', 'production']);
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'sales_manager', 'production']);
 
         $body = read_json_body();
         $productId = (int)($body['productId'] ?? 0);
@@ -1402,7 +1485,7 @@ try {
     // PATCH /api/raw-materials/:id
     if ($method === 'PATCH' && preg_match('#^/raw-materials/(\d+)$#', $route, $m)) {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'admin', 'marketing_coordinator', 'production']);
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'production']);
 
         $id = (int)$m[1];
         $body = read_json_body();
@@ -1427,6 +1510,160 @@ try {
         }
         $sel = $pdo->prepare('SELECT * FROM raw_materials WHERE id = :id');
         $sel->execute([':id' => $id]);
+        json_response(200, $sel->fetch() ?: []);
+    }
+
+    // POST /api/products (Super Admin & Marketing Coordinator only)
+    if ($method === 'POST' && $route === '/products') {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin', 'marketing_coordinator']);
+
+        $body = read_json_body();
+        $category = trim((string)($body['category'] ?? 'Combo Packs')) ?: 'Combo Packs';
+        $productName = trim((string)($body['productName'] ?? ''));
+        $weightLabel = trim((string)($body['weightLabel'] ?? ''));
+        $stickCount = isset($body['stickCount']) && is_string($body['stickCount']) ? trim($body['stickCount']) : null;
+        $fragsRaw = $body['fragrances'] ?? ['Standard'];
+        $fragrances = is_array($fragsRaw)
+            ? array_values(array_filter(array_map(static fn($f) => trim((string)$f), $fragsRaw), static fn($f) => $f !== ''))
+            : array_values(array_filter(array_map('trim', explode(',', (string)$fragsRaw)), static fn($f) => $f !== ''));
+        if (count($fragrances) === 0) {
+            $fragrances = ['Standard'];
+        }
+        $mrp = isset($body['mrp']) && is_numeric($body['mrp']) ? max(0.0, (float)$body['mrp']) : -1;
+        $schemeLabel = isset($body['schemeLabel']) && is_string($body['schemeLabel']) ? trim($body['schemeLabel']) : 'Standard';
+        $minStockOuters = isset($body['minStockOuters']) && is_numeric($body['minStockOuters'])
+            ? max(0, (int)$body['minStockOuters'])
+            : 20;
+
+        if ($productName === '' || $weightLabel === '' || $mrp < 0) {
+            json_response(400, ['error' => 'Product name, pack weight label, and valid MRP are required.']);
+        }
+
+        $retailerRate = isset($body['retailerRate']) && is_numeric($body['retailerRate']) ? max(0.0, (float)$body['retailerRate']) : $mrp;
+        $wholesalerRate = isset($body['wholesalerRate']) && is_numeric($body['wholesalerRate']) ? max(0.0, (float)$body['wholesalerRate']) : $retailerRate;
+        $distributorRate = isset($body['distributorRate']) && is_numeric($body['distributorRate']) ? max(0.0, (float)$body['distributorRate']) : $wholesalerRate;
+
+        $pdo->beginTransaction();
+        try {
+            $insProd = $pdo->prepare(
+                'INSERT INTO products (category, product_name, weight_label, stick_count, fragrances, mrp, scheme_label, outer_paid_qty, outer_free_qty, min_stock_outers, is_active)
+                 VALUES (:cat, :name, :weight, :sticks, :frags, :mrp, :scheme, 1, 0, :min_stock, 1)'
+            );
+            $insProd->execute([
+                ':cat' => $category,
+                ':name' => $productName,
+                ':weight' => $weightLabel,
+                ':sticks' => ($stickCount !== null && $stickCount !== '') ? $stickCount : null,
+                ':frags' => json_encode($fragrances, JSON_UNESCAPED_UNICODE),
+                ':mrp' => number_format($mrp, 2, '.', ''),
+                ':scheme' => $schemeLabel !== '' ? $schemeLabel : 'Standard',
+                ':min_stock' => $minStockOuters,
+            ]);
+            $productId = (int)$pdo->lastInsertId();
+
+            $insPrice = $pdo->prepare(
+                'INSERT INTO product_prices (product_id, tier, price_with_scheme, price_without_scheme, notes)
+                 VALUES (:pid, :tier, :rate, :rate2, :notes)'
+            );
+            foreach ([
+                ['retailer', $retailerRate],
+                ['wholesaler', $wholesalerRate],
+                ['distributor', $distributorRate],
+            ] as [$tier, $rate]) {
+                $formatted = number_format($rate, 2, '.', '');
+                $insPrice->execute([
+                    ':pid' => $productId,
+                    ':tier' => $tier,
+                    ':rate' => $formatted,
+                    ':rate2' => $formatted,
+                    ':notes' => "$rate/outer",
+                ]);
+            }
+            $pdo->commit();
+        } catch (Throwable $e) {
+            $pdo->rollBack();
+            throw $e;
+        }
+
+        $sel = $pdo->prepare('SELECT * FROM products WHERE id = :id');
+        $sel->execute([':id' => $productId]);
+        json_response(201, $sel->fetch() ?: []);
+    }
+
+    // PATCH /api/products/:id (Super Admin & Marketing Coordinator only)
+    if ($method === 'PATCH' && preg_match('#^/products/(\d+)$#', $route, $m)) {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin', 'marketing_coordinator']);
+
+        $productId = (int)$m[1];
+        $sel = $pdo->prepare('SELECT * FROM products WHERE id = :id LIMIT 1');
+        $sel->execute([':id' => $productId]);
+        $existing = $sel->fetch();
+        if (!$existing) {
+            json_response(404, ['error' => 'Product not found.']);
+        }
+
+        $body = read_json_body();
+        $productName = array_key_exists('productName', $body)
+            ? trim((string)$body['productName'])
+            : (string)$existing['product_name'];
+        $category = array_key_exists('category', $body)
+            ? trim((string)$body['category'])
+            : (string)$existing['category'];
+        $weightLabel = array_key_exists('weightLabel', $body)
+            ? trim((string)$body['weightLabel'])
+            : (string)$existing['weight_label'];
+        $stickCount = array_key_exists('stickCount', $body)
+            ? (is_string($body['stickCount']) ? trim($body['stickCount']) : null)
+            : $existing['stick_count'];
+        $schemeLabel = array_key_exists('schemeLabel', $body)
+            ? (is_string($body['schemeLabel']) ? trim($body['schemeLabel']) : null)
+            : $existing['scheme_label'];
+        $mrp = array_key_exists('mrp', $body) && is_numeric($body['mrp'])
+            ? max(0.0, (float)$body['mrp'])
+            : (float)$existing['mrp'];
+        $minStockOuters = array_key_exists('minStockOuters', $body) && is_numeric($body['minStockOuters'])
+            ? max(0, (int)$body['minStockOuters'])
+            : (int)$existing['min_stock_outers'];
+        $isActive = array_key_exists('isActive', $body)
+            ? (!empty($body['isActive']) ? 1 : 0)
+            : (int)$existing['is_active'];
+
+        $fragrancesJson = (string)$existing['fragrances'];
+        if (array_key_exists('fragrances', $body)) {
+            $fragsRaw = $body['fragrances'];
+            $fragrances = is_array($fragsRaw)
+                ? array_values(array_filter(array_map(static fn($f) => trim((string)$f), $fragsRaw), static fn($f) => $f !== ''))
+                : array_values(array_filter(array_map('trim', explode(',', (string)$fragsRaw)), static fn($f) => $f !== ''));
+            if (count($fragrances) > 0) {
+                $fragrancesJson = json_encode($fragrances, JSON_UNESCAPED_UNICODE);
+            }
+        }
+
+        if ($productName === '' || $category === '' || $weightLabel === '') {
+            json_response(400, ['error' => 'Product name, category, and weight label are required.']);
+        }
+
+        $upd = $pdo->prepare(
+            'UPDATE products
+             SET category = :cat, product_name = :name, weight_label = :weight, stick_count = :sticks, fragrances = :frags, mrp = :mrp, scheme_label = :scheme, min_stock_outers = :min_stock, is_active = :active
+             WHERE id = :id'
+        );
+        $upd->execute([
+            ':cat' => $category,
+            ':name' => $productName,
+            ':weight' => $weightLabel,
+            ':sticks' => ($stickCount !== null && $stickCount !== '') ? $stickCount : null,
+            ':frags' => $fragrancesJson,
+            ':mrp' => number_format($mrp, 2, '.', ''),
+            ':scheme' => ($schemeLabel !== null && $schemeLabel !== '') ? $schemeLabel : null,
+            ':min_stock' => $minStockOuters,
+            ':active' => $isActive,
+            ':id' => $productId,
+        ]);
+
+        $sel->execute([':id' => $productId]);
         json_response(200, $sel->fetch() ?: []);
     }
 
@@ -1463,7 +1700,7 @@ try {
     // POST /api/users (Create team user with local password)
     if ($method === 'POST' && $route === '/users') {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'admin', 'owner', 'marketing_coordinator']);
+        require_roles($user, ['superadmin', 'owner', 'marketing_coordinator']);
 
         $body = read_json_body();
         $fullName = trim((string)($body['fullName'] ?? ''));
@@ -1471,7 +1708,7 @@ try {
         $phone = trim((string)($body['phone'] ?? ''));
         $password = (string)($body['password'] ?? '');
         $role = (string)($body['role'] ?? 'sales_rep');
-        $assignedZone = trim((string)($body['assignedZone'] ?? '')) ?: 'Badnapur & Karmad';
+        $assignedZone = trim((string)($body['assignedZone'] ?? '')) ?: 'General';
 
         if ($fullName === '' || $phone === '' || strlen($password) < 6) {
             json_response(400, ['error' => 'Full name, phone number, and password (min 6 characters) are required.']);
@@ -1506,7 +1743,7 @@ try {
     // PATCH /api/users/:id
     if ($method === 'PATCH' && preg_match('#^/users/([^/]+)$#', $route, $m)) {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'admin', 'owner', 'marketing_coordinator']);
+        require_roles($user, ['superadmin', 'owner', 'marketing_coordinator']);
 
         $userId = $m[1];
         $body = read_json_body();
@@ -1524,6 +1761,20 @@ try {
 
         if (($targetUser['role'] === 'superadmin' || $role === 'superadmin') && $user['role'] !== 'superadmin') {
             json_response(403, ['error' => 'Only a Super Admin can modify or assign the Super Admin role.']);
+        }
+
+        $fullName = array_key_exists('fullName', $body) && is_string($body['fullName'])
+            ? trim($body['fullName'])
+            : (string)$targetUser['full_name'];
+        $phone = array_key_exists('phone', $body) && is_string($body['phone'])
+            ? trim($body['phone'])
+            : (string)$targetUser['phone'];
+        $email = array_key_exists('email', $body)
+            ? (is_string($body['email']) ? trim(strtolower($body['email'])) : '')
+            : (string)($targetUser['email'] ?? '');
+
+        if ($fullName === '' || $phone === '') {
+            json_response(400, ['error' => 'Full name and phone number are required.']);
         }
 
         $assignedZone = isset($body['assignedZone']) && is_string($body['assignedZone'])
@@ -1544,9 +1795,12 @@ try {
         }
 
         $upd = $pdo->prepare(
-            'UPDATE users SET role = :role, assigned_zone = COALESCE(:zone, assigned_zone), is_active = :active WHERE id = :id'
+            'UPDATE users SET full_name = :name, phone = :phone, email = :email, role = :role, assigned_zone = COALESCE(:zone, assigned_zone), is_active = :active WHERE id = :id'
         );
         $upd->execute([
+            ':name' => $fullName,
+            ':phone' => $phone,
+            ':email' => $email !== '' ? $email : null,
             ':role' => $role,
             ':zone' => $assignedZone,
             ':active' => $isActiveVal,

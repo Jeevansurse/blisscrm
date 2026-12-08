@@ -1,8 +1,7 @@
 param(
   [string]$SshKeyPath,
   [switch]$IncludeApi,
-  [switch]$IncludeHtaccess,
-  [switch]$IncludeGuide
+  [switch]$IncludeHtaccess
 )
 
 $ErrorActionPreference = "Stop"
@@ -62,21 +61,7 @@ try {
   ssh -i $SshKeyPath -o IdentitiesOnly=yes -p $SshPort -o BatchMode=yes -o ConnectTimeout=10 $SshHost $remoteCmd
   if ($LASTEXITCODE -ne 0) { throw "Remote extraction/check failed." }
 
-  if ($IncludeGuide) {
-    Write-Host "6. Uploading Client User Guide & screenshots..." -ForegroundColor Cyan
-    $GuideTar = Join-Path ([System.IO.Path]::GetTempPath()) "bliss_guide_deploy.tar.gz"
-    if (Test-Path $GuideTar) { Remove-Item -Force $GuideTar }
-    tar -czf $GuideTar -C (Join-Path $RepoRoot "docs") screenshots Bliss_CRM_User_Guide.pdf
-    scp -i $SshKeyPath -o IdentitiesOnly=yes -P $SshPort -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=5 `
-      (Join-Path $RepoRoot "docs\Bliss_CRM_User_Guide.html") "${SshHost}:${RemoteRoot}/how-to-use.html"
-    scp -i $SshKeyPath -o IdentitiesOnly=yes -P $SshPort -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=5 `
-      $GuideTar "${SshHost}:~/bliss_guide_deploy.tar.gz"
-    ssh -i $SshKeyPath -o IdentitiesOnly=yes -p $SshPort -o BatchMode=yes -o ConnectTimeout=10 $SshHost `
-      "tar -xzf ~/bliss_guide_deploy.tar.gz -C $RemoteRoot/ && rm -f ~/bliss_guide_deploy.tar.gz && chmod 755 $RemoteRoot/screenshots && chmod 644 $RemoteRoot/screenshots/* $RemoteRoot/how-to-use.html $RemoteRoot/Bliss_CRM_User_Guide.pdf"
-    if (Test-Path $GuideTar) { Remove-Item -Force $GuideTar }
-  }
-
-  Write-Host "7. Verifying live endpoints..." -ForegroundColor Cyan
+  Write-Host "6. Verifying live endpoints..." -ForegroundColor Cyan
   $health = Invoke-WebRequest -Uri "https://blisscrm.voxorbit.in/api/health" -UseBasicParsing
   Write-Host "Health: $($health.StatusCode) $($health.Content)" -ForegroundColor Green
   $sw = Invoke-WebRequest -Uri "https://blisscrm.voxorbit.in/sw-v2.js" -Method Head -UseBasicParsing

@@ -1,8 +1,9 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
   Briefcase,
   ClipboardList,
+  Eye,
   Factory,
   KeyRound,
   LogOut,
@@ -27,6 +28,7 @@ import { DeliveryView } from './components/DeliveryView';
 type ModuleTab = 'field' | 'vitals' | 'leads' | 'inventory' | 'delivery' | 'production';
 
 const OFFLINE_CACHE_KEY = 'bliss_crm_offline_cache_v1';
+const VALID_TABS: ModuleTab[] = ['field', 'vitals', 'leads', 'inventory', 'delivery', 'production'];
 
 const ROLE_LABELS: Record<UserRole, string> = {
   superadmin: 'Super Admin',
@@ -47,18 +49,18 @@ const NAV_ITEMS: {
   roles: UserRole[];
 }[] = [
   {
-    id: 'field',
-    label: 'Field Sales & Orders',
-    shortLabel: 'Field',
-    icon: ClipboardList,
-    roles: ['superadmin', 'admin', 'marketing_coordinator', 'sales_manager', 'sales_rep', 'owner'],
-  },
-  {
     id: 'vitals',
     label: 'Executive Vitals',
     shortLabel: 'Vitals',
     icon: BarChart3,
     roles: ['superadmin', 'admin', 'owner', 'marketing_coordinator', 'sales_manager'],
+  },
+  {
+    id: 'field',
+    label: 'Field Sales & Orders',
+    shortLabel: 'Field',
+    icon: ClipboardList,
+    roles: ['superadmin', 'admin', 'marketing_coordinator', 'sales_manager', 'sales_rep', 'owner'],
   },
   {
     id: 'leads',
@@ -83,12 +85,25 @@ const NAV_ITEMS: {
   },
   {
     id: 'production',
-    label: 'Factory, Pricing & Team',
+    label: 'Factory, Pricing & Data',
     shortLabel: 'Factory',
     icon: Factory,
-    roles: ['superadmin', 'admin', 'owner', 'marketing_coordinator', 'production'],
+    roles: ['superadmin', 'owner', 'marketing_coordinator', 'production'],
   },
 ];
+
+function getDefaultTabForRole(role: UserRole): ModuleTab {
+  if (role === 'admin' || role === 'owner') return 'vitals';
+  if (role === 'delivery') return 'delivery';
+  if (role === 'production') return 'inventory';
+  return 'field';
+}
+
+function readTabFromHash(): ModuleTab | null {
+  if (typeof window === 'undefined') return null;
+  const raw = window.location.hash.replace(/^#/, '').trim() as ModuleTab;
+  return VALID_TABS.includes(raw) ? raw : null;
+}
 
 export default function App() {
   const { currentUser, authLoading, logout, getToken } = useAuth();
@@ -98,8 +113,9 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [cachedAt, setCachedAt] = useState<string | null>(null);
 
-  const [activeTab, setActiveTab] = useState<ModuleTab>('field');
+  const [activeTab, setActiveTab] = useState<ModuleTab>(() => readTabFromHash() || 'field');
   const [viewAsRole, setViewAsRole] = useState<UserRole | null>(null);
+  const prevUserIdRef = useRef<string | null>(null);
 
   // Change password modal state
   const [showPwModal, setShowPwModal] = useState(false);
@@ -120,7 +136,6 @@ export default function App() {
         );
         setData(payload);
 
-        // Offline Read Cache (stores today's beat shops, products & 3-tier rates for zero-signal zones)
         const syncStamp = new Date().toLocaleTimeString('en-IN', {
           timeZone: 'Asia/Kolkata',
           hour: '2-digit',
@@ -140,7 +155,6 @@ export default function App() {
           await logout();
           return;
         }
-        // Fallback to localStorage offline cache if network is unreachable
         try {
           const raw = localStorage.getItem(OFFLINE_CACHE_KEY);
           if (raw) {
@@ -167,6 +181,7 @@ export default function App() {
     } else {
       setData(null);
       setViewAsRole(null);
+      prevUserIdRef.current = null;
     }
   }, [currentUser, dateIST, fetchCRMData]);
 
@@ -179,12 +194,61 @@ export default function App() {
     [effectiveRole]
   );
 
-  // Ensure activeTab is always valid for the selected role view
+  // Set initial tab on user sign-in / user switch
   useEffect(() => {
-    if (visibleNav.length > 0 && !visibleNav.some((n) => n.id === activeTab)) {
-      setActiveTab(visibleNav[0].id);
+    if (!currentUser) return;
+    if (prevUserIdRef.current !== currentUser.id) {
+      prevUserIdRef.current = currentUser.id;
+      const hashTab = readTabFromHash();
+      const role = data?.currentUser?.role || currentUser.role;
+      const roleNav = NAV_ITEMS.filter((n) => n.roles.includes(role));
+      if (hashTab && roleNav.some((n) => n.id === hashTab)) {
+        setActiveTab(hashTab);
+      } else {
+        setActiveTab(getDefaultTabForRole(role));
+      }
     }
-  }, [effectiveRole, activeTab, visibleNav]);
+  }, [currentUser, data?.currentUser?.role]);
+
+  // Derived safe tab prevents unauthorized views from ever mounting for a frame
+  const effectiveTab: ModuleTab = visibleNav.some((n) => n.id === activeTab)
+    ? activeTab
+    : visibleNav[0]?.id || getDefaultTabForRole(effectiveRole);
+
+  // Keep state and URL hash in sync & support browser back/forward
+  useEffect(() => {
+    if (!currentUser) return;
+    if (effectiveTab !== activeTab) {
+      setActiveTab(effectiveTab);
+    }
+    const targetHash = `#${effectiveTab}`;
+    if (window.location.hash !== targetHash) {
+      window.history.replaceState(null, '', targetHash);
+    }
+  }, [currentUser, effectiveTab, activeTab]);
+
+  useEffect(() => {
+    const onHashChange = () => {
+      const hashTab = readTabFromHash();
+      if (hashTab && visibleNav.some((n) => n.id === hashTab)) {
+        setActiveTab(hashTab);
+        window.scrollTo({ top: 0 });
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, [visibleNav]);
+
+  const navigateToTab = useCallback((tabId: ModuleTab) => {
+    setActiveTab(tabId);
+    if (typeof window !== 'undefined') {
+      const targetHash = `#${tabId}`;
+      if (window.location.hash !== targetHash) {
+        window.history.pushState(null, '', targetHash);
+      }
+      window.scrollTo({ top: 0 });
+    }
+  }, []);
 
   const authedCall = async <T,>(path: string, method: string, body?: any): Promise<T> => {
     const token = getToken();
@@ -250,7 +314,7 @@ export default function App() {
     return <SignInScreen />;
   }
 
-  const currentTabObj = visibleNav.find((n) => n.id === activeTab) || visibleNav[0];
+  const currentTabObj = visibleNav.find((n) => n.id === effectiveTab) || visibleNav[0];
   const canSwitchRolePreview =
     actualRole === 'superadmin' ||
     actualRole === 'marketing_coordinator' ||
@@ -260,6 +324,10 @@ export default function App() {
   );
 
   const lowStockCount = data?.stockSummary.filter((s) => s.isLowStock).length || 0;
+  const pendingDeliveryCount =
+    data?.deliveryOrders?.filter(
+      (o) => o.dispatchStatus === 'Pending' || o.dispatchStatus === 'Dispatched'
+    ).length || 0;
 
   return (
     <div className="min-h-screen bg-[#F8F7F4] text-zinc-900 flex flex-col lg:flex-row">
@@ -275,15 +343,21 @@ export default function App() {
           </div>
         </div>
 
-        <nav className="flex-1 px-3 py-4 space-y-1">
+        <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
           {visibleNav.map((item) => {
             const Icon = item.icon;
-            const active = activeTab === item.id;
+            const active = effectiveTab === item.id;
+            const badgeCount =
+              item.id === 'inventory'
+                ? lowStockCount
+                : item.id === 'delivery'
+                ? pendingDeliveryCount
+                : 0;
             return (
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setActiveTab(item.id)}
+                onClick={() => navigateToTab(item.id)}
                 className={`w-full min-h-[42px] px-3.5 py-2.5 rounded-xl flex items-center justify-between gap-2 text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
                   active
                     ? 'bg-amber-800 text-white'
@@ -294,13 +368,17 @@ export default function App() {
                   <Icon className="w-4 h-4 shrink-0" />
                   <span className="truncate">{item.label}</span>
                 </span>
-                {item.id === 'inventory' && lowStockCount > 0 && (
+                {badgeCount > 0 && (
                   <span
                     className={`font-mono-num text-[11px] font-semibold ${
-                      active ? 'text-amber-200' : 'text-red-600'
+                      active
+                        ? 'text-amber-200'
+                        : item.id === 'inventory'
+                        ? 'text-red-600'
+                        : 'text-amber-800'
                     }`}
                   >
-                    {lowStockCount}
+                    {badgeCount}
                   </span>
                 )}
               </button>
@@ -316,7 +394,10 @@ export default function App() {
               </label>
               <select
                 value={effectiveRole}
-                onChange={(e) => setViewAsRole(e.target.value as UserRole)}
+                onChange={(e) => {
+                  const nextRole = e.target.value as UserRole;
+                  setViewAsRole(nextRole === actualRole ? null : nextRole);
+                }}
                 className="w-full min-h-[36px] border border-zinc-200 rounded-lg px-2.5 text-xs bg-zinc-50 text-zinc-800"
               >
                 {roleSwitchOptions.map(([val, lbl]) => (
@@ -334,7 +415,7 @@ export default function App() {
                 {data?.currentUser?.fullName || currentUser.fullName}
               </p>
               <p className="text-[11px] text-zinc-500 truncate">
-                {ROLE_LABELS[data?.currentUser?.role || currentUser.role]}
+                {ROLE_LABELS[actualRole]}
               </p>
             </div>
             <div className="flex items-center gap-1 shrink-0">
@@ -369,69 +450,86 @@ export default function App() {
         <OfflineBanner cachedAt={cachedAt} />
 
         {/* Compact Top Header */}
-        <header className="sticky top-0 z-20 h-14 lg:h-16 bg-white/95 backdrop-blur-sm border-b border-zinc-200 px-4 lg:px-8 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
-            <img
-              src="/icon.svg"
-              alt="Bliss"
-              className="w-7 h-7 rounded-lg lg:hidden shrink-0"
-            />
-            <div className="min-w-0">
-              <h1 className="font-display text-sm sm:text-base font-bold text-zinc-900 truncate">
-                {currentTabObj?.label || 'Bliss CRM'}
-              </h1>
+        <header className="sticky top-0 z-20 bg-white/95 backdrop-blur-sm border-b border-zinc-200">
+          <div className="h-14 lg:h-16 px-4 lg:px-8 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <img
+                src="/icon.svg"
+                alt="Bliss"
+                className="w-7 h-7 rounded-lg lg:hidden shrink-0"
+              />
+              <div className="min-w-0">
+                <h1 className="font-display text-sm sm:text-base font-bold text-zinc-900 truncate">
+                  {currentTabObj?.label || 'Bliss CRM'}
+                </h1>
+                <p className="lg:hidden text-[11px] text-zinc-500 truncate">
+                  {data?.currentUser?.fullName || currentUser.fullName} · {ROLE_LABELS[actualRole]}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <input
+                type="date"
+                value={dateIST}
+                onChange={(e) => setDateIST(e.target.value || getTodayIST())}
+                aria-label="Select IST date"
+                className="hidden sm:block h-9 border border-zinc-200 rounded-lg px-2.5 text-xs font-mono-num bg-zinc-50 text-zinc-800"
+              />
+              <PWAInstallButton compact />
+              <button
+                type="button"
+                onClick={() => fetchCRMData(dateIST)}
+                disabled={loading}
+                className="h-9 px-2.5 sm:px-3 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-xs font-medium text-zinc-700 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                aria-label="Refresh CRM data"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+                <span className="hidden sm:inline">Refresh</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPwFeedback(null);
+                  setShowPwModal(true);
+                }}
+                className="lg:hidden h-9 w-9 rounded-lg border border-zinc-200 flex items-center justify-center text-zinc-600 cursor-pointer"
+                aria-label="Change password"
+              >
+                <KeyRound className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={logout}
+                className="lg:hidden h-9 w-9 rounded-lg border border-zinc-200 flex items-center justify-center text-zinc-600 cursor-pointer"
+                aria-label="Sign out"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-            <input
-              type="date"
-              value={dateIST}
-              onChange={(e) => setDateIST(e.target.value || getTodayIST())}
-              aria-label="Select IST date"
-              className="h-9 border border-zinc-200 rounded-lg px-2.5 text-xs font-mono-num bg-zinc-50 text-zinc-800"
-            />
-            <PWAInstallButton compact />
-            <button
-              type="button"
-              onClick={() => fetchCRMData(dateIST)}
-              disabled={loading}
-              className="h-9 px-3 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-xs font-medium text-zinc-700 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-              <span className="hidden sm:inline">Refresh</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setPwFeedback(null);
-                setShowPwModal(true);
-              }}
-              className="lg:hidden h-9 w-9 rounded-lg border border-zinc-200 flex items-center justify-center text-zinc-600 cursor-pointer"
-              aria-label="Change password"
-            >
-              <KeyRound className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={logout}
-              className="lg:hidden h-9 w-9 rounded-lg border border-zinc-200 flex items-center justify-center text-zinc-600 cursor-pointer"
-              aria-label="Sign out"
-            >
-              <LogOut className="w-4 h-4" />
-            </button>
-          </div>
-        </header>
-
-        {/* Main Scrollable Viewport */}
-        <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 pb-24 lg:pb-10 max-w-7xl w-full mx-auto space-y-5">
-          {canSwitchRolePreview && (
-            <div className="lg:hidden flex items-center justify-between gap-3 bg-white border border-zinc-200 rounded-xl px-3.5 py-2">
-              <span className="text-xs font-medium text-zinc-500">Role View</span>
+          {/* Mobile Date & Role Preview Strip */}
+          <div className="sm:hidden px-4 py-2 border-t border-zinc-100 bg-zinc-50/80 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] font-medium text-zinc-500">IST Date</span>
+              <input
+                type="date"
+                value={dateIST}
+                onChange={(e) => setDateIST(e.target.value || getTodayIST())}
+                aria-label="Select IST date mobile"
+                className="h-8 border border-zinc-200 rounded-lg px-2 text-xs font-mono-num bg-white text-zinc-800"
+              />
+            </div>
+            {canSwitchRolePreview && (
               <select
                 value={effectiveRole}
-                onChange={(e) => setViewAsRole(e.target.value as UserRole)}
-                className="text-xs font-semibold text-zinc-900 bg-transparent focus:outline-none"
+                onChange={(e) => {
+                  const nextRole = e.target.value as UserRole;
+                  setViewAsRole(nextRole === actualRole ? null : nextRole);
+                }}
+                aria-label="Role view"
+                className="h-8 max-w-[160px] border border-zinc-200 rounded-lg px-2 text-xs font-medium bg-white text-zinc-800"
               >
                 {roleSwitchOptions.map(([val, lbl]) => (
                   <option key={val} value={val}>
@@ -439,6 +537,26 @@ export default function App() {
                   </option>
                 ))}
               </select>
+            )}
+          </div>
+        </header>
+
+        {/* Main Scrollable Viewport */}
+        <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 pb-24 lg:pb-10 max-w-7xl w-full mx-auto space-y-5">
+          {viewAsRole && viewAsRole !== actualRole && (
+            <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-950 flex items-center justify-between gap-3">
+              <span className="inline-flex items-center gap-2 font-medium">
+                <Eye className="w-4 h-4 text-amber-800 shrink-0" />
+                Previewing workspace as <strong>{ROLE_LABELS[effectiveRole]}</strong>
+                {actualRole === 'owner' ? ' (Read-Only Owner Mode)' : ''}
+              </span>
+              <button
+                type="button"
+                onClick={() => setViewAsRole(null)}
+                className="font-semibold underline cursor-pointer shrink-0"
+              >
+                Exit Preview
+              </button>
             </div>
           )}
 
@@ -469,7 +587,7 @@ export default function App() {
             </div>
           ) : (
             <>
-              {activeTab === 'field' && (
+              {effectiveTab === 'field' && (
                 <FieldSalesView
                   data={data}
                   activeRole={effectiveRole}
@@ -480,18 +598,20 @@ export default function App() {
                 />
               )}
 
-              {activeTab === 'vitals' && (
+              {effectiveTab === 'vitals' && (
                 <OwnerVitalsView
                   data={data}
                   activeRole={effectiveRole}
+                  actualRole={actualRole}
                   onSaveBeat={(payload) => authedCall('/api/beats', 'POST', payload)}
                 />
               )}
 
-              {activeTab === 'leads' && (
+              {effectiveTab === 'leads' && (
                 <LeadsAndSurveysView
                   data={data}
                   activeRole={effectiveRole}
+                  actualRole={actualRole}
                   onCreateLead={(payload) => authedCall('/api/leads', 'POST', payload)}
                   onUpdateLeadStage={(
                     leadId: string,
@@ -507,10 +627,11 @@ export default function App() {
                 />
               )}
 
-              {activeTab === 'inventory' && (
+              {effectiveTab === 'inventory' && (
                 <InventoryAndDispatchView
                   data={data}
                   activeRole={effectiveRole}
+                  actualRole={actualRole}
                   onDispatchOrder={(orderId, dispatchStatus) =>
                     authedCall(`/api/orders/${orderId}/dispatch`, 'PATCH', { dispatchStatus })
                   }
@@ -520,7 +641,7 @@ export default function App() {
                 />
               )}
 
-              {activeTab === 'delivery' && (
+              {effectiveTab === 'delivery' && (
                 <DeliveryView
                   data={data}
                   activeRole={effectiveRole}
@@ -531,7 +652,7 @@ export default function App() {
                 />
               )}
 
-              {activeTab === 'production' && (
+              {effectiveTab === 'production' && (
                 <ProductionAndPricingView
                   data={data}
                   activeRole={effectiveRole}
@@ -545,6 +666,12 @@ export default function App() {
                       minReorderLevel,
                     })
                   }
+                  onCreateProduct={(payload) =>
+                    authedCall('/api/products', 'POST', payload)
+                  }
+                  onUpdateProduct={(productId, payload) =>
+                    authedCall(`/api/products/${productId}`, 'PATCH', payload)
+                  }
                   onUpdatePrice={(id, priceWithScheme, priceWithoutScheme, notes) =>
                     authedCall(`/api/prices/${id}`, 'PATCH', {
                       priceWithScheme,
@@ -552,14 +679,12 @@ export default function App() {
                       notes,
                     })
                   }
+                  onUpdateAccount={(accountId, payload) =>
+                    authedCall(`/api/accounts/${accountId}`, 'PATCH', payload)
+                  }
                   onCreateUser={(payload) => authedCall('/api/users', 'POST', payload)}
-                  onUpdateUserRole={(userId, role, assignedZone, newPassword, isActive) =>
-                    authedCall(`/api/users/${userId}`, 'PATCH', {
-                      role,
-                      assignedZone,
-                      ...(isActive !== undefined ? { isActive } : {}),
-                      ...(newPassword ? { newPassword } : {}),
-                    })
+                  onUpdateUserRole={(userId, payload) =>
+                    authedCall(`/api/users/${userId}`, 'PATCH', payload)
                   }
                 />
               )}
@@ -653,23 +778,35 @@ export default function App() {
       {/* Mobile Fixed Bottom Tab Bar */}
       <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur-md border-t border-zinc-200 pb-safe">
         <div
-          className="grid items-center h-14"
+          className="grid items-center h-14 px-1"
           style={{ gridTemplateColumns: `repeat(${visibleNav.length}, minmax(0, 1fr))` }}
         >
           {visibleNav.map((item) => {
             const Icon = item.icon;
-            const active = activeTab === item.id;
+            const active = effectiveTab === item.id;
+            const hasAlert =
+              (item.id === 'inventory' && lowStockCount > 0) ||
+              (item.id === 'delivery' && pendingDeliveryCount > 0);
             return (
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setActiveTab(item.id)}
-                className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+                onClick={() => navigateToTab(item.id)}
+                className={`relative min-h-[44px] min-w-0 px-0.5 flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
                   active ? 'text-amber-800' : 'text-zinc-500'
                 }`}
               >
-                <Icon className="w-5 h-5" />
-                <span className="text-[10px] font-semibold tracking-tight whitespace-nowrap">
+                <div className="relative">
+                  <Icon className="w-4 h-4 sm:w-5 sm:h-5" />
+                  {hasAlert && (
+                    <span
+                      className={`absolute -top-0.5 -right-1 w-1.5 h-1.5 rounded-full ${
+                        item.id === 'inventory' ? 'bg-red-600' : 'bg-amber-700'
+                      }`}
+                    />
+                  )}
+                </div>
+                <span className="text-[10px] font-semibold tracking-tight truncate max-w-full">
                   {item.shortLabel}
                 </span>
               </button>

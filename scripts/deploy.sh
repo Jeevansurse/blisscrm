@@ -45,19 +45,6 @@ echo "5. Extracting on server & verifying PHP syntax..."
 ssh -i "$SSH_KEY" -o IdentitiesOnly=yes -p "$SSH_PORT" -o BatchMode=yes -o ConnectTimeout=10 "$SSH_HOST" \
   "rm -rf $REMOTE_ROOT/assets $REMOTE_ROOT/sw.js && tar -xzf ~/bliss_dist_deploy.tar.gz -C $REMOTE_ROOT/ && rm -f ~/bliss_dist_deploy.tar.gz && chmod 755 $REMOTE_ROOT/assets && chmod 644 $REMOTE_ROOT/assets/* && php -l $REMOTE_ROOT/api/index.php"
 
-if [[ "${INCLUDE_GUIDE:-0}" == "1" ]]; then
-  echo "6. Uploading Client User Guide & screenshots..."
-  GUIDE_TAR="$(mktemp /tmp/bliss_guide.XXXXXX.tar.gz)"
-  tar -czf "$GUIDE_TAR" -C "$REPO_ROOT/docs" screenshots Bliss_CRM_User_Guide.pdf
-  scp -i "$SSH_KEY" -o IdentitiesOnly=yes -P "$SSH_PORT" -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=5 \
-    "$REPO_ROOT/docs/Bliss_CRM_User_Guide.html" "${SSH_HOST}:${REMOTE_ROOT}/how-to-use.html"
-  scp -i "$SSH_KEY" -o IdentitiesOnly=yes -P "$SSH_PORT" -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=5 \
-    "$GUIDE_TAR" "${SSH_HOST}:~/bliss_guide_deploy.tar.gz"
-  rm -f "$GUIDE_TAR"
-  ssh -i "$SSH_KEY" -o IdentitiesOnly=yes -p "$SSH_PORT" -o BatchMode=yes -o ConnectTimeout=10 "$SSH_HOST" \
-    "tar -xzf ~/bliss_guide_deploy.tar.gz -C $REMOTE_ROOT/ && rm -f ~/bliss_guide_deploy.tar.gz && chmod 755 $REMOTE_ROOT/screenshots && chmod 644 $REMOTE_ROOT/screenshots/* $REMOTE_ROOT/how-to-use.html $REMOTE_ROOT/Bliss_CRM_User_Guide.pdf"
-fi
-
-echo "7. Checking /api/health..."
+echo "6. Checking /api/health..."
 curl -fsS https://blisscrm.voxorbit.in/api/health
 echo ""

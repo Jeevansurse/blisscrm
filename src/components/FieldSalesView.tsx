@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
   Check,
@@ -78,12 +78,23 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
   const [inspectPhoto, setInspectPhoto] = useState<string | null>(null);
   const [zoneFilter, setZoneFilter] = useState<string>('All');
   const [accountSearch, setAccountSearch] = useState<string>('');
-  const [selectedAccountId, setSelectedAccountId] = useState<string>(
-    data.accounts[0]?.id || ''
-  );
+  const cartStorageKey = `bliss_field_cart_v1_${data.currentUser.id}`;
+  const [selectedAccountId, setSelectedAccountId] = useState<string>(() => {
+    try {
+      const saved = sessionStorage.getItem(cartStorageKey);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed?.accountId && data.accounts.some((a) => a.id === parsed.accountId)) {
+          return parsed.accountId;
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return data.accounts[0]?.id || '';
+  });
 
   const [outcome, setOutcome] = useState<VisitOutcome>('Order Booked');
-  const [paymentMode, setPaymentMode] = useState<string>('Cash');
   const [isRepeatOrder, setIsRepeatOrder] = useState<boolean>(false);
   const [remarks, setRemarks] = useState<string>('');
   const [gps, setGps] = useState<{ lat: number | null; lng: number | null; status: string }>({
@@ -109,14 +120,32 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
   } | null>(null);
   const [checkinBusy, setCheckinBusy] = useState(false);
 
+  const activeProducts = useMemo(
+    () => data.products.filter((p) => p.isActive),
+    [data.products]
+  );
+
   // Order cart
-  const [selProductId, setSelProductId] = useState<number>(data.products[0]?.id || 1);
+  const [selProductId, setSelProductId] = useState<number>(
+    activeProducts[0]?.id || data.products[0]?.id || 1
+  );
   const [selFragrance, setSelFragrance] = useState<string>(
-    data.products[0]?.fragrances?.[0] || ''
+    activeProducts[0]?.fragrances?.[0] || data.products[0]?.fragrances?.[0] || ''
   );
   const [selSchemeVariant, setSelSchemeVariant] = useState<'default' | 'alt'>('default');
   const [selQty, setSelQty] = useState<number>(1);
-  const [cart, setCart] = useState<CartItem[]>([]);
+  const [cart, setCart] = useState<CartItem[]>(() => {
+    try {
+      const saved = sessionStorage.getItem(cartStorageKey);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed?.cart)) return parsed.cart as CartItem[];
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return [];
+  });
 
   // Double-submit prevention + idempotency key
   const [submitting, setSubmitting] = useState(false);
@@ -140,7 +169,7 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
     contactPerson: '',
     phone: '',
     accountType: 'retailer' as CustomerTier,
-    zone: 'Badnapur',
+    zone: '',
     address: '',
     potentialTier: 'High',
   });
@@ -163,11 +192,11 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
   }, [data.accounts, selectedAccountId]);
 
   useEffect(() => {
-    if (data.products.length > 0 && !data.products.some((p) => p.id === selProductId)) {
-      setSelProductId(data.products[0].id);
-      setSelFragrance(data.products[0].fragrances?.[0] || '');
+    if (activeProducts.length > 0 && !activeProducts.some((p) => p.id === selProductId)) {
+      setSelProductId(activeProducts[0].id);
+      setSelFragrance(activeProducts[0].fragrances?.[0] || '');
     }
-  }, [data.products, selProductId]);
+  }, [activeProducts, selProductId]);
 
   const acquireFreshGPS = (): Promise<{ lat: number; lng: number }> => {
     return new Promise((resolve, reject) => {
@@ -249,10 +278,25 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
     }
   }, [activeAccount?.id]);
 
-  // Clear cart if party tier changes so rate locking stays 100% accurate
+  const prevTierRef = useRef<CustomerTier>(activeTier);
+  // Clear cart only when user actively switches to a different party tier
   useEffect(() => {
-    setCart([]);
+    if (prevTierRef.current !== activeTier) {
+      prevTierRef.current = activeTier;
+      setCart([]);
+    }
   }, [activeTier]);
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(
+        cartStorageKey,
+        JSON.stringify({ accountId: selectedAccountId, cart })
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }, [cartStorageKey, selectedAccountId, cart]);
 
   const selectedProduct = useMemo(
     () => data.products.find((p) => p.id === selProductId) || data.products[0],
@@ -411,7 +455,6 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
         accountId: activeAccount.id,
         visitOutcome: outcome,
         isRepeatOrder,
-        paymentMode,
         checkinLat: submitLat,
         checkinLng: submitLng,
         photoUrl: visitPhoto?.dataUrl || null,
@@ -430,7 +473,6 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
               businessName: activeAccount.businessName,
               tier: activeTier,
               dateIST: data.dateIST,
-              paymentMode,
               items: cart,
               totalAmount: cartTotal,
             })
@@ -556,7 +598,7 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
         contactPerson: '',
         phone: '',
         accountType: 'retailer',
-        zone: zoneFilter === 'All' ? 'Badnapur' : zoneFilter,
+        zone: zoneFilter === 'All' ? '' : zoneFilter,
         address: '',
         potentialTier: 'High',
       });
@@ -932,23 +974,8 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
-            <div>
-              <label className="block text-xs font-medium text-zinc-600 mb-1.5">
-                Payment Mode
-              </label>
-              <select
-                value={paymentMode}
-                onChange={(e) => setPaymentMode(e.target.value)}
-                className="w-full min-h-[44px] border border-zinc-200 rounded-xl px-3 text-sm bg-white text-zinc-900"
-              >
-                <option value="Cash">Cash on Delivery</option>
-                <option value="UPI">UPI / Instant Transfer</option>
-                <option value="7-Day Credit">7-Day Credit</option>
-              </select>
-            </div>
-
-            <label className="flex items-center gap-3 min-h-[44px] px-3.5 rounded-xl border border-zinc-200 bg-zinc-50/70 cursor-pointer mt-5 sm:mt-5">
+          <div>
+            <label className="flex items-center gap-3 min-h-[44px] px-3.5 rounded-xl border border-zinc-200 bg-zinc-50/70 cursor-pointer">
               <input
                 type="checkbox"
                 checked={isRepeatOrder}
@@ -987,7 +1014,7 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
                     }}
                     className="w-full min-h-[44px] border border-zinc-200 rounded-xl px-3 text-sm bg-white"
                   >
-                    {data.products.map((p) => (
+                    {activeProducts.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.productName} ({formatINR(getEffectiveRate(p.id, activeTier, 'default'))})
                       </option>
@@ -1539,8 +1566,7 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
                           >
                             {o.visitOutcome}
                           </span>
-                          <span>· {o.paymentMode}</span>
-                          <span>· {o.dispatchStatus}</span>
+                          <span>{o.dispatchStatus}</span>
                           {o.checkinLat !== null && o.checkinLng !== null && (
                             <span className="font-mono-num inline-flex items-center gap-0.5">
                               · <MapPin className="w-3 h-3 text-amber-700" />
@@ -1620,7 +1646,6 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
                                   businessName: o.accountName,
                                   tier: o.accountType,
                                   dateIST: o.orderDate,
-                                  paymentMode: o.paymentMode,
                                   items: o.items.map((it) => ({
                                     productId: it.productId,
                                     productName: it.productName || `SKU #${it.productId}`,
@@ -1821,7 +1846,7 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
                 required
                 value={newShop.zone}
                 onChange={(e) => setNewShop({ ...newShop, zone: e.target.value })}
-                placeholder="Market Zone (e.g. Badnapur, Karmad, Dadhadi) *"
+                placeholder="Market Zone *"
                 className="w-full min-h-[44px] border border-zinc-200 rounded-xl px-3.5 text-sm"
               />
               <input

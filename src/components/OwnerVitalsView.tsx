@@ -30,12 +30,14 @@ import {
 interface OwnerVitalsViewProps {
   data: BootstrapPayload;
   activeRole: UserRole;
+  actualRole: UserRole;
   onSaveBeat: (payload: any) => Promise<void>;
 }
 
 export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
   data,
   activeRole,
+  actualRole,
   onSaveBeat,
 }) => {
   const [copiedEOD, setCopiedEOD] = useState(false);
@@ -198,7 +200,6 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
       'Tier',
       'Outcome',
       'Repeat Order',
-      'Payment Mode',
       'Booking Value (INR)',
       'Dispatch Status',
       'GPS Lat',
@@ -213,7 +214,6 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
       o.accountType,
       o.visitOutcome,
       o.isRepeatOrder ? 'Yes' : 'No',
-      o.paymentMode,
       o.totalAmount,
       o.dispatchStatus,
       o.checkinLat ?? '',
@@ -259,11 +259,16 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
     }
   };
 
-  const canManageBeats =
-    activeRole === 'superadmin' ||
+  const isReadOnlyMonitor =
+    activeRole === 'owner' ||
     activeRole === 'admin' ||
-    activeRole === 'marketing_coordinator' ||
-    activeRole === 'sales_manager';
+    actualRole === 'owner' ||
+    actualRole === 'admin';
+  const canManageBeats =
+    !isReadOnlyMonitor &&
+    (activeRole === 'superadmin' ||
+      activeRole === 'marketing_coordinator' ||
+      activeRole === 'sales_manager');
 
   return (
     <div className="space-y-6">
@@ -646,7 +651,7 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
                   <th className="py-2.5 pr-3 font-medium">Time (IST)</th>
                   <th className="py-2.5 pr-3 font-medium">Outlet / Zone</th>
                   <th className="py-2.5 pr-3 font-medium">Sales Rep</th>
-                  <th className="py-2.5 pr-3 font-medium">Outcome &amp; Payment</th>
+                  <th className="py-2.5 pr-3 font-medium">Outcome &amp; Status</th>
                   <th className="py-2.5 pr-3 font-medium">GPS / Photo</th>
                   <th className="py-2.5 font-medium text-right">Booking Value</th>
                 </tr>
@@ -682,7 +687,7 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
                             {o.visitOutcome}
                           </span>
                           <p className="text-zinc-500">
-                            {o.paymentMode} · {o.dispatchStatus}
+                            {o.dispatchStatus}
                           </p>
                         </td>
                         <td className="py-3 pr-3">

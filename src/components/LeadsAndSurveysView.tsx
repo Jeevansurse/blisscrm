@@ -10,12 +10,13 @@ import {
   Search,
   X,
 } from 'lucide-react';
-import { BootstrapPayload, CustomerTier, Lead, LeadStage, UserRole } from '../types';
+import { BootstrapPayload, Lead, LeadStage, UserRole } from '../types';
 import { formatINR } from '../utils/istDate';
 
 interface LeadsAndSurveysViewProps {
   data: BootstrapPayload;
   activeRole: UserRole;
+  actualRole: UserRole;
   onCreateLead: (payload: any) => Promise<void>;
   onUpdateLeadStage: (
     leadId: string,
@@ -42,6 +43,7 @@ const SOURCES = ['IndiaMART', 'Meta Ad', 'WhatsApp', 'Website', 'Field Survey'];
 export const LeadsAndSurveysView: React.FC<LeadsAndSurveysViewProps> = ({
   data,
   activeRole,
+  actualRole,
   onCreateLead,
   onUpdateLeadStage,
   onCreateSurvey,
@@ -66,8 +68,9 @@ export const LeadsAndSurveysView: React.FC<LeadsAndSurveysViewProps> = ({
     businessName: '',
     contactPerson: '',
     phone: '',
-    cityZone: 'Badnapur',
-    leadType: 'wholesaler' as CustomerTier,
+    cityZone: '',
+    leadType: 'wholesaler',
+    customLeadType: '',
     source: 'IndiaMART',
     nextFollowupDate: data.dateIST,
     competitorNotes: '',
@@ -75,7 +78,7 @@ export const LeadsAndSurveysView: React.FC<LeadsAndSurveysViewProps> = ({
   const [addingLead, setAddingLead] = useState(false);
 
   const [surveyForm, setSurveyForm] = useState({
-    zone: 'Badnapur',
+    zone: '',
     competitorBrand: '',
     packSize: '100 Gm Zipper',
     price: '',
@@ -116,28 +119,51 @@ export const LeadsAndSurveysView: React.FC<LeadsAndSurveysViewProps> = ({
     return counts;
   }, [data.leads]);
 
-  const canModifyPipeline =
-    activeRole === 'superadmin' ||
+  const isReadOnlyMonitor =
+    activeRole === 'owner' ||
     activeRole === 'admin' ||
-    activeRole === 'marketing_coordinator' ||
-    activeRole === 'sales_manager';
-  const isReadOnlyOwner = activeRole === 'owner';
+    actualRole === 'owner' ||
+    actualRole === 'admin';
+  const canModifyPipeline =
+    !isReadOnlyMonitor &&
+    (activeRole === 'superadmin' ||
+      activeRole === 'marketing_coordinator' ||
+      activeRole === 'sales_manager');
+  const isReadOnlyOwner = isReadOnlyMonitor;
 
   const handleAddLead = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!leadForm.businessName.trim() || !leadForm.phone.trim() || addingLead) return;
+    const resolvedLeadType =
+      leadForm.leadType === 'other'
+        ? leadForm.customLeadType.trim()
+        : leadForm.leadType;
+    if (!resolvedLeadType) {
+      setErrorMsg('Please specify the lead type when "Other" is selected.');
+      return;
+    }
     setAddingLead(true);
     setNotice(null);
     setErrorMsg(null);
     try {
-      await onCreateLead(leadForm);
+      await onCreateLead({
+        businessName: leadForm.businessName,
+        contactPerson: leadForm.contactPerson,
+        phone: leadForm.phone,
+        cityZone: leadForm.cityZone,
+        leadType: resolvedLeadType,
+        source: leadForm.source,
+        nextFollowupDate: leadForm.nextFollowupDate,
+        competitorNotes: leadForm.competitorNotes,
+      });
       const savedSource = leadForm.source;
       setLeadForm({
         businessName: '',
         contactPerson: '',
         phone: '',
-        cityZone: 'Badnapur',
+        cityZone: '',
         leadType: 'wholesaler',
+        customLeadType: '',
         source: savedSource,
         nextFollowupDate: data.dateIST,
         competitorNotes: '',
@@ -194,7 +220,7 @@ export const LeadsAndSurveysView: React.FC<LeadsAndSurveysViewProps> = ({
         price: Number(surveyForm.price),
       });
       setSurveyForm({
-        zone: 'Badnapur',
+        zone: '',
         competitorBrand: '',
         packSize: '100 Gm Zipper',
         price: '',
@@ -340,20 +366,32 @@ export const LeadsAndSurveysView: React.FC<LeadsAndSurveysViewProps> = ({
                   required
                   value={leadForm.cityZone}
                   onChange={(e) => setLeadForm({ ...leadForm, cityZone: e.target.value })}
-                  placeholder="City / Zone (e.g. Jalna) *"
+                  placeholder="City / Zone *"
                   className="min-h-[42px] border border-zinc-200 rounded-xl px-3 text-sm"
                 />
                 <select
                   value={leadForm.leadType}
                   onChange={(e) =>
-                    setLeadForm({ ...leadForm, leadType: e.target.value as CustomerTier })
+                    setLeadForm({ ...leadForm, leadType: e.target.value, customLeadType: '' })
                   }
                   className="min-h-[42px] border border-zinc-200 rounded-xl px-3 text-sm bg-white"
                 >
                   <option value="distributor">Distributor</option>
                   <option value="wholesaler">Wholesaler</option>
                   <option value="retailer">Retailer</option>
+                  <option value="other">Other (Specify)</option>
                 </select>
+                {leadForm.leadType === 'other' && (
+                  <input
+                    required
+                    value={leadForm.customLeadType}
+                    onChange={(e) =>
+                      setLeadForm({ ...leadForm, customLeadType: e.target.value })
+                    }
+                    placeholder="Specify lead type (e.g. Temple / Institutional) *"
+                    className="min-h-[42px] border border-amber-300 bg-amber-50/40 rounded-xl px-3 text-sm"
+                  />
+                )}
                 <select
                   value={leadForm.source}
                   onChange={(e) => setLeadForm({ ...leadForm, source: e.target.value })}

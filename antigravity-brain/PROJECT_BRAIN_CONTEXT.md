@@ -50,14 +50,14 @@ bliss_crm_complete/
 │   │   ├── imageCompress.ts         # Browser Canvas JPEG compression (max 800px, 70%)
 │   │   └── istDate.ts               # IST date/time formatters + WhatsApp receipt/EOD builders
 │   └── components/
-│       ├── SignInScreen.tsx         # Phone/Email + Password login + User Guide link
-│       ├── PWAControls.tsx          # Install App button + iOS guide + Offline banner
-│       ├── FieldSalesView.tsx       # Daily targets, 7:45/9:30 check-ins, mandatory live GPS orders, rep-wise logs, Beat directory
-│       ├── OwnerVitalsView.tsx      # Executive KPIs, Recharts bar chart, CSV export, EOD summary, Daily Beat planner
-│       ├── LeadsAndSurveysView.tsx  # Manual IndiaMART/B2B Leads (List & Kanban flow) + Competitor surveys
-│       ├── InventoryAndDispatchView.tsx # Stock summary, All-dates Dispatch queue, SKU matrix, Sample issue, Ledger
-│       ├── DeliveryView.tsx         # Delivery & Route Sheet, Shop-wise/Address-wise .xlsx Excel export, status updates
-│       └── ProductionAndPricingView.tsx # Batches, Raw materials, 3-Tier Pricing, Team & Roles (8 roles, active toggle)
+│   │   ├── SignInScreen.tsx         # Minimal login-only screen (Phone/Email + Password)
+│   │   ├── PWAControls.tsx          # Install App button + iOS guide + Offline banner
+│   │   ├── FieldSalesView.tsx       # Daily targets, 7:45/9:30 check-ins, mandatory live GPS orders, rep-wise logs, Beat directory
+│   │   ├── OwnerVitalsView.tsx      # Executive KPIs, Recharts bar chart, CSV export, EOD summary, Daily Beat planner
+│   │   ├── LeadsAndSurveysView.tsx  # Manual IndiaMART/B2B Leads (List & Kanban flow, Other+Specify type) + Competitor surveys
+│   │   ├── InventoryAndDispatchView.tsx # Stock summary, All-dates Dispatch queue, SKU matrix, Sample issue, Ledger
+│   │   ├── DeliveryView.tsx         # Delivery & Route Sheet, Shop-wise/Address-wise .xlsx Excel export, status updates
+│   │   └── ProductionAndPricingView.tsx # Batches, Raw materials, Add/Edit Products & 3-Tier Pricing, Team & Shops Data Management
 ├── php-api/
 │   ├── index.php                    # Complete REST API router (/api/*)
 │   ├── schema.sql                   # 13 MariaDB tables with utf8mb4_unicode_ci & foreign keys
@@ -66,11 +66,6 @@ bliss_crm_complete/
 │   ├── public.htaccess              # Apache/LiteSpeed rules: no-cache SW/HTML, Auth header, /api rewrite, SPA fallback
 │   └── api.htaccess                 # Denies direct access to config.php, schema.sql, seed.php
 ├── public/                          # PWA icons (icon.svg, pwa-*.png, apple-touch-icon.png)
-├── docs/
-│   ├── Bliss_CRM_User_Guide.html    # Interactive client guide (deployed as /how-to-use.html)
-│   ├── Bliss_CRM_User_Guide.pdf     # Printable client PDF (deployed as /Bliss_CRM_User_Guide.pdf)
-│   ├── Bliss_CRM_User_Guide.md      # Markdown version
-│   └── screenshots/                 # 14 live screenshots (01 through 13 + 02b)
 ├── index.html
 ├── metadata.json
 ├── package.json
@@ -110,19 +105,23 @@ All tables use `InnoDB` and `utf8mb4_unicode_ci`:
   - `POST /api/auth/change-password` -> self-service password change (revokes other active sessions)
   - `GET /api/bootstrap?date=YYYY-MM-DD` -> full CRM dataset filtered by IST date + `pendingDispatchOrders` + `deliveryOrders` (enriched with outlet address, contact person & GPS) + 14 SKUs sorted with `MIX 20g OUTER` & `Mixed 115 gm Zipper` first
   - `POST /api/orders` (`superadmin`, `marketing_coordinator`, `sales_manager`, `sales_rep`) -> `sales_rep` locked to own ID; mandatory live GPS (`checkinLat`, `checkinLng`) for `Order Booked`; idempotent visit/order + server-locked tier pricing + Latkan 20g `30+1` rule (`+10` retailer/wholesaler, `+15` distributor on IDs 3 & 4) + automatic `RESERVED_ORDER` ledger entry
-  - `PATCH /api/orders/:id/dispatch` (`superadmin`, `admin`, `marketing_coordinator`, `sales_manager`, `production`, `delivery`) -> updates `dispatch_status` (`Pending`, `Dispatched`, `Delivered`, `Cancelled` — `delivery` cannot cancel), adjusts `RESERVED_ORDER` and `OUT_DISPATCH` transactionally
+  - `PATCH /api/orders/:id/dispatch` (`superadmin`, `marketing_coordinator`, `sales_manager`, `production`, `delivery`) -> updates `dispatch_status` (`Pending`, `Dispatched`, `Delivered`, `Cancelled` — `delivery` cannot cancel), adjusts `RESERVED_ORDER` and `OUT_DISPATCH` transactionally
   - `POST /api/accounts` (`superadmin`, `marketing_coordinator`, `sales_manager`, `sales_rep`)
-  - `POST /api/beats` (`superadmin`, `admin`, `marketing_coordinator`, `sales_manager`)
+  - `PATCH /api/accounts/:id` (`superadmin`, `marketing_coordinator`) -> edits shop/outlet details
+  - `POST /api/beats` (`superadmin`, `marketing_coordinator`, `sales_manager`)
   - `POST /api/beats/checkin` (`superadmin`, `marketing_coordinator`, `sales_manager`, `sales_rep`) -> `sales_rep` locked to own ID
-  - `POST /api/leads` (`superadmin`, `admin`, `marketing_coordinator`, `sales_manager`, `sales_rep`)
-  - `PATCH /api/leads/:id` (`superadmin`, `admin`, `marketing_coordinator`, `sales_manager`) -> updates stage, `nextFollowupDate`, `competitorNotes`; auto-creates Account when stage becomes `Converted` (with duplicate phone check)
-  - `POST /api/competitor-surveys` (`superadmin`, `admin`, `marketing_coordinator`, `sales_manager`, `sales_rep`)
-  - `POST /api/production/batches` (`superadmin`, `admin`, `marketing_coordinator`, `production`) -> auto-adds `IN_PRODUCTION` to `inventory_ledger`
-  - `POST /api/inventory/movements` (`superadmin`, `admin`, `marketing_coordinator`, `sales_manager`, `production`)
-  - `PATCH /api/raw-materials/:id` (`superadmin`, `admin`, `marketing_coordinator`, `production`)
+  - `POST /api/leads` (`superadmin`, `marketing_coordinator`, `sales_manager`, `sales_rep`) -> supports standard tiers + custom `Other` type
+  - `PATCH /api/leads/:id` (`superadmin`, `marketing_coordinator`, `sales_manager`) -> updates stage, `nextFollowupDate`, `competitorNotes`; auto-creates Account when stage becomes `Converted` (with duplicate phone check)
+  - `POST /api/competitor-surveys` (`superadmin`, `marketing_coordinator`, `sales_manager`, `sales_rep`)
+  - `POST /api/production/batches` (`superadmin`, `marketing_coordinator`, `production`) -> auto-adds `IN_PRODUCTION` to `inventory_ledger`
+  - `POST /api/inventory/movements` (`superadmin`, `marketing_coordinator`, `sales_manager`, `production`)
+  - `PATCH /api/raw-materials/:id` (`superadmin`, `marketing_coordinator`, `production`)
+  - `POST /api/products` (`superadmin`, `marketing_coordinator`) -> adds new product + 3 tier prices
+  - `PATCH /api/products/:id` (`superadmin`, `marketing_coordinator`) -> edits product name, metadata, MRP, active status
   - `PATCH /api/prices/:id` (`superadmin`, `marketing_coordinator`)
-  - `POST /api/users` (`superadmin`, `admin`, `owner`, `marketing_coordinator`) -> creates team member across 8 roles (only `superadmin` can assign `superadmin`)
-  - `PATCH /api/users/:id` (`superadmin`, `admin`, `owner`, `marketing_coordinator`) -> updates role, zone, `isActive`, and optional password reset (revokes `auth_sessions` on password reset or deactivation)
+  - `POST /api/users` (`superadmin`, `owner`, `marketing_coordinator`) -> creates team member across 8 roles (only `superadmin` can assign `superadmin`)
+  - `PATCH /api/users/:id` (`superadmin`, `owner`, `marketing_coordinator`) -> updates `fullName`, `phone`, `email`, `role`, `assignedZone`, `isActive`, and optional password reset (revokes `auth_sessions` on password reset or deactivation)
+  - Note: `admin` is strictly read-only executive monitoring (`vitals` landing + read-only Field, Leads, Stock, Delivery — no Role View switcher and no Factory/Data mutations).
 
 ---
 

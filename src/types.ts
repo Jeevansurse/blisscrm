@@ -113,7 +113,7 @@ export interface Lead {
   contactPerson: string | null;
   phone: string;
   cityZone: string;
-  leadType: CustomerTier;
+  leadType: CustomerTier | string;
   source: string;
   stage: LeadStage;
   nextFollowupDate: string | null;

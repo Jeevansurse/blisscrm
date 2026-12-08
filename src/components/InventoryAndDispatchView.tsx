@@ -6,6 +6,7 @@ import { formatINR, formatTimeIST } from '../utils/istDate';
 interface InventoryAndDispatchViewProps {
   data: BootstrapPayload;
   activeRole: UserRole;
+  actualRole: UserRole;
   onDispatchOrder: (orderId: string, status: 'Dispatched' | 'Cancelled') => Promise<void>;
   onLogMovement: (payload: any) => Promise<void>;
 }
@@ -13,6 +14,7 @@ interface InventoryAndDispatchViewProps {
 export const InventoryAndDispatchView: React.FC<InventoryAndDispatchViewProps> = ({
   data,
   activeRole,
+  actualRole,
   onDispatchOrder,
   onLogMovement,
 }) => {
@@ -43,12 +45,17 @@ export const InventoryAndDispatchView: React.FC<InventoryAndDispatchViewProps> =
   );
   const totalReservedOuters = data.stockSummary.reduce((sum, s) => sum + s.reserved, 0);
 
-  const canOperateWarehouse =
-    activeRole === 'superadmin' ||
+  const isReadOnlyMonitor =
+    activeRole === 'owner' ||
     activeRole === 'admin' ||
-    activeRole === 'marketing_coordinator' ||
-    activeRole === 'sales_manager' ||
-    activeRole === 'production';
+    actualRole === 'owner' ||
+    actualRole === 'admin';
+  const canOperateWarehouse =
+    !isReadOnlyMonitor &&
+    (activeRole === 'superadmin' ||
+      activeRole === 'marketing_coordinator' ||
+      activeRole === 'sales_manager' ||
+      activeRole === 'production');
 
   const selectedSampleProduct = data.products.find((p) => p.id === sampleForm.productId);
 
@@ -182,7 +189,7 @@ export const InventoryAndDispatchView: React.FC<InventoryAndDispatchViewProps> =
                     )}
                   </div>
                   <p className="text-xs text-zinc-500">
-                    Booked by {order.repName} at {formatTimeIST(order.createdAt)} · {order.paymentMode}
+                    Booked by {order.repName} at {formatTimeIST(order.createdAt)}
                   </p>
                   <div className="pt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-zinc-700 font-mono-num">
                     {order.items.map((it) => (
@@ -317,11 +324,13 @@ export const InventoryAndDispatchView: React.FC<InventoryAndDispatchViewProps> =
                 }}
                 className="w-full min-h-[42px] border border-zinc-200 rounded-xl px-3 text-sm bg-white"
               >
-                {data.products.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.productName} ({p.weightLabel})
-                  </option>
-                ))}
+                {data.products
+                  .filter((p) => p.isActive)
+                  .map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.productName} ({p.weightLabel})
+                    </option>
+                  ))}
               </select>
 
               <div className="grid grid-cols-3 gap-2">

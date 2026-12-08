@@ -48,10 +48,14 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const isReadOnlyOwner = activeRole === 'owner' || actualRole === 'owner';
+  const isReadOnlyMonitor =
+    activeRole === 'owner' ||
+    activeRole === 'admin' ||
+    actualRole === 'owner' ||
+    actualRole === 'admin';
   const canUpdateStatus =
-    !isReadOnlyOwner &&
-    ['delivery', 'superadmin', 'admin', 'marketing_coordinator', 'sales_manager'].includes(
+    !isReadOnlyMonitor &&
+    ['delivery', 'superadmin', 'marketing_coordinator', 'sales_manager'].includes(
       activeRole
     );
 
@@ -207,7 +211,6 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
         { value: 'Full Shop Address', type: String, ...headerStyle },
         { value: 'GPS Coordinates', type: String, ...headerStyle },
         { value: 'Booked By (Rep)', type: String, ...headerStyle },
-        { value: 'Payment Mode', type: String, ...headerStyle },
         { value: 'Total Outers', type: String, ...headerStyle },
         { value: 'Ordered Items', type: String, ...headerStyle },
         { value: 'Order Amount (INR)', type: String, ...headerStyle },
@@ -233,7 +236,6 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
           { value: o.accountAddress || '', type: String, wrap: true },
           { value: gpsStr, type: String },
           { value: o.repName, type: String },
-          { value: o.paymentMode, type: String },
           { value: outers, type: Number },
           { value: itemsSummary, type: String, wrap: true },
           { value: Number(o.totalAmount || 0), type: Number, format: '#,##0.00' },
@@ -292,7 +294,6 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
             { width: 38 },
             { width: 20 },
             { width: 22 },
-            { width: 14 },
             { width: 12 },
             { width: 42 },
             { width: 16 },
@@ -611,7 +612,6 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                           <p className="text-zinc-500 mt-0.5">
                             Rep: {o.repName} · {o.orderDate} ({formatTimeIST(o.createdAt)})
                           </p>
-                          <p className="text-zinc-500">{o.paymentMode}</p>
                         </td>
                         <td className="py-3 pr-4 text-right font-mono-num font-bold text-zinc-900 whitespace-nowrap">
                           {formatINR(o.totalAmount)}
@@ -759,7 +759,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                   <div className="space-y-1">
                     <p className="font-semibold text-zinc-700 flex items-center gap-1">
                       <Package className="w-3.5 h-3.5 text-zinc-500" />
-                      {outers} Outers · {o.paymentMode} · Booked by {o.repName} ({o.orderDate})
+                      {outers} Outers · Booked by {o.repName} ({o.orderDate})
                     </p>
                     {o.items.map((it) => (
                       <div key={it.id} className="flex justify-between text-zinc-600 pl-4">

@@ -16,12 +16,6 @@ npm run lint
 npm run build
 ```
 
-- **Windows Deploy:** `.\scripts\deploy.ps1` (auto-uses `ssh-access\ssh_key.pem`; add `-IncludeApi`, `-IncludeHtaccess`, `-IncludeGuide` as needed)
+- **Windows Deploy:** `.\scripts\deploy.ps1` (pass `-SshKeyPath .\key.pem` or use `ssh-access\ssh_key.pem`; add `-IncludeApi`, `-IncludeHtaccess` as needed)
 - **macOS/Linux Deploy:** `bash ./scripts/deploy.sh` (auto-uses `ssh-access/ssh_key.pem`)
 - **SSH Details:** See `ssh-access/SSH_INFO.md` (excluded from Git via `.gitignore`)
-
-## Client Documentation
-
-- HTML User Guide: `docs/Bliss_CRM_User_Guide.html` (live: `https://blisscrm.voxorbit.in/how-to-use.html`)
-- PDF User Guide: `docs/Bliss_CRM_User_Guide.pdf` (live: `https://blisscrm.voxorbit.in/Bliss_CRM_User_Guide.pdf`)
-- Markdown User Guide: `docs/Bliss_CRM_User_Guide.md`

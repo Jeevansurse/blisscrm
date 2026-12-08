@@ -19,8 +19,8 @@ Read `antigravity-brain/PROJECT_BRAIN_CONTEXT.md` and `antigravity-brain/HOW_TO_
 3. **Never remove the Service Worker cache/denylist protections:**
    - `vite.config.ts` uses `filename: 'sw-v2.js'` and `navigateFallbackDenylist` excluding `/api/`, `/how-to-use`, `/Bliss_CRM_User_Guide`, `/screenshots/`, and all `.ext` file paths.
    - `php-api/public.htaccess` sets `Cache-Control: no-cache, no-store, must-revalidate` on `sw*.js`, `workbox-*.js`, `index.html`, and `manifest.webmanifest` so Hostinger `hcdn` never serves a stale Service Worker.
-4. **Always fix permissions after uploading `assets/` or `screenshots/`:** directories `755`, files `644` (never leave `drwx------` `700` from `scp -r`, or LiteSpeed returns 403/404).
-5. **Preserve client documentation:** `public_html/how-to-use.html`, `public_html/Bliss_CRM_User_Guide.pdf`, and `public_html/screenshots/` live on the server alongside `dist/`. Do not wipe them when updating `assets/`.
+4. **Always fix permissions after uploading `assets/`:** directories `755`, files `644` (never leave `drwx------` `700` from `scp -r`, or LiteSpeed returns 403/404).
+5. **User Guide removed intentionally:** `how-to-use.html`, `Bliss_CRM_User_Guide.pdf`, and `screenshots/` were removed from both the repo and `public_html/` so no seeded passwords/accounts are exposed publicly.
 
 ## Quick Commands
 
