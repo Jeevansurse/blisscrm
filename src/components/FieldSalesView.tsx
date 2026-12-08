@@ -39,6 +39,7 @@ interface FieldSalesViewProps {
   onSubmitOrder: (payload: any) => Promise<void>;
   onCreateAccount: (payload: any) => Promise<Account>;
   onBeatCheckin: (payload: any) => Promise<void>;
+  onSearchAccounts?: (q: string) => Promise<Account[]>;
 }
 
 const OUTCOMES: VisitOutcome[] = [
@@ -55,6 +56,7 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
   onSubmitOrder,
   onCreateAccount,
   onBeatCheckin,
+  onSearchAccounts,
 }) => {
   const isOnline = useOnlineStatus();
   const isRepLocked = actualRole === 'sales_rep' || activeRole === 'sales_rep';
@@ -78,6 +80,7 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
   const [inspectPhoto, setInspectPhoto] = useState<string | null>(null);
   const [zoneFilter, setZoneFilter] = useState<string>('All');
   const [accountSearch, setAccountSearch] = useState<string>('');
+  const [remoteAccounts, setRemoteAccounts] = useState<Account[]>([]);
   const cartStorageKey = `bliss_field_cart_v1_${data.currentUser.id}`;
   const [selectedAccountId, setSelectedAccountId] = useState<string>(() => {
     try {
@@ -244,14 +247,45 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
     captureGPS();
   }, []);
 
+  useEffect(() => {
+    const q = accountSearch.trim();
+    if (!onSearchAccounts || q.length < 2) {
+      setRemoteAccounts([]);
+      return;
+    }
+    let cancelled = false;
+    const t = window.setTimeout(() => {
+      onSearchAccounts(q)
+        .then((rows) => {
+          if (!cancelled) setRemoteAccounts(rows);
+        })
+        .catch(() => {
+          if (!cancelled) setRemoteAccounts([]);
+        });
+    }, 300);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t);
+    };
+  }, [accountSearch, onSearchAccounts]);
+
+  const allKnownAccounts = useMemo(() => {
+    const map = new Map<string, Account>();
+    data.accounts.forEach((a) => map.set(a.id, a));
+    remoteAccounts.forEach((a) => {
+      if (!map.has(a.id)) map.set(a.id, a);
+    });
+    return Array.from(map.values());
+  }, [data.accounts, remoteAccounts]);
+
   const zones = useMemo(() => {
     const s = new Set<string>(['All']);
-    data.accounts.forEach((a) => s.add(a.zone));
+    allKnownAccounts.forEach((a) => s.add(a.zone));
     return Array.from(s);
-  }, [data.accounts]);
+  }, [allKnownAccounts]);
 
   const filteredAccounts = useMemo(() => {
-    return data.accounts.filter((a) => {
+    return allKnownAccounts.filter((a) => {
       if (zoneFilter !== 'All' && a.zone !== zoneFilter) return false;
       if (accountSearch.trim()) {
         const q = accountSearch.toLowerCase();
@@ -263,11 +297,11 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
       }
       return true;
     });
-  }, [data.accounts, zoneFilter, accountSearch]);
+  }, [allKnownAccounts, zoneFilter, accountSearch]);
 
   const activeAccount = useMemo(
-    () => data.accounts.find((a) => a.id === selectedAccountId) || data.accounts[0],
-    [data.accounts, selectedAccountId]
+    () => allKnownAccounts.find((a) => a.id === selectedAccountId) || allKnownAccounts[0],
+    [allKnownAccounts, selectedAccountId]
   );
   const activeTier: CustomerTier = activeAccount?.accountType || 'retailer';
 
@@ -308,10 +342,11 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
   };
 
   const getEffectiveRate = (productId: number, tier: CustomerTier, variant: 'default' | 'alt') => {
+    const prod = data.products.find((p) => p.id === productId);
     const rec = getTierPriceRecord(productId, tier);
     const base = rec ? Number(rec.priceWithScheme) : 0;
-    // Latkan 20g (IDs 3 & 4) supports 24+6 (base) OR 30+1 scheme (+10 retailer/wholesaler, +15 distributor)
-    if ((productId === 3 || productId === 4) && variant === 'alt') {
+    const hasAlt = Boolean(prod?.schemeLabel?.includes('30+1'));
+    if (hasAlt && variant === 'alt') {
       if (tier === 'distributor') return base + 15;
       return base + 10;
     }
@@ -326,8 +361,9 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
     const rate = getEffectiveRate(selectedProduct.id, activeTier, selSchemeVariant);
     const fragrance = selFragrance || selectedProduct.fragrances[0] || 'Standard';
     const qty = Math.max(1, Math.floor(selQty || 1));
+    const hasAlt = Boolean(selectedProduct.schemeLabel?.includes('30+1'));
     const schemeLabel =
-      (selectedProduct.id === 3 || selectedProduct.id === 4) && selSchemeVariant === 'alt'
+      hasAlt && selSchemeVariant === 'alt'
         ? '1 Outer = 30+1 (Zipper Free)'
         : selectedProduct.schemeLabel || 'Standard';
 
@@ -918,7 +954,7 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
                 onChange={(e) => setSelectedAccountId(e.target.value)}
                 className="w-full min-h-[44px] border border-zinc-200 rounded-xl px-3 text-sm bg-zinc-50 text-zinc-900 focus:outline-none focus:ring-2 focus:ring-amber-700/20 focus:border-amber-700"
               >
-                {data.accounts.map((a) => (
+                {allKnownAccounts.map((a) => (
                   <option key={a.id} value={a.id}>
                     {a.businessName} · {a.zone} ({a.accountType})
                   </option>
@@ -1072,8 +1108,8 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
                 </div>
               )}
 
-              {/* Latkan 20g Dual Scheme Selector (24+6 vs 30+1) */}
-              {(selProductId === 3 || selProductId === 4) && (
+              {/* Dynamic Dual Scheme Selector (24+6 vs 30+1) */}
+              {Boolean(selectedProduct?.schemeLabel?.includes('30+1')) && (
                 <div className="flex items-center gap-2 text-xs">
                   <span className="text-zinc-600 font-medium">Latkan Scheme:</span>
                   <button
@@ -1577,6 +1613,11 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
                             <span className="font-mono-num inline-flex items-center gap-0.5">
                               · <MapPin className="w-3 h-3 text-amber-700" />
                               {o.checkinLat.toFixed(3)}, {o.checkinLng.toFixed(3)}
+                            </span>
+                          )}
+                          {o.geoMismatch && (
+                            <span className="px-1.5 py-0.5 rounded bg-red-100 text-red-800 text-[10px] font-semibold">
+                              Geo Mismatch ({o.geoDistanceMeters}m)
                             </span>
                           )}
                           {o.photoUrl && (

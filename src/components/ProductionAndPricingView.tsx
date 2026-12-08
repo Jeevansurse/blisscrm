@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -11,7 +11,7 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import writeXlsxFile, { type Row, type Sheet } from 'write-excel-file/browser';
+import type { Row, Sheet } from 'write-excel-file/browser';
 import { Account, BootstrapPayload, CustomerTier, Product, UserRole } from '../types';
 import { formatINR } from '../utils/istDate';
 
@@ -30,6 +30,7 @@ interface ProductionAndPricingViewProps {
     notes: string
   ) => Promise<void>;
   onUpdateAccount: (accountId: string, payload: any) => Promise<void>;
+  onSearchAccounts?: (q: string, tier: string) => Promise<Account[]>;
   onCreateUser: (payload: {
     fullName: string;
     phone: string;
@@ -62,6 +63,7 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
   onUpdateProduct,
   onUpdatePrice,
   onUpdateAccount,
+  onSearchAccounts,
   onCreateUser,
   onUpdateUserRole,
 }) => {
@@ -170,6 +172,33 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
   } | null>(null);
   const [savingShop, setSavingShop] = useState(false);
   const [exportingShops, setExportingShops] = useState(false);
+  const [remoteShops, setRemoteShops] = useState<Account[] | null>(null);
+
+  useEffect(() => {
+    if (section !== 'shops' || !onSearchAccounts) return;
+    const q = shopSearch.trim();
+    const needsRemote =
+      q.length >= 2 ||
+      (data.accountsTotalCount !== undefined && data.accountsTotalCount > data.accounts.length);
+    if (!needsRemote) {
+      setRemoteShops(null);
+      return;
+    }
+    let cancelled = false;
+    const t = window.setTimeout(() => {
+      onSearchAccounts(q, shopTierFilter)
+        .then((rows) => {
+          if (!cancelled) setRemoteShops(rows);
+        })
+        .catch(() => {
+          if (!cancelled) setRemoteShops(null);
+        });
+    }, 300);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t);
+    };
+  }, [section, shopSearch, shopTierFilter, data.accounts.length, data.accountsTotalCount, onSearchAccounts]);
 
   const selectedBatchProduct = data.products.find((p) => p.id === batchForm.productId);
   const isOwnerReadOnly = actualRole === 'owner' || actualRole === 'admin';
@@ -196,8 +225,9 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
   };
 
   const filteredShops = useMemo(() => {
+    const source = remoteShops !== null ? remoteShops : data.accounts;
     const q = shopSearch.trim().toLowerCase();
-    return data.accounts.filter((a) => {
+    return source.filter((a) => {
       if (shopTierFilter !== 'all' && a.accountType !== shopTierFilter) return false;
       if (q) {
         return (
@@ -210,7 +240,7 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
       }
       return true;
     });
-  }, [data.accounts, shopSearch, shopTierFilter]);
+  }, [remoteShops, data.accounts, shopSearch, shopTierFilter]);
 
   const handleLogBatch = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -397,6 +427,7 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
           ],
         },
       ];
+      const { default: writeXlsxFile } = await import('write-excel-file/browser');
       await writeXlsxFile(sheets).toFile(`bliss-shops-directory-${data.dateIST}.xlsx`);
       setNotice(`Exported ${filteredShops.length} shops to Excel.`);
     } catch (err: any) {

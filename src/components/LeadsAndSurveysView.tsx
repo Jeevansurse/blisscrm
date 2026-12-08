@@ -14,7 +14,6 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { readSheet } from 'read-excel-file/browser';
 import { BootstrapPayload, Lead, LeadStage, UserRole } from '../types';
 import { formatINR } from '../utils/istDate';
 
@@ -351,6 +350,7 @@ export const LeadsAndSurveysView: React.FC<LeadsAndSurveysViewProps> = ({
         const text = await file.text();
         parsed = mapSpreadsheetRows(parseCSVText(text));
       } else {
+        const { readSheet } = await import('read-excel-file/browser');
         const sheetRows = await readSheet(file);
         parsed = mapSpreadsheetRows(sheetRows as unknown[][]);
       }

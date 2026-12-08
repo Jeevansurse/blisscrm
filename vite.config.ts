@@ -50,6 +50,7 @@ export default defineConfig(() => {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           navigateFallbackDenylist: [
             /^\/api\//,
+            /^\/uploads\//,
             /^\/how-to-use/,
             /^\/Bliss_CRM_User_Guide/,
             /^\/screenshots\//,

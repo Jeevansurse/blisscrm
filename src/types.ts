@@ -95,6 +95,8 @@ export interface OrderRecord {
   dispatchStatus: 'Pending' | 'Dispatched' | 'Delivered' | 'Cancelled';
   checkinLat: number | null;
   checkinLng: number | null;
+  geoDistanceMeters?: number | null;
+  geoMismatch?: boolean;
   photoUrl: string | null;
   remarks: string | null;
   createdAt: string;
@@ -235,6 +237,7 @@ export interface ProductionBatch {
 export interface BootstrapPayload {
   currentUser: UserProfile;
   dateIST: string;
+  accountsTotalCount?: number;
   users: UserProfile[];
   products: Product[];
   prices: ProductPrice[];

@@ -814,7 +814,7 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
                           </p>
                         </td>
                         <td className="py-3 pr-3">
-                          <div className="flex items-center gap-2 text-zinc-600">
+                          <div className="flex flex-wrap items-center gap-2 text-zinc-600">
                             {o.checkinLat !== null && o.checkinLng !== null ? (
                               <span className="inline-flex items-center gap-1 font-mono-num">
                                 <MapPin className="w-3 h-3 text-amber-700" />
@@ -822,6 +822,15 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
                               </span>
                             ) : (
                               <span className="text-zinc-400">No GPS</span>
+                            )}
+                            {o.geoMismatch && (
+                              <span
+                                title="Booked GPS pin is more than 300m away from the outlet's saved GPS location"
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-red-100 border border-red-200 text-red-800 text-[10px] font-semibold"
+                              >
+                                <AlertTriangle className="w-3 h-3" />
+                                Geo Mismatch ({o.geoDistanceMeters}m)
+                              </span>
                             )}
                             {o.photoUrl && (
                               <button

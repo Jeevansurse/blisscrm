@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
   Briefcase,
@@ -14,16 +14,33 @@ import {
 } from 'lucide-react';
 import { useAuth } from './context/AuthContext';
 import { ApiError, apiRequest } from './lib/api';
-import { BootstrapPayload, LeadStage, UserRole } from './types';
+import { Account, BootstrapPayload, LeadStage, RepLocationPing, UserRole } from './types';
 import { getTodayIST } from './utils/istDate';
 import { SignInScreen } from './components/SignInScreen';
 import { OfflineBanner, PWAInstallButton } from './components/PWAControls';
-import { FieldSalesView } from './components/FieldSalesView';
-import { OwnerVitalsView } from './components/OwnerVitalsView';
-import { LeadsAndSurveysView } from './components/LeadsAndSurveysView';
-import { InventoryAndDispatchView } from './components/InventoryAndDispatchView';
-import { ProductionAndPricingView } from './components/ProductionAndPricingView';
-import { DeliveryView } from './components/DeliveryView';
+
+const FieldSalesView = lazy(() =>
+  import('./components/FieldSalesView').then((m) => ({ default: m.FieldSalesView }))
+);
+const OwnerVitalsView = lazy(() =>
+  import('./components/OwnerVitalsView').then((m) => ({ default: m.OwnerVitalsView }))
+);
+const LeadsAndSurveysView = lazy(() =>
+  import('./components/LeadsAndSurveysView').then((m) => ({ default: m.LeadsAndSurveysView }))
+);
+const InventoryAndDispatchView = lazy(() =>
+  import('./components/InventoryAndDispatchView').then((m) => ({
+    default: m.InventoryAndDispatchView,
+  }))
+);
+const ProductionAndPricingView = lazy(() =>
+  import('./components/ProductionAndPricingView').then((m) => ({
+    default: m.ProductionAndPricingView,
+  }))
+);
+const DeliveryView = lazy(() =>
+  import('./components/DeliveryView').then((m) => ({ default: m.DeliveryView }))
+);
 
 type ModuleTab = 'field' | 'vitals' | 'leads' | 'inventory' | 'delivery' | 'production';
 
@@ -238,7 +255,7 @@ export default function App() {
     };
   }, [currentUser, actualRole, getToken]);
 
-  // Silent 60s live map refresh for Chairman / Super Admin / Marketing Coordinator on Executive Vitals
+  // Silent 60s lightweight map-only poll (/api/tracking/live) for Chairman / Super Admin / Coordinator
   useEffect(() => {
     if (!currentUser || activeTab !== 'vitals') return;
     if (
@@ -249,13 +266,35 @@ export default function App() {
     ) {
       return;
     }
-    const id = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        fetchCRMData(dateIST, true);
+    const id = window.setInterval(async () => {
+      if (document.visibilityState !== 'visible') return;
+      const token = getToken();
+      if (!token) return;
+      try {
+        const res = await apiRequest<{ dateIST: string; repLocations: RepLocationPing[] }>(
+          `/api/tracking/live?date=${encodeURIComponent(dateIST)}`,
+          token
+        );
+        setData((prev) => (prev ? { ...prev, repLocations: res.repLocations } : prev));
+      } catch {
+        // Silent ignore on network glitch
       }
     }, 60000);
     return () => window.clearInterval(id);
-  }, [currentUser, activeTab, effectiveRole, dateIST, fetchCRMData]);
+  }, [currentUser, activeTab, effectiveRole, dateIST, getToken]);
+
+  const searchAccounts = useCallback(
+    async (q: string, tier = 'all', limit = 50): Promise<Account[]> => {
+      const token = getToken();
+      if (!token) return [];
+      const res = await apiRequest<{ accounts: Account[]; total: number }>(
+        `/api/accounts?q=${encodeURIComponent(q)}&tier=${encodeURIComponent(tier)}&limit=${limit}`,
+        token
+      );
+      return res.accounts || [];
+    },
+    [getToken]
+  );
 
   const visibleNav = useMemo(
     () => NAV_ITEMS.filter((item) => item.roles.includes(effectiveRole)),
@@ -652,7 +691,11 @@ export default function App() {
               ))}
             </div>
           ) : (
-            <>
+            <Suspense
+              fallback={
+                <div className="h-40 rounded-2xl bg-white border border-zinc-200 p-5 animate-pulse" />
+              }
+            >
               {effectiveTab === 'field' && (
                 <FieldSalesView
                   data={data}
@@ -661,6 +704,7 @@ export default function App() {
                   onSubmitOrder={(payload) => authedCall('/api/orders', 'POST', payload)}
                   onCreateAccount={(payload) => authedCall('/api/accounts', 'POST', payload)}
                   onBeatCheckin={(payload) => authedCall('/api/beats/checkin', 'POST', payload)}
+                  onSearchAccounts={(q) => searchAccounts(q, 'all', 50)}
                 />
               )}
 
@@ -706,6 +750,9 @@ export default function App() {
                   actualRole={actualRole}
                   onDispatchOrder={(orderId, dispatchStatus) =>
                     authedCall(`/api/orders/${orderId}/dispatch`, 'PATCH', { dispatchStatus })
+                  }
+                  onEditOrder={(orderId, payload) =>
+                    authedCall(`/api/orders/${orderId}`, 'PATCH', payload)
                   }
                   onLogMovement={(payload) =>
                     authedCall('/api/inventory/movements', 'POST', payload)
@@ -754,13 +801,14 @@ export default function App() {
                   onUpdateAccount={(accountId, payload) =>
                     authedCall(`/api/accounts/${accountId}`, 'PATCH', payload)
                   }
+                  onSearchAccounts={(q, tier) => searchAccounts(q, tier, 100)}
                   onCreateUser={(payload) => authedCall('/api/users', 'POST', payload)}
                   onUpdateUserRole={(userId, payload) =>
                     authedCall(`/api/users/${userId}`, 'PATCH', payload)
                   }
                 />
               )}
-            </>
+            </Suspense>
           )}
         </main>
       </div>

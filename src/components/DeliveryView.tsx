@@ -13,7 +13,7 @@ import {
   Table2,
   Truck,
 } from 'lucide-react';
-import writeXlsxFile, { type Row, type Sheet } from 'write-excel-file/browser';
+import type { Row, Sheet } from 'write-excel-file/browser';
 import { BootstrapPayload, OrderRecord, UserRole } from '../types';
 import { formatINR, formatTimeIST } from '../utils/istDate';
 
@@ -321,6 +321,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
         },
       ];
 
+      const { default: writeXlsxFile } = await import('write-excel-file/browser');
       const suffix = mode === 'address' ? 'address-wise' : 'shop-wise';
       await writeXlsxFile(sheets).toFile(`bliss-delivery-orders-${data.dateIST}-${suffix}.xlsx`);
       setNotice(`Downloaded ${suffix} Excel sheet (${sortedForExport.length} orders).`);
