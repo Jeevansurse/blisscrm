@@ -99,6 +99,7 @@ CREATE TABLE IF NOT EXISTS accounts (
   latitude DOUBLE NULL,
   longitude DOUBLE NULL,
   is_repeat_customer TINYINT(1) NOT NULL DEFAULT 0,
+  created_by CHAR(36) NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -209,6 +210,7 @@ CREATE TABLE IF NOT EXISTS rep_location_logs (
   lng DOUBLE NOT NULL,
   accuracy_m INT NULL,
   source VARCHAR(24) NOT NULL DEFAULT 'heartbeat',
+  note VARCHAR(191) NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   INDEX idx_rep_loc_date_user (ping_date, user_id, created_at),
   CONSTRAINT fk_rep_loc_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE

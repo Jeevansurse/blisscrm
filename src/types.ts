@@ -134,6 +134,7 @@ export interface RepLocationPing {
   lng: number;
   accuracyM: number | null;
   source: string;
+  note?: string | null;
   createdAt: string;
 }
 

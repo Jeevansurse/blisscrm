@@ -16,7 +16,7 @@ interface TrailPoint {
   lng: number;
   createdAt: string;
   timestampMs: number;
-  kind: 'heartbeat' | 'checkin' | 'order';
+  kind: 'heartbeat' | 'checkin' | 'order' | 'shop_added';
   label: string;
   detail?: string;
   accuracyM?: number | null;
@@ -104,16 +104,36 @@ export const LiveRepMap: React.FC<LiveRepMapProps> = ({ data, onRefresh, refresh
         });
       }
 
-      // 2. Heartbeat GPS breadcrumbs
+      // 2. Heartbeat, New Shop & First Outlet GPS breadcrumbs
       for (const ping of locations) {
         if (ping.userId !== rep.id) continue;
+        const kind: TrailPoint['kind'] =
+          ping.source === 'shop_added'
+            ? 'shop_added'
+            : ping.source === 'first_outlet'
+            ? 'checkin'
+            : 'heartbeat';
+        const label =
+          ping.note ||
+          (ping.source === 'shop_added'
+            ? 'New Shop Added'
+            : ping.source === 'first_outlet'
+            ? '9:30 AM First Outlet Check-In'
+            : 'Active GPS Ping');
+        const detail =
+          ping.source === 'shop_added'
+            ? 'New Shop Onboarded'
+            : ping.source === 'first_outlet'
+            ? 'Storefront Photo Verified'
+            : undefined;
         points.push({
           lat: ping.lat,
           lng: ping.lng,
           createdAt: ping.createdAt,
           timestampMs: Date.parse(ping.createdAt) || 0,
-          kind: 'heartbeat',
-          label: 'Active GPS Ping',
+          kind,
+          label,
+          detail,
           accuracyM: ping.accuracyM,
         });
       }
@@ -244,7 +264,12 @@ export const LiveRepMap: React.FC<LiveRepMapProps> = ({ data, onRefresh, refresh
           return;
         }
 
-        const badgeColor = pt.kind === 'order' ? '#15803d' : '#1d4ed8';
+        const badgeColor =
+          pt.kind === 'order'
+            ? '#15803d'
+            : pt.kind === 'shop_added'
+            ? '#7c3aed'
+            : '#1d4ed8';
         const dotIcon = L.divIcon({
           className: 'bliss-trail-pin',
           html: `<div style="width:14px;height:14px;border-radius:9999px;background:${badgeColor};border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,0.35);"></div>`,
@@ -483,6 +508,22 @@ export const LiveRepMap: React.FC<LiveRepMapProps> = ({ data, onRefresh, refresh
             </p>
           )}
         </div>
+      </div>
+
+      {/* Marker Legend */}
+      <div className="flex flex-wrap items-center gap-4 pt-1 text-[11px] text-zinc-500 border-t border-zinc-100">
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-2.5 h-2.5 rounded-full bg-amber-700 inline-block" /> Rep Live / Latest Position
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-2.5 h-2.5 rounded-full bg-emerald-700 inline-block" /> Shop Visit / Booked Order
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-2.5 h-2.5 rounded-full bg-violet-600 inline-block" /> New Shop Added
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-2.5 h-2.5 rounded-full bg-blue-700 inline-block" /> Attendance / First Outlet Check-In
+        </span>
       </div>
     </section>
   );

@@ -431,22 +431,9 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
     setSubmitting(true);
     setFeedback(null);
     try {
-      let submitLat = gps.lat;
-      let submitLng = gps.lng;
-
-      if (outcome === 'Order Booked') {
-        const fresh = await acquireFreshGPS();
-        submitLat = fresh.lat;
-        submitLng = fresh.lng;
-      } else {
-        try {
-          const fresh = await acquireFreshGPS();
-          submitLat = fresh.lat;
-          submitLng = fresh.lng;
-        } catch {
-          // Non-order outcomes can still fall back to latest known GPS
-        }
-      }
+      const fresh = await acquireFreshGPS();
+      const submitLat = fresh.lat;
+      const submitLng = fresh.lng;
 
       await onSubmitOrder({
         idempotencyKey,
@@ -519,14 +506,15 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
     setCheckinBusy(true);
     setFeedback(null);
     try {
+      const fresh = await acquireFreshGPS();
       const rep = salesReps.find((r) => r.id === selectedRepId);
       await onBeatCheckin({
         beatDate: data.dateIST,
         salesRepId: selectedRepId,
-        zoneName: repBeatToday?.zoneName || rep?.assignedZone || 'Badnapur & Karmad',
+        zoneName: repBeatToday?.zoneName || rep?.assignedZone || '',
         checkinType: 'reporting',
-        lat: gps.lat,
-        lng: gps.lng,
+        lat: fresh.lat,
+        lng: fresh.lng,
       });
       setFeedback({
         type: 'success',
@@ -551,14 +539,15 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
     setCheckinBusy(true);
     setFeedback(null);
     try {
+      const fresh = await acquireFreshGPS();
       const rep = salesReps.find((r) => r.id === selectedRepId);
       await onBeatCheckin({
         beatDate: data.dateIST,
         salesRepId: selectedRepId,
-        zoneName: repBeatToday?.zoneName || rep?.assignedZone || 'Badnapur & Karmad',
+        zoneName: repBeatToday?.zoneName || rep?.assignedZone || '',
         checkinType: 'first_outlet',
-        lat: gps.lat,
-        lng: gps.lng,
+        lat: fresh.lat,
+        lng: fresh.lng,
         photoUrl: firstOutletPhoto.dataUrl,
       });
       setFirstOutletModal(false);
@@ -585,11 +574,13 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
       return;
     }
     setAddingShop(true);
+    setFeedback(null);
     try {
+      const fresh = await acquireFreshGPS();
       const created = await onCreateAccount({
         ...newShop,
-        latitude: gps.lat,
-        longitude: gps.lng,
+        latitude: fresh.lat,
+        longitude: fresh.lng,
       });
       setSelectedAccountId(created.id);
       setShowAddShop(false);
@@ -1235,35 +1226,33 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
             </div>
           )}
 
-          {outcome === 'Order Booked' && (
-            <div
-              className={`rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs ${
-                gps.lat !== null && gps.lng !== null
-                  ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
-                  : 'bg-amber-50 border-amber-300 text-amber-950'
-              }`}
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <MapPin className="w-4 h-4 shrink-0" />
-                <span>
-                  {gps.lat !== null && gps.lng !== null
-                    ? `GPS Locked (${gps.lat}, ${gps.lng}) — refreshed live when order punches`
-                    : `GPS Required to Punch Order (${gps.status}). Enable Location/GPS to continue.`}
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={captureGPS}
-                className="px-2.5 py-1 rounded-lg bg-white border border-zinc-200 text-zinc-800 font-semibold hover:bg-zinc-50 cursor-pointer shrink-0"
-              >
-                {gps.lat !== null ? 'Refresh GPS' : 'Enable / Retry GPS'}
-              </button>
+          <div
+            className={`rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs ${
+              gps.lat !== null && gps.lng !== null
+                ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
+                : 'bg-amber-50 border-amber-300 text-amber-950'
+            }`}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <MapPin className="w-4 h-4 shrink-0" />
+              <span>
+                {gps.lat !== null && gps.lng !== null
+                  ? `GPS Locked (${gps.lat}, ${gps.lng}) — refreshed live for every visit, shop & order`
+                  : `GPS Required (${gps.status}). Enable Location/GPS to check in, add shops, log visits, or punch orders.`}
+              </span>
             </div>
-          )}
+            <button
+              type="button"
+              onClick={captureGPS}
+              className="px-2.5 py-1 rounded-lg bg-white border border-zinc-200 text-zinc-800 font-semibold hover:bg-zinc-50 cursor-pointer shrink-0"
+            >
+              {gps.lat !== null ? 'Refresh GPS' : 'Enable / Retry GPS'}
+            </button>
+          </div>
 
           <button
             type="submit"
-            disabled={submitting || !selectedRepId || (outcome === 'Order Booked' && (gps.lat === null || gps.lng === null))}
+            disabled={submitting || !selectedRepId || gps.lat === null || gps.lng === null}
             className="w-full min-h-[48px] bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white font-semibold text-sm rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
           >
             <ShoppingBag className="w-4 h-4" />
@@ -1271,11 +1260,11 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
               {submitting
                 ? outcome === 'Order Booked'
                   ? 'Locking GPS & Saving Order...'
-                  : 'Saving Check-In...'
+                  : 'Locking GPS & Saving Visit...'
+                : gps.lat === null || gps.lng === null
+                ? 'Enable GPS Location to Submit'
                 : outcome === 'Order Booked'
-                ? gps.lat === null || gps.lng === null
-                  ? 'Enable GPS Location to Submit Order'
-                  : `Submit Order (${formatINR(cartTotal)})`
+                ? `Submit Order (${formatINR(cartTotal)})`
                 : `Log ${outcome}`}
             </span>
           </button>
@@ -1872,6 +1861,27 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
                 placeholder="Landmark / Full Address"
                 className="w-full min-h-[44px] border border-zinc-200 rounded-xl px-3.5 text-sm"
               />
+              <div
+                className={`rounded-xl border px-3 py-2 text-xs flex items-center justify-between gap-2 ${
+                  gps.lat !== null && gps.lng !== null
+                    ? 'border-emerald-200 bg-emerald-50/70 text-emerald-900'
+                    : 'border-amber-200 bg-amber-50 text-amber-900'
+                }`}
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <MapPin className="w-3.5 h-3.5 shrink-0" />
+                  {gps.lat !== null && gps.lng !== null
+                    ? `Shop GPS Ready (${gps.lat}, ${gps.lng})`
+                    : 'Live GPS required — will lock automatically on Save Outlet'}
+                </span>
+                <button
+                  type="button"
+                  onClick={captureGPS}
+                  className="px-2 py-0.5 rounded bg-white border border-zinc-200 text-[11px] font-semibold text-zinc-700 cursor-pointer shrink-0"
+                >
+                  Refresh GPS
+                </button>
+              </div>
             </div>
 
             <div className="flex gap-2 pt-2">

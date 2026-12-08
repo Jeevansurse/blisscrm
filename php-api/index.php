@@ -198,6 +198,55 @@ function normalize_indian_phone(string $raw): string
     return $digits;
 }
 
+/**
+ * Validates that GPS coordinates are finite non-zero WGS84 bounds.
+ * @return array{0: float, 1: float}
+ */
+function assert_valid_gps(mixed $latVal, mixed $lngVal, string $errorMsg): array
+{
+    $lat = is_numeric($latVal) ? (float)$latVal : null;
+    $lng = is_numeric($lngVal) ? (float)$lngVal : null;
+    if (
+        $lat === null ||
+        $lng === null ||
+        !is_finite($lat) ||
+        !is_finite($lng) ||
+        $lat < -90.0 ||
+        $lat > 90.0 ||
+        $lng < -180.0 ||
+        $lng > 180.0 ||
+        ($lat == 0.0 && $lng == 0.0)
+    ) {
+        json_response(400, ['error' => $errorMsg]);
+    }
+    return [$lat, $lng];
+}
+
+function record_rep_location_pin(
+    PDO $pdo,
+    string $userId,
+    string $pingDate,
+    float $lat,
+    float $lng,
+    string $source,
+    ?string $note = null,
+    ?int $accuracyM = null
+): void {
+    $ins = $pdo->prepare(
+        'INSERT INTO rep_location_logs (user_id, ping_date, lat, lng, accuracy_m, source, note)
+         VALUES (:uid, :d, :lat, :lng, :acc, :src, :note)'
+    );
+    $ins->execute([
+        ':uid' => $userId,
+        ':d' => $pingDate,
+        ':lat' => $lat,
+        ':lng' => $lng,
+        ':acc' => $accuracyM,
+        ':src' => substr($source, 0, 24),
+        ':note' => ($note !== null && $note !== '') ? substr($note, 0, 191) : null,
+    ]);
+}
+
 function validate_photo_url(mixed $photoUrl): ?string
 {
     if (!$photoUrl) {
@@ -597,6 +646,7 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
                 'lng' => (float)$loc['lng'],
                 'accuracyM' => $loc['accuracy_m'] !== null ? (int)$loc['accuracy_m'] : null,
                 'source' => (string)$loc['source'],
+                'note' => isset($loc['note']) && $loc['note'] !== null ? (string)$loc['note'] : null,
                 'createdAt' => iso_ist((string)$loc['created_at']) ?? '',
             ];
         }
@@ -856,23 +906,11 @@ try {
         $isRepeat = !empty($body['isRepeatOrder']) ? 1 : 0;
         $paymentMode = is_string($body['paymentMode'] ?? null) ? substr($body['paymentMode'], 0, 40) : 'Cash';
         $dispatchStatus = $visitOutcome === 'Order Booked' ? 'Pending' : 'Cancelled';
-        $checkinLat = isset($body['checkinLat']) && is_numeric($body['checkinLat']) ? (float)$body['checkinLat'] : null;
-        $checkinLng = isset($body['checkinLng']) && is_numeric($body['checkinLng']) ? (float)$body['checkinLng'] : null;
-        if ($visitOutcome === 'Order Booked') {
-            if (
-                $checkinLat === null ||
-                $checkinLng === null ||
-                !is_finite($checkinLat) ||
-                !is_finite($checkinLng) ||
-                $checkinLat < -90.0 ||
-                $checkinLat > 90.0 ||
-                $checkinLng < -180.0 ||
-                $checkinLng > 180.0 ||
-                ($checkinLat == 0.0 && $checkinLng == 0.0)
-            ) {
-                json_response(400, ['error' => 'Live GPS coordinates are required to punch an order. Please enable GPS location and try again.']);
-            }
-        }
+        [$checkinLat, $checkinLng] = assert_valid_gps(
+            $body['checkinLat'] ?? null,
+            $body['checkinLng'] ?? null,
+            'Live GPS coordinates are required for all shop visits and orders. Please enable GPS location and try again.'
+        );
         $remarks = isset($body['remarks']) && is_string($body['remarks']) ? substr(trim($body['remarks']), 0, 500) : null;
         if ($remarks === '') {
             $remarks = null;
@@ -1052,12 +1090,15 @@ try {
         $contact = isset($body['contactPerson']) && is_string($body['contactPerson']) ? trim($body['contactPerson']) : null;
         $address = isset($body['address']) && is_string($body['address']) ? trim($body['address']) : null;
         $potential = isset($body['potentialTier']) && is_string($body['potentialTier']) ? trim($body['potentialTier']) : 'High';
-        $lat = isset($body['latitude']) && is_numeric($body['latitude']) ? (float)$body['latitude'] : null;
-        $lng = isset($body['longitude']) && is_numeric($body['longitude']) ? (float)$body['longitude'] : null;
+        [$lat, $lng] = assert_valid_gps(
+            $body['latitude'] ?? null,
+            $body['longitude'] ?? null,
+            'Live GPS location is required to add a new shop. Please enable location and try again.'
+        );
 
         $ins = $pdo->prepare(
-            'INSERT INTO accounts (id, business_name, contact_person, phone, account_type, zone, address, potential_tier, latitude, longitude, is_repeat_customer)
-             VALUES (:id, :name, :contact, :phone, :type, :zone, :address, :potential, :lat, :lng, 0)'
+            'INSERT INTO accounts (id, business_name, contact_person, phone, account_type, zone, address, potential_tier, latitude, longitude, is_repeat_customer, created_by)
+             VALUES (:id, :name, :contact, :phone, :type, :zone, :address, :potential, :lat, :lng, 0, :created_by)'
         );
         $ins->execute([
             ':id' => $id,
@@ -1070,7 +1111,19 @@ try {
             ':potential' => $potential,
             ':lat' => $lat,
             ':lng' => $lng,
+            ':created_by' => $user['id'],
         ]);
+
+        // Also record a named pin on the rep's route trail so shop-onboarding days appear on the live map
+        record_rep_location_pin(
+            $pdo,
+            (string)$user['id'],
+            today_ist(),
+            $lat,
+            $lng,
+            'shop_added',
+            "New Shop: {$businessName} ({$zone})"
+        );
 
         $sel = $pdo->prepare('SELECT * FROM accounts WHERE id = :id');
         $sel->execute([':id' => $id]);
@@ -1261,9 +1314,12 @@ try {
         }
         $rawDate = $body['beatDate'] ?? null;
         $beatDate = (is_string($rawDate) && preg_match(DATE_RE, $rawDate)) ? $rawDate : today_ist();
-        $zoneName = trim((string)($body['zoneName'] ?? '')) ?: 'Badnapur & Karmad';
-        $lat = isset($body['lat']) && is_numeric($body['lat']) ? (float)$body['lat'] : null;
-        $lng = isset($body['lng']) && is_numeric($body['lng']) ? (float)$body['lng'] : null;
+        $zoneName = trim((string)($body['zoneName'] ?? '')) ?: 'General';
+        [$lat, $lng] = assert_valid_gps(
+            $body['lat'] ?? null,
+            $body['lng'] ?? null,
+            'Live GPS location is required for reporting and first outlet check-in. Please enable location and try again.'
+        );
         $nowSql = (new DateTimeImmutable('now', new DateTimeZone('Asia/Kolkata')))->format('Y-m-d H:i:s');
 
         $sel = $pdo->prepare('SELECT * FROM daily_beats WHERE beat_date = :d AND sales_rep_id = :r LIMIT 1');
@@ -1310,6 +1366,18 @@ try {
             $beatId = (int)$pdo->lastInsertId();
         }
 
+        if ($checkinType === 'first_outlet') {
+            record_rep_location_pin(
+                $pdo,
+                $salesRepId,
+                $beatDate,
+                $lat,
+                $lng,
+                'first_outlet',
+                "9:30 AM First Outlet ({$zoneName})"
+            );
+        }
+
         $sel = $pdo->prepare('SELECT * FROM daily_beats WHERE id = :id');
         $sel->execute([':id' => $beatId]);
         json_response(200, $sel->fetch() ?: []);
@@ -1321,8 +1389,11 @@ try {
         require_roles($user, ['sales_rep', 'superadmin', 'marketing_coordinator', 'sales_manager']);
 
         $body = read_json_body();
-        $lat = isset($body['lat']) && is_numeric($body['lat']) ? (float)$body['lat'] : null;
-        $lng = isset($body['lng']) && is_numeric($body['lng']) ? (float)$body['lng'] : null;
+        [$lat, $lng] = assert_valid_gps(
+            $body['lat'] ?? null,
+            $body['lng'] ?? null,
+            'Valid GPS coordinates are required.'
+        );
         $accuracyM = isset($body['accuracyM']) && is_numeric($body['accuracyM'])
             ? max(0, min(50000, (int)round((float)$body['accuracyM'])))
             : null;
@@ -1331,20 +1402,6 @@ try {
             : 'heartbeat';
         if ($source === '') {
             $source = 'heartbeat';
-        }
-
-        if (
-            $lat === null ||
-            $lng === null ||
-            !is_finite($lat) ||
-            !is_finite($lng) ||
-            $lat < -90.0 ||
-            $lat > 90.0 ||
-            $lng < -180.0 ||
-            $lng > 180.0 ||
-            ($lat == 0.0 && $lng == 0.0)
-        ) {
-            json_response(400, ['error' => 'Valid GPS coordinates are required.']);
         }
 
         $pingDate = today_ist();
@@ -1361,18 +1418,7 @@ try {
             json_response(200, ['ok' => true, 'throttled' => true]);
         }
 
-        $ins = $pdo->prepare(
-            'INSERT INTO rep_location_logs (user_id, ping_date, lat, lng, accuracy_m, source)
-             VALUES (:uid, :d, :lat, :lng, :acc, :src)'
-        );
-        $ins->execute([
-            ':uid' => $user['id'],
-            ':d' => $pingDate,
-            ':lat' => $lat,
-            ':lng' => $lng,
-            ':acc' => $accuracyM,
-            ':src' => $source,
-        ]);
+        record_rep_location_pin($pdo, (string)$user['id'], $pingDate, $lat, $lng, $source, null, $accuracyM);
 
         // Opportunistically keep only the last 60 days of raw breadcrumbs
         if (random_int(1, 25) === 1) {
