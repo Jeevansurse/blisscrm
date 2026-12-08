@@ -65,6 +65,9 @@ export interface Account {
   latitude: number | null;
   longitude: number | null;
   isRepeatCustomer: boolean;
+  lastDeliveredDate?: string | null;
+  daysSinceLastDelivery?: number | null;
+  reorderDue?: boolean;
   createdAt: string;
 }
 
@@ -114,10 +117,28 @@ export interface Lead {
   phone: string;
   cityZone: string;
   leadType: CustomerTier | string;
+  optInSource?: string;
   source: string;
   stage: LeadStage;
   nextFollowupDate: string | null;
   competitorNotes: string | null;
+  createdAt: string;
+}
+
+export interface LeadSample {
+  id: number;
+  sampleDate: string;
+  leadId: string;
+  leadName: string;
+  leadZone: string;
+  productId: number;
+  productName: string;
+  fragrance: string;
+  sampleQty: number;
+  unitLabel: string;
+  notes: string | null;
+  loggedBy: string | null;
+  loggedByName: string;
   createdAt: string;
 }
 
@@ -209,6 +230,7 @@ export interface BootstrapPayload {
   pendingDispatchOrders: OrderRecord[];
   deliveryOrders: OrderRecord[];
   leads: Lead[];
+  leadSamples?: LeadSample[];
   competitorSurveys: CompetitorSurvey[];
   dailyBeats: DailyBeat[];
   stockSummary: StockSummaryItem[];

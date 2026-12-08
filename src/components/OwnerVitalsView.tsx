@@ -152,6 +152,35 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
     });
   }, [salesReps, data.orders]);
 
+  const zonePerformance = useMemo(() => {
+    const map = new Map<
+      string,
+      { zone: string; totalVisits: number; bookedOrders: number; repeatOrders: number; bookingValue: number }
+    >();
+    for (const o of data.orders) {
+      const zone = (o.accountZone || 'Unassigned').trim() || 'Unassigned';
+      const entry = map.get(zone) || {
+        zone,
+        totalVisits: 0,
+        bookedOrders: 0,
+        repeatOrders: 0,
+        bookingValue: 0,
+      };
+      entry.totalVisits += 1;
+      if (o.visitOutcome === 'Order Booked') {
+        entry.bookedOrders += 1;
+        entry.bookingValue += Number(o.totalAmount || 0);
+        if (o.isRepeatOrder) {
+          entry.repeatOrders += 1;
+        }
+      }
+      map.set(zone, entry);
+    }
+    return Array.from(map.values()).sort(
+      (a, b) => b.bookingValue - a.bookingValue || b.totalVisits - a.totalVisits
+    );
+  }, [data.orders]);
+
   const eodReportText = useMemo(
     () =>
       buildEODWhatsAppReport({
@@ -422,6 +451,85 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Zone-Wise Performance Summary (Read-Only) */}
+      <section className="bg-white border border-zinc-200 rounded-2xl p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="font-display text-base font-semibold text-zinc-900">
+              Zone-Wise Performance ({data.dateIST})
+            </h3>
+            <p className="text-xs text-zinc-500">
+              Total shop visits, booked orders, conversion rate, and booking value grouped by market zone
+            </p>
+          </div>
+          <span className="text-xs font-mono-num text-zinc-500">
+            {zonePerformance.length} active zone{zonePerformance.length === 1 ? '' : 's'}
+          </span>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr className="border-b border-zinc-200 text-zinc-500">
+                <th className="py-2.5 pr-4 font-medium">Zone</th>
+                <th className="py-2.5 pr-4 font-medium text-right">Total Visits</th>
+                <th className="py-2.5 pr-4 font-medium text-right">Booked Orders</th>
+                <th className="py-2.5 pr-4 font-medium text-right">Conversion %</th>
+                <th className="py-2.5 pr-4 font-medium text-right">Repeat Orders</th>
+                <th className="py-2.5 font-medium text-right">Booking Value</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-zinc-100">
+              {zonePerformance.map((z) => {
+                const convPct =
+                  z.totalVisits > 0 ? Math.round((z.bookedOrders / z.totalVisits) * 100) : 0;
+                return (
+                  <tr key={z.zone} className="hover:bg-zinc-50/70">
+                    <td className="py-2.5 pr-4 font-semibold text-zinc-900">{z.zone}</td>
+                    <td className="py-2.5 pr-4 text-right font-mono-num text-zinc-700">
+                      {z.totalVisits}
+                    </td>
+                    <td className="py-2.5 pr-4 text-right font-mono-num font-semibold text-emerald-700">
+                      {z.bookedOrders}
+                    </td>
+                    <td className="py-2.5 pr-4 text-right font-mono-num text-zinc-600">{convPct}%</td>
+                    <td className="py-2.5 pr-4 text-right font-mono-num text-zinc-600">
+                      {z.repeatOrders}
+                    </td>
+                    <td className="py-2.5 text-right font-mono-num font-semibold text-zinc-900">
+                      {formatINR(z.bookingValue)}
+                    </td>
+                  </tr>
+                );
+              })}
+              {zonePerformance.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="py-6 text-center text-zinc-500">
+                    No shop visits or booked orders logged for {data.dateIST} yet.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+            {zonePerformance.length > 0 && (
+              <tfoot>
+                <tr className="border-t border-zinc-200 bg-zinc-50 font-semibold text-zinc-900">
+                  <td className="py-2.5 pr-4">Total</td>
+                  <td className="py-2.5 pr-4 text-right font-mono-num">{totalVisits}</td>
+                  <td className="py-2.5 pr-4 text-right font-mono-num text-emerald-700">
+                    {totalConversions}
+                  </td>
+                  <td className="py-2.5 pr-4 text-right font-mono-num">
+                    {totalVisits > 0 ? Math.round((totalConversions / totalVisits) * 100) : 0}%
+                  </td>
+                  <td className="py-2.5 pr-4 text-right font-mono-num">{repeatCount}</td>
+                  <td className="py-2.5 text-right font-mono-num">{formatINR(totalRevenue)}</td>
+                </tr>
+              </tfoot>
+            )}
+          </table>
+        </div>
+      </section>
 
       {/* Daily Beat Attendance & Route Planner */}
       <section className="bg-white border border-zinc-200 rounded-2xl p-5 space-y-4">

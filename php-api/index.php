@@ -183,6 +183,21 @@ function require_roles(array $user, array $allowedRoles): void
     }
 }
 
+function normalize_indian_phone(string $raw): string
+{
+    $digits = preg_replace('/\D+/', '', $raw) ?? '';
+    if (strlen($digits) === 11 && str_starts_with($digits, '0')) {
+        return substr($digits, 1);
+    }
+    if (strlen($digits) >= 12 && str_starts_with($digits, '91')) {
+        return substr($digits, -10);
+    }
+    if (strlen($digits) > 10) {
+        return substr($digits, -10);
+    }
+    return $digits;
+}
+
 function validate_photo_url(mixed $photoUrl): ?string
 {
     if (!$photoUrl) {
@@ -255,7 +270,21 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
     }
 
     $leadsRows = $pdo->query('SELECT * FROM leads ORDER BY created_at DESC')->fetchAll();
+    $leadSamplesRows = $pdo->query('SELECT * FROM lead_samples ORDER BY sample_date DESC, id DESC LIMIT 250')->fetchAll();
     $surveysRows = $pdo->query('SELECT * FROM competitor_surveys ORDER BY created_at DESC')->fetchAll();
+
+    $reorderStmt = $pdo->query(
+        "SELECT account_id,
+                MAX(CASE WHEN dispatch_status = 'Delivered' THEN order_date END) AS last_delivered_date,
+                MAX(order_date) AS last_order_date
+         FROM orders
+         WHERE visit_outcome = 'Order Booked' AND dispatch_status != 'Cancelled'
+         GROUP BY account_id"
+    );
+    $accountOrderStats = [];
+    foreach ($reorderStmt->fetchAll() as $st) {
+        $accountOrderStats[(string)$st['account_id']] = $st;
+    }
 
     $beatsStmt = $pdo->prepare('SELECT * FROM daily_beats WHERE beat_date = :d ORDER BY id ASC');
     $beatsStmt->execute([':d' => $dateIST]);
@@ -307,8 +336,23 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
 
     $accountMap = [];
     $formattedAccounts = [];
+    $istTz = new DateTimeZone('Asia/Kolkata');
+    $refDateObj = DateTimeImmutable::createFromFormat('Y-m-d', $dateIST, $istTz) ?: new DateTimeImmutable('today', $istTz);
     foreach ($accountsRows as $a) {
         $accountMap[$a['id']] = $a;
+        $stats = $accountOrderStats[(string)$a['id']] ?? null;
+        $lastDelivered = ($stats && !empty($stats['last_delivered_date'])) ? (string)$stats['last_delivered_date'] : null;
+        $lastBooked = ($stats && !empty($stats['last_order_date'])) ? (string)$stats['last_order_date'] : null;
+        $daysSince = null;
+        $reorderDue = false;
+        if ($lastDelivered !== null) {
+            $delivObj = DateTimeImmutable::createFromFormat('Y-m-d', $lastDelivered, $istTz);
+            if ($delivObj instanceof DateTimeImmutable) {
+                $daysSince = (int)$delivObj->diff($refDateObj)->format('%r%a');
+                $hasNewerOrder = $lastBooked !== null && $lastBooked > $lastDelivered;
+                $reorderDue = $daysSince >= 12 && !$hasNewerOrder;
+            }
+        }
         $formattedAccounts[] = [
             'id' => (string)$a['id'],
             'businessName' => (string)$a['business_name'],
@@ -321,6 +365,9 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
             'latitude' => $a['latitude'] !== null ? (float)$a['latitude'] : null,
             'longitude' => $a['longitude'] !== null ? (float)$a['longitude'] : null,
             'isRepeatCustomer' => (bool)$a['is_repeat_customer'],
+            'lastDeliveredDate' => $lastDelivered,
+            'daysSinceLastDelivery' => $daysSince,
+            'reorderDue' => $reorderDue,
             'createdAt' => iso_ist((string)$a['created_at']) ?? '',
         ];
     }
@@ -431,19 +478,49 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
         ];
     }, array_slice($ledgerRows, 0, 60));
 
-    $formattedLeads = array_map(static fn(array $l): array => [
-        'id' => (string)$l['id'],
-        'businessName' => (string)$l['business_name'],
-        'contactPerson' => $l['contact_person'] !== null ? (string)$l['contact_person'] : null,
-        'phone' => (string)$l['phone'],
-        'cityZone' => (string)$l['city_zone'],
-        'leadType' => (string)$l['lead_type'],
-        'source' => (string)$l['source'],
-        'stage' => (string)$l['stage'],
-        'nextFollowupDate' => $l['next_followup_date'] !== null ? (string)$l['next_followup_date'] : null,
-        'competitorNotes' => $l['competitor_notes'] !== null ? (string)$l['competitor_notes'] : null,
-        'createdAt' => iso_ist((string)$l['created_at']) ?? '',
-    ], $leadsRows);
+    $leadMap = [];
+    $formattedLeads = [];
+    foreach ($leadsRows as $l) {
+        $leadMap[(string)$l['id']] = $l;
+        $formattedLeads[] = [
+            'id' => (string)$l['id'],
+            'businessName' => (string)$l['business_name'],
+            'contactPerson' => $l['contact_person'] !== null ? (string)$l['contact_person'] : null,
+            'phone' => (string)$l['phone'],
+            'cityZone' => (string)$l['city_zone'],
+            'leadType' => (string)$l['lead_type'],
+            'optInSource' => (string)($l['opt_in_source'] ?? 'Cold_Scrape'),
+            'source' => (string)$l['source'],
+            'stage' => (string)$l['stage'],
+            'nextFollowupDate' => $l['next_followup_date'] !== null ? (string)$l['next_followup_date'] : null,
+            'competitorNotes' => $l['competitor_notes'] !== null ? (string)$l['competitor_notes'] : null,
+            'createdAt' => iso_ist((string)$l['created_at']) ?? '',
+        ];
+    }
+
+    $formattedLeadSamples = array_map(static function (array $ls) use ($leadMap, $productMap, $userMap): array {
+        $lid = (string)$ls['lead_id'];
+        $pid = (int)$ls['product_id'];
+        $leadRow = $leadMap[$lid] ?? null;
+        $prodRow = $productMap[$pid] ?? null;
+        $logger = $ls['logged_by'] ? ($userMap[$ls['logged_by']] ?? null) : null;
+        return [
+            'id' => (int)$ls['id'],
+            'sampleDate' => (string)$ls['sample_date'],
+            'leadId' => $lid,
+            'leadName' => $leadRow ? (string)$leadRow['business_name'] : 'Unknown Lead',
+            'leadZone' => $leadRow ? (string)$leadRow['city_zone'] : '',
+            'productId' => $pid,
+            'productName' => $prodRow ? (string)$prodRow['product_name'] : "SKU #$pid",
+            'fragrance' => (string)$ls['fragrance'],
+            'sampleQty' => (int)$ls['sample_qty'],
+            'unitLabel' => (string)($ls['unit_label'] ?? 'Sample Pack'),
+            'notes' => $ls['notes'] !== null ? (string)$ls['notes'] : null,
+            'loggedBy' => $ls['logged_by'] !== null ? (string)$ls['logged_by'] : null,
+            'loggedByName' => $logger ? (string)$logger['full_name'] : 'Team Member',
+            'createdAt' => iso_ist((string)$ls['created_at']) ?? '',
+        ];
+    }, $leadSamplesRows);
 
     $formattedSurveys = array_map(static fn(array $s): array => [
         'id' => (int)$s['id'],
@@ -514,6 +591,7 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
         'pendingDispatchOrders' => $formattedPendingDispatchOrders,
         'deliveryOrders' => $formattedDeliveryOrders,
         'leads' => $formattedLeads,
+        'leadSamples' => $formattedLeadSamples,
         'competitorSurveys' => $formattedSurveys,
         'dailyBeats' => $formattedBeats,
         'stockSummary' => $stockSummary,
@@ -1231,13 +1309,19 @@ try {
         $rawLeadType = trim((string)($body['leadType'] ?? ''));
         $leadType = $rawLeadType !== '' ? substr($rawLeadType, 0, 32) : 'wholesaler';
         $source = is_string($body['source'] ?? null) ? substr(trim($body['source']), 0, 60) : 'Field Survey';
+        $sourceVal = $source !== '' ? $source : 'Field Survey';
+        $rawOptIn = isset($body['optInSource']) && is_string($body['optInSource']) ? trim($body['optInSource']) : '';
+        $defaultOptIn = in_array($sourceVal, ['IndiaMART', 'Meta Ad', 'WhatsApp', 'Website'], true)
+            ? 'Inbound_OptIn'
+            : 'Cold_Scrape';
+        $optInSource = substr($rawOptIn !== '' ? $rawOptIn : $defaultOptIn, 0, 40);
         $rawNext = $body['nextFollowupDate'] ?? null;
         $nextDate = (is_string($rawNext) && preg_match(DATE_RE, $rawNext)) ? $rawNext : today_ist();
         $notes = isset($body['competitorNotes']) && is_string($body['competitorNotes']) ? substr(trim($body['competitorNotes']), 0, 500) : null;
 
         $ins = $pdo->prepare(
-            'INSERT INTO leads (id, business_name, contact_person, phone, city_zone, lead_type, source, stage, next_followup_date, competitor_notes)
-             VALUES (:id, :name, :contact, :phone, :zone, :type, :source, "New Lead", :next_date, :notes)'
+            'INSERT INTO leads (id, business_name, contact_person, phone, city_zone, lead_type, opt_in_source, source, stage, next_followup_date, competitor_notes)
+             VALUES (:id, :name, :contact, :phone, :zone, :type, :opt_in, :source, "New Lead", :next_date, :notes)'
         );
         $ins->execute([
             ':id' => $id,
@@ -1246,7 +1330,8 @@ try {
             ':phone' => $phone,
             ':zone' => $cityZone,
             ':type' => $leadType,
-            ':source' => $source !== '' ? $source : 'Field Survey',
+            ':opt_in' => $optInSource,
+            ':source' => $sourceVal,
             ':next_date' => $nextDate,
             ':notes' => $notes !== '' ? $notes : null,
         ]);
@@ -1254,6 +1339,193 @@ try {
         $sel = $pdo->prepare('SELECT * FROM leads WHERE id = :id');
         $sel->execute([':id' => $id]);
         json_response(201, $sel->fetch() ?: []);
+    }
+
+    // POST /api/leads/bulk (Bulk CSV/Excel Lead Importer)
+    if ($method === 'POST' && $route === '/leads/bulk') {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'sales_manager']);
+
+        $body = read_json_body();
+        $rows = is_array($body['rows'] ?? null) ? $body['rows'] : [];
+        if (count($rows) === 0) {
+            json_response(400, ['error' => 'No lead rows supplied for import.']);
+        }
+        if (count($rows) > 500) {
+            json_response(400, ['error' => 'Please upload at most 500 leads per batch.']);
+        }
+
+        $defaultOptIn = isset($body['optInSource']) && is_string($body['optInSource'])
+            ? substr(trim($body['optInSource']), 0, 40)
+            : 'Cold_Scrape';
+        if ($defaultOptIn === '') {
+            $defaultOptIn = 'Cold_Scrape';
+        }
+        $defaultSource = isset($body['defaultSource']) && is_string($body['defaultSource'])
+            ? substr(trim($body['defaultSource']), 0, 60)
+            : 'Field Survey';
+        if ($defaultSource === '') {
+            $defaultSource = 'Field Survey';
+        }
+
+        $existingPhones = [];
+        foreach ($pdo->query('SELECT phone FROM leads')->fetchAll() as $r) {
+            $norm = normalize_indian_phone((string)$r['phone']);
+            if ($norm !== '') {
+                $existingPhones[$norm] = true;
+            }
+        }
+        foreach ($pdo->query('SELECT phone FROM accounts')->fetchAll() as $r) {
+            $norm = normalize_indian_phone((string)$r['phone']);
+            if ($norm !== '') {
+                $existingPhones[$norm] = true;
+            }
+        }
+
+        $inserted = 0;
+        $skippedDuplicates = 0;
+        $skippedInvalid = 0;
+        $today = today_ist();
+
+        $pdo->beginTransaction();
+        try {
+            $ins = $pdo->prepare(
+                'INSERT INTO leads (id, business_name, contact_person, phone, city_zone, lead_type, opt_in_source, source, stage, next_followup_date, competitor_notes)
+                 VALUES (:id, :name, :contact, :phone, :zone, :type, :opt_in, :source, "New Lead", :next_date, :notes)'
+            );
+            foreach ($rows as $row) {
+                if (!is_array($row)) {
+                    $skippedInvalid++;
+                    continue;
+                }
+                $businessName = trim((string)($row['businessName'] ?? $row['business_name'] ?? ''));
+                $rawPhone = trim((string)($row['phone'] ?? ''));
+                $normPhone = normalize_indian_phone($rawPhone);
+                if ($businessName === '' || strlen($normPhone) !== 10) {
+                    $skippedInvalid++;
+                    continue;
+                }
+                if (isset($existingPhones[$normPhone])) {
+                    $skippedDuplicates++;
+                    continue;
+                }
+                $existingPhones[$normPhone] = true;
+
+                $contact = trim((string)($row['contactPerson'] ?? $row['contact_person'] ?? ''));
+                $cityZone = trim((string)($row['cityZone'] ?? $row['city_zone'] ?? '')) ?: 'General';
+                $rawLeadType = trim((string)($row['leadType'] ?? $row['lead_type'] ?? ''));
+                $leadType = $rawLeadType !== '' ? substr($rawLeadType, 0, 32) : 'wholesaler';
+                $source = trim((string)($row['source'] ?? '')) ?: $defaultSource;
+                $notes = trim((string)($row['notes'] ?? $row['competitorNotes'] ?? $row['competitor_notes'] ?? ''));
+                $optIn = trim((string)($row['optInSource'] ?? $row['opt_in_source'] ?? '')) ?: $defaultOptIn;
+
+                $ins->execute([
+                    ':id' => uuidv4(),
+                    ':name' => substr($businessName, 0, 191),
+                    ':contact' => $contact !== '' ? substr($contact, 0, 191) : null,
+                    ':phone' => $normPhone,
+                    ':zone' => substr($cityZone, 0, 120),
+                    ':type' => $leadType,
+                    ':opt_in' => substr($optIn, 0, 40),
+                    ':source' => substr($source, 0, 60),
+                    ':next_date' => $today,
+                    ':notes' => $notes !== '' ? substr($notes, 0, 500) : null,
+                ]);
+                $inserted++;
+            }
+            $pdo->commit();
+        } catch (Throwable $e) {
+            $pdo->rollBack();
+            throw $e;
+        }
+
+        json_response(201, [
+            'inserted' => $inserted,
+            'skippedDuplicates' => $skippedDuplicates,
+            'skippedInvalid' => $skippedInvalid,
+        ]);
+    }
+
+    // POST /api/leads/:id/sample (Non-inventory sample drop log + sets Sample Sent & +3 days IST follow-up)
+    if ($method === 'POST' && preg_match('#^/leads/([^/]+)/sample$#', $route, $m)) {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'sales_manager', 'sales_rep']);
+
+        $leadId = $m[1];
+        $body = read_json_body();
+        $productId = (int)($body['productId'] ?? 0);
+        $fragrance = trim((string)($body['fragrance'] ?? '')) ?: 'Standard';
+        $sampleQty = max(1, (int)($body['sampleQty'] ?? 1));
+        $unitLabel = trim((string)($body['unitLabel'] ?? 'Sample Pack')) ?: 'Sample Pack';
+        $notes = isset($body['notes']) && is_string($body['notes']) ? substr(trim($body['notes']), 0, 500) : null;
+        $rawDate = $body['sampleDate'] ?? null;
+        $sampleDate = (is_string($rawDate) && preg_match(DATE_RE, $rawDate)) ? $rawDate : today_ist();
+
+        if (!preg_match(UUID_RE, $leadId) || $productId < 1) {
+            json_response(400, ['error' => 'Valid lead ID and product SKU are required.']);
+        }
+
+        $leadStmt = $pdo->prepare('SELECT * FROM leads WHERE id = :id LIMIT 1');
+        $leadStmt->execute([':id' => $leadId]);
+        $leadRow = $leadStmt->fetch();
+        if (!$leadRow) {
+            json_response(404, ['error' => 'Lead not found.']);
+        }
+
+        $prodStmt = $pdo->prepare('SELECT id, product_name FROM products WHERE id = :id LIMIT 1');
+        $prodStmt->execute([':id' => $productId]);
+        $prodRow = $prodStmt->fetch();
+        if (!$prodRow) {
+            json_response(404, ['error' => 'Selected SKU was not found.']);
+        }
+
+        $istTz = new DateTimeZone('Asia/Kolkata');
+        $sampleDateObj = DateTimeImmutable::createFromFormat('Y-m-d', $sampleDate, $istTz) ?: new DateTimeImmutable('today', $istTz);
+        $followupDate = $sampleDateObj->modify('+3 days')->format('Y-m-d');
+
+        $pdo->beginTransaction();
+        try {
+            $ins = $pdo->prepare(
+                'INSERT INTO lead_samples (sample_date, lead_id, product_id, fragrance, sample_qty, unit_label, notes, logged_by)
+                 VALUES (:sdate, :lid, :pid, :frag, :qty, :unit, :notes, :uid)'
+            );
+            $ins->execute([
+                ':sdate' => $sampleDate,
+                ':lid' => $leadId,
+                ':pid' => $productId,
+                ':frag' => substr($fragrance, 0, 191),
+                ':qty' => $sampleQty,
+                ':unit' => substr($unitLabel, 0, 40),
+                ':notes' => ($notes !== null && $notes !== '') ? $notes : null,
+                ':uid' => $user['id'],
+            ]);
+            $sampleId = (int)$pdo->lastInsertId();
+
+            $newStage = $leadRow['stage'] === 'Converted' ? 'Converted' : 'Sample Sent';
+            $upd = $pdo->prepare(
+                'UPDATE leads SET stage = :stage, next_followup_date = :next_date WHERE id = :id'
+            );
+            $upd->execute([
+                ':stage' => $newStage,
+                ':next_date' => $followupDate,
+                ':id' => $leadId,
+            ]);
+            $pdo->commit();
+        } catch (Throwable $e) {
+            $pdo->rollBack();
+            throw $e;
+        }
+
+        $selSample = $pdo->prepare('SELECT * FROM lead_samples WHERE id = :id');
+        $selSample->execute([':id' => $sampleId]);
+        $selLead = $pdo->prepare('SELECT * FROM leads WHERE id = :id');
+        $selLead->execute([':id' => $leadId]);
+
+        json_response(201, [
+            'sample' => $selSample->fetch(),
+            'lead' => $selLead->fetch(),
+            'followupDate' => $followupDate,
+        ]);
     }
 
     // PATCH /api/leads/:id

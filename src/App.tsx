@@ -546,8 +546,7 @@ export default function App() {
             <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-950 flex items-center justify-between gap-3">
               <span className="inline-flex items-center gap-2 font-medium">
                 <Eye className="w-4 h-4 text-amber-800 shrink-0" />
-                Previewing workspace as <strong>{ROLE_LABELS[effectiveRole]}</strong>
-                {actualRole === 'owner' ? ' (Read-Only Owner Mode)' : ''}
+                Role Preview Mode: Viewing as <strong>{ROLE_LABELS[effectiveRole]}</strong>
               </span>
               <button
                 type="button"
@@ -612,6 +611,10 @@ export default function App() {
                   activeRole={effectiveRole}
                   actualRole={actualRole}
                   onCreateLead={(payload) => authedCall('/api/leads', 'POST', payload)}
+                  onBulkImportLeads={(payload) => authedCall('/api/leads/bulk', 'POST', payload)}
+                  onLogLeadSample={(leadId, payload) =>
+                    authedCall(`/api/leads/${leadId}/sample`, 'POST', payload)
+                  }
                   onUpdateLeadStage={(
                     leadId: string,
                     payload: {

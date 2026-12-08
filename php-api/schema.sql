@@ -109,11 +109,30 @@ CREATE TABLE IF NOT EXISTS leads (
   phone VARCHAR(64) NOT NULL,
   city_zone VARCHAR(120) NOT NULL,
   lead_type VARCHAR(32) NOT NULL DEFAULT 'wholesaler',
+  opt_in_source VARCHAR(40) NOT NULL DEFAULT 'Cold_Scrape',
   source VARCHAR(64) NOT NULL DEFAULT 'Field Survey',
   stage VARCHAR(32) NOT NULL DEFAULT 'New Lead',
   next_followup_date DATE NULL,
   competitor_notes TEXT NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS lead_samples (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  sample_date DATE NOT NULL,
+  lead_id CHAR(36) NOT NULL,
+  product_id INT NOT NULL,
+  fragrance VARCHAR(191) NOT NULL DEFAULT 'Standard',
+  sample_qty INT NOT NULL DEFAULT 1,
+  unit_label VARCHAR(40) NOT NULL DEFAULT 'Sample Pack',
+  notes TEXT NULL,
+  logged_by CHAR(36) NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_lead_samples_date (sample_date),
+  INDEX idx_lead_samples_lead (lead_id),
+  CONSTRAINT fk_lead_samples_lead FOREIGN KEY (lead_id) REFERENCES leads(id) ON DELETE CASCADE,
+  CONSTRAINT fk_lead_samples_product FOREIGN KEY (product_id) REFERENCES products(id),
+  CONSTRAINT fk_lead_samples_user FOREIGN KEY (logged_by) REFERENCES users(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS competitor_surveys (

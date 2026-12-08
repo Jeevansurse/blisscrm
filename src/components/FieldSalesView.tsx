@@ -1348,9 +1348,26 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="text-sm font-semibold text-zinc-900 truncate">
-                        {acc.businessName}
-                      </p>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <p className="text-sm font-semibold text-zinc-900 truncate">
+                          {acc.businessName}
+                        </p>
+                        {acc.reorderDue && (
+                          <span
+                            title={
+                              acc.lastDeliveredDate
+                                ? `Last delivered on ${acc.lastDeliveredDate} (${acc.daysSinceLastDelivery ?? 12}+ days ago)`
+                                : 'Delivered >= 12 days ago without a newer order'
+                            }
+                            className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-100 border border-amber-200 text-amber-900 text-[10px] font-semibold whitespace-nowrap"
+                          >
+                            Reorder Due
+                            {typeof acc.daysSinceLastDelivery === 'number'
+                              ? ` · ${acc.daysSinceLastDelivery}d`
+                              : ''}
+                          </span>
+                        )}
+                      </div>
                       <p className="mt-0.5 text-xs text-zinc-500">
                         <span className="capitalize">{acc.accountType}</span> · {acc.zone} ·{' '}
                         {acc.potentialTier || 'Standard'}

@@ -3,13 +3,18 @@ import {
   ArrowRight,
   Calendar,
   Columns3,
+  Download,
   Edit3,
+  FileSpreadsheet,
   List,
+  PackageCheck,
   Phone,
   Plus,
   Search,
+  Upload,
   X,
 } from 'lucide-react';
+import { readSheet } from 'read-excel-file/browser';
 import { BootstrapPayload, Lead, LeadStage, UserRole } from '../types';
 import { formatINR } from '../utils/istDate';
 
@@ -18,6 +23,30 @@ interface LeadsAndSurveysViewProps {
   activeRole: UserRole;
   actualRole: UserRole;
   onCreateLead: (payload: any) => Promise<void>;
+  onBulkImportLeads: (payload: {
+    rows: Array<{
+      businessName: string;
+      contactPerson?: string;
+      phone: string;
+      cityZone?: string;
+      leadType?: string;
+      source?: string;
+      notes?: string;
+    }>;
+    optInSource?: string;
+    defaultSource?: string;
+  }) => Promise<{ inserted: number; skippedDuplicates: number; skippedInvalid: number }>;
+  onLogLeadSample: (
+    leadId: string,
+    payload: {
+      productId: number;
+      fragrance: string;
+      sampleQty: number;
+      unitLabel: string;
+      notes?: string;
+      sampleDate?: string;
+    }
+  ) => Promise<any>;
   onUpdateLeadStage: (
     leadId: string,
     payload: {
@@ -27,6 +56,109 @@ interface LeadsAndSurveysViewProps {
     }
   ) => Promise<any>;
   onCreateSurvey: (payload: any) => Promise<void>;
+}
+
+interface ParsedImportRow {
+  businessName: string;
+  contactPerson: string;
+  phone: string;
+  cityZone: string;
+  leadType: string;
+  source: string;
+  notes: string;
+}
+
+function parseCSVText(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cur = '';
+  let inQuotes = false;
+  const clean = text.replace(/^\uFEFF/, '');
+  for (let i = 0; i < clean.length; i++) {
+    const ch = clean[i];
+    if (inQuotes) {
+      if (ch === '"' && clean[i + 1] === '"') {
+        cur += '"';
+        i++;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        cur += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(cur.trim());
+      cur = '';
+    } else if (ch === '\r') {
+      if (clean[i + 1] === '\n') i++;
+      row.push(cur.trim());
+      if (row.some((cell) => cell !== '')) rows.push(row);
+      row = [];
+      cur = '';
+    } else if (ch === '\n') {
+      row.push(cur.trim());
+      if (row.some((cell) => cell !== '')) rows.push(row);
+      row = [];
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  row.push(cur.trim());
+  if (row.some((cell) => cell !== '')) rows.push(row);
+  return rows;
+}
+
+function mapSpreadsheetRows(rawRows: unknown[][]): ParsedImportRow[] {
+  if (rawRows.length < 2) return [];
+  const headers = rawRows[0].map((h) =>
+    String(h ?? '')
+      .trim()
+      .toLowerCase()
+      .replace(/[\s_-]+/g, '_')
+  );
+
+  const findCol = (aliases: string[]) =>
+    headers.findIndex((h) => aliases.some((a) => h === a || h.includes(a)));
+
+  const idxName = findCol(['business_name', 'shop_name', 'agency', 'party_name', 'business', 'name']);
+  const idxContact = findCol(['contact_person', 'contact', 'owner_name']);
+  const idxPhone = findCol(['phone', 'mobile', 'whatsapp', 'contact_no']);
+  const idxZone = findCol(['city_zone', 'city', 'zone', 'area', 'location']);
+  const idxType = findCol(['lead_type', 'type', 'tier', 'category']);
+  const idxSource = findCol(['source', 'channel']);
+  const idxNotes = findCol(['notes', 'competitor_notes', 'inquiry', 'remarks']);
+
+  const parsed: ParsedImportRow[] = [];
+  for (let i = 1; i < rawRows.length; i++) {
+    const r = rawRows[i];
+    if (!Array.isArray(r) || r.every((c) => c === null || c === undefined || String(c).trim() === '')) {
+      continue;
+    }
+    const cell = (idx: number, fallbackIdx: number) => {
+      const target = idx >= 0 ? idx : fallbackIdx;
+      return String(r[target] ?? '').trim();
+    };
+    const businessName = cell(idxName, 0);
+    const contactPerson = idxContact >= 0 ? cell(idxContact, 1) : idxName < 0 ? cell(-1, 1) : '';
+    const phone = cell(idxPhone, 2);
+    const cityZone = cell(idxZone, 3);
+    const leadType = cell(idxType, 4);
+    const source = cell(idxSource, 5);
+    const notes = cell(idxNotes, 6);
+    if (!businessName && !phone) continue;
+    parsed.push({
+      businessName,
+      contactPerson,
+      phone,
+      cityZone,
+      leadType,
+      source,
+      notes,
+    });
+  }
+  return parsed;
 }
 
 const STAGES: LeadStage[] = [
@@ -45,10 +177,12 @@ export const LeadsAndSurveysView: React.FC<LeadsAndSurveysViewProps> = ({
   activeRole,
   actualRole,
   onCreateLead,
+  onBulkImportLeads,
+  onLogLeadSample,
   onUpdateLeadStage,
   onCreateSurvey,
 }) => {
-  const [subTab, setSubTab] = useState<'pipeline' | 'surveys'>('pipeline');
+  const [subTab, setSubTab] = useState<'pipeline' | 'samples' | 'surveys'>('pipeline');
   const [leadViewMode, setLeadViewMode] = useState<'list' | 'kanban'>('list');
   const [sourceFilter, setSourceFilter] = useState<string>('All');
   const [stageFilter, setStageFilter] = useState<string>('All');
@@ -56,6 +190,30 @@ export const LeadsAndSurveysView: React.FC<LeadsAndSurveysViewProps> = ({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Bulk Excel/CSV importer state
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [importFileName, setImportFileName] = useState('');
+  const [importRows, setImportRows] = useState<ParsedImportRow[]>([]);
+  const [importOptIn, setImportOptIn] = useState('Cold_Scrape');
+  const [importDefaultSource, setImportDefaultSource] = useState('Field Survey');
+  const [importingBusy, setImportingBusy] = useState(false);
+
+  // Sample drop modal state (non-inventory tracking)
+  const [sampleLead, setSampleLead] = useState<Lead | null>(null);
+  const [sampleForm, setSampleForm] = useState(() => {
+    const firstProd = data.products[0];
+    return {
+      productId: firstProd?.id || 1,
+      fragrance: firstProd?.fragrances?.[0] || 'Standard',
+      sampleQty: 1,
+      unitLabel: 'Sample Pack',
+      sampleDate: data.dateIST,
+      notes: '',
+    };
+  });
+  const [savingSample, setSavingSample] = useState(false);
+  const [sampleDateFilter, setSampleDateFilter] = useState<'today' | 'all'>('today');
 
   const [editingLead, setEditingLead] = useState<{
     id: string;
@@ -129,7 +287,148 @@ export const LeadsAndSurveysView: React.FC<LeadsAndSurveysViewProps> = ({
     (activeRole === 'superadmin' ||
       activeRole === 'marketing_coordinator' ||
       activeRole === 'sales_manager');
+  const canLogSample =
+    !isReadOnlyMonitor &&
+    (activeRole === 'superadmin' ||
+      activeRole === 'marketing_coordinator' ||
+      activeRole === 'sales_manager' ||
+      activeRole === 'sales_rep');
   const isReadOnlyOwner = isReadOnlyMonitor;
+
+  const leadSamples = data.leadSamples || [];
+  const filteredSamples = useMemo(() => {
+    const base =
+      sampleDateFilter === 'today'
+        ? leadSamples.filter((s) => s.sampleDate === data.dateIST)
+        : leadSamples;
+    if (activeRole === 'sales_rep') {
+      return base.filter((s) => s.loggedBy === data.currentUser.id);
+    }
+    return base;
+  }, [leadSamples, sampleDateFilter, data.dateIST, activeRole, data.currentUser.id]);
+
+  const dailyRepSampleSummary = useMemo(() => {
+    const todayDrops = leadSamples.filter((s) => s.sampleDate === data.dateIST);
+    const map = new Map<string, { repName: string; drops: number; totalUnits: number }>();
+    for (const s of todayDrops) {
+      const key = s.loggedBy || s.loggedByName || 'team';
+      const entry = map.get(key) || {
+        repName: s.loggedByName || 'Team Member',
+        drops: 0,
+        totalUnits: 0,
+      };
+      entry.drops += 1;
+      entry.totalUnits += Number(s.sampleQty || 1);
+      map.set(key, entry);
+    }
+    return Array.from(map.values()).sort((a, b) => b.totalUnits - a.totalUnits);
+  }, [leadSamples, data.dateIST]);
+
+  const selectedSampleProduct =
+    data.products.find((p) => p.id === sampleForm.productId) || data.products[0];
+
+  const openSampleModal = (lead: Lead) => {
+    const prod = data.products[0];
+    setSampleLead(lead);
+    setSampleForm({
+      productId: prod?.id || 1,
+      fragrance: prod?.fragrances?.[0] || 'Standard',
+      sampleQty: 1,
+      unitLabel: 'Sample Pack',
+      sampleDate: data.dateIST,
+      notes: '',
+    });
+  };
+
+  const handleImportFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setErrorMsg(null);
+    setImportFileName(file.name);
+    try {
+      let parsed: ParsedImportRow[] = [];
+      if (file.name.toLowerCase().endsWith('.csv')) {
+        const text = await file.text();
+        parsed = mapSpreadsheetRows(parseCSVText(text));
+      } else {
+        const sheetRows = await readSheet(file);
+        parsed = mapSpreadsheetRows(sheetRows as unknown[][]);
+      }
+      setImportRows(parsed);
+      if (parsed.length === 0) {
+        setErrorMsg(
+          'No valid rows detected. Include a header row (business_name, contact_person, phone, city_zone, lead_type, source, notes).'
+        );
+      }
+    } catch (err: any) {
+      setImportRows([]);
+      setErrorMsg(err?.message || 'Could not parse uploaded spreadsheet.');
+    }
+  };
+
+  const handleConfirmBulkImport = async () => {
+    if (importRows.length === 0 || importingBusy) return;
+    setImportingBusy(true);
+    setNotice(null);
+    setErrorMsg(null);
+    try {
+      const res = await onBulkImportLeads({
+        rows: importRows,
+        optInSource: importOptIn,
+        defaultSource: importDefaultSource,
+      });
+      setNotice(
+        `Imported ${res.inserted} new lead${res.inserted === 1 ? '' : 's'}, skipped ${res.skippedDuplicates} duplicate${res.skippedDuplicates === 1 ? '' : 's'}${res.skippedInvalid > 0 ? ` (${res.skippedInvalid} invalid phone/name)` : ''}.`
+      );
+      setShowImportModal(false);
+      setImportRows([]);
+      setImportFileName('');
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Could not import leads.');
+    } finally {
+      setImportingBusy(false);
+    }
+  };
+
+  const handleDownloadSampleCsv = () => {
+    const csv = [
+      'business_name,contact_person,phone,city_zone,lead_type,source,notes',
+      'Example Wholesale Mart,Ramesh Sharma,9876543210,Jalna,wholesaler,IndiaMART,Interested in 115g Zipper',
+    ].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'bliss-leads-import-template.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleSubmitSampleDrop = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!sampleLead || savingSample) return;
+    setSavingSample(true);
+    setNotice(null);
+    setErrorMsg(null);
+    try {
+      const res = await onLogLeadSample(sampleLead.id, {
+        productId: sampleForm.productId,
+        fragrance: sampleForm.fragrance,
+        sampleQty: sampleForm.sampleQty,
+        unitLabel: sampleForm.unitLabel,
+        sampleDate: sampleForm.sampleDate || data.dateIST,
+        notes: sampleForm.notes,
+      });
+      setNotice(
+        `Logged sample drop for "${sampleLead.businessName}" (No inventory deducted). Stage set to Sample Sent · Next follow-up: ${res?.followupDate || '+3 days'}.`
+      );
+      setSampleLead(null);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Could not log sample drop.');
+    } finally {
+      setSavingSample(false);
+    }
+  };
 
   const handleAddLead = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -239,7 +538,7 @@ export const LeadsAndSurveysView: React.FC<LeadsAndSurveysViewProps> = ({
     <div className="space-y-6">
       {/* Sub-navigation & Source Filter */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex p-1 bg-zinc-200/70 rounded-xl">
+        <div className="inline-flex flex-wrap p-1 bg-zinc-200/70 rounded-xl gap-1">
           <button
             type="button"
             onClick={() => setSubTab('pipeline')}
@@ -250,6 +549,17 @@ export const LeadsAndSurveysView: React.FC<LeadsAndSurveysViewProps> = ({
             }`}
           >
             B2B Leads Pipeline ({data.leads.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('samples')}
+            className={`px-4 py-2 rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap ${
+              subTab === 'samples'
+                ? 'bg-white text-zinc-900 shadow-xs'
+                : 'text-zinc-600 hover:text-zinc-900'
+            }`}
+          >
+            Daily Samples ({leadSamples.filter((s) => s.sampleDate === data.dateIST).length})
           </button>
           <button
             type="button"
@@ -264,34 +574,51 @@ export const LeadsAndSurveysView: React.FC<LeadsAndSurveysViewProps> = ({
           </button>
         </div>
 
-        {subTab === 'pipeline' && (
-          <div className="inline-flex p-1 bg-zinc-200/70 rounded-xl">
+        <div className="flex flex-wrap items-center gap-2">
+          {subTab === 'pipeline' && canModifyPipeline && (
             <button
               type="button"
-              onClick={() => setLeadViewMode('list')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap ${
-                leadViewMode === 'list'
-                  ? 'bg-white text-zinc-900 shadow-xs'
-                  : 'text-zinc-600 hover:text-zinc-900'
-              }`}
+              onClick={() => {
+                setImportRows([]);
+                setImportFileName('');
+                setShowImportModal(true);
+              }}
+              className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
-              <List className="w-3.5 h-3.5" />
-              Lead List &amp; Flow
+              <Upload className="w-3.5 h-3.5" />
+              Import Excel / CSV
             </button>
-            <button
-              type="button"
-              onClick={() => setLeadViewMode('kanban')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap ${
-                leadViewMode === 'kanban'
-                  ? 'bg-white text-zinc-900 shadow-xs'
-                  : 'text-zinc-600 hover:text-zinc-900'
-              }`}
-            >
-              <Columns3 className="w-3.5 h-3.5" />
-              Kanban Board
-            </button>
-          </div>
-        )}
+          )}
+
+          {subTab === 'pipeline' && (
+            <div className="inline-flex p-1 bg-zinc-200/70 rounded-xl">
+              <button
+                type="button"
+                onClick={() => setLeadViewMode('list')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap ${
+                  leadViewMode === 'list'
+                    ? 'bg-white text-zinc-900 shadow-xs'
+                    : 'text-zinc-600 hover:text-zinc-900'
+                }`}
+              >
+                <List className="w-3.5 h-3.5" />
+                Lead List &amp; Flow
+              </button>
+              <button
+                type="button"
+                onClick={() => setLeadViewMode('kanban')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap ${
+                  leadViewMode === 'kanban'
+                    ? 'bg-white text-zinc-900 shadow-xs'
+                    : 'text-zinc-600 hover:text-zinc-900'
+                }`}
+              >
+                <Columns3 className="w-3.5 h-3.5" />
+                Kanban Board
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {errorMsg && (
@@ -499,7 +826,9 @@ export const LeadsAndSurveysView: React.FC<LeadsAndSurveysViewProps> = ({
                       <th className="py-2.5 pr-4 font-medium">Follow-Up</th>
                       <th className="py-2.5 pr-4 font-medium">Inquiry / Notes</th>
                       <th className="py-2.5 pr-4 font-medium">Pipeline Stage</th>
-                      {canModifyPipeline && <th className="py-2.5 font-medium text-right">Actions</th>}
+                      {(canModifyPipeline || canLogSample) && (
+                        <th className="py-2.5 font-medium text-right">Actions</th>
+                      )}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-100">
@@ -539,6 +868,11 @@ export const LeadsAndSurveysView: React.FC<LeadsAndSurveysViewProps> = ({
                               {lead.source}
                             </span>
                             <p className="text-zinc-500 capitalize mt-1">{lead.leadType}</p>
+                            {lead.optInSource && (
+                              <span className="inline-block mt-1 px-1.5 py-0.5 rounded bg-zinc-100 text-[10px] text-zinc-600">
+                                {lead.optInSource.replace(/_/g, ' ')}
+                              </span>
+                            )}
                           </td>
                           <td className="py-3 pr-4 font-mono-num whitespace-nowrap">
                             {lead.nextFollowupDate ? (
@@ -588,34 +922,48 @@ export const LeadsAndSurveysView: React.FC<LeadsAndSurveysViewProps> = ({
                               </span>
                             )}
                           </td>
-                          {canModifyPipeline && (
+                          {(canModifyPipeline || canLogSample) && (
                             <td className="py-3 text-right whitespace-nowrap">
-                              <div className="inline-flex items-center gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setEditingLead({
-                                      id: lead.id,
-                                      stage: lead.stage,
-                                      nextFollowupDate: lead.nextFollowupDate || data.dateIST,
-                                      competitorNotes: lead.competitorNotes || '',
-                                    })
-                                  }
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700 cursor-pointer"
-                                >
-                                  <Edit3 className="w-3 h-3" />
-                                  Edit
-                                </button>
-                                {lead.stage !== 'Converted' && nextStage && (
+                              <div className="inline-flex items-center gap-1.5">
+                                {canLogSample && (
                                   <button
                                     type="button"
-                                    disabled={busyId === lead.id}
-                                    onClick={() => handleStageChange(lead, nextStage)}
-                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-800 hover:bg-amber-900 text-white font-semibold cursor-pointer"
+                                    onClick={() => openSampleModal(lead)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold cursor-pointer"
                                   >
-                                    <span>{nextStage}</span>
-                                    <ArrowRight className="w-3 h-3" />
+                                    <PackageCheck className="w-3 h-3" />
+                                    Log Sample
                                   </button>
+                                )}
+                                {canModifyPipeline && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setEditingLead({
+                                          id: lead.id,
+                                          stage: lead.stage,
+                                          nextFollowupDate: lead.nextFollowupDate || data.dateIST,
+                                          competitorNotes: lead.competitorNotes || '',
+                                        })
+                                      }
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700 cursor-pointer"
+                                    >
+                                      <Edit3 className="w-3 h-3" />
+                                      Edit
+                                    </button>
+                                    {lead.stage !== 'Converted' && nextStage && (
+                                      <button
+                                        type="button"
+                                        disabled={busyId === lead.id}
+                                        onClick={() => handleStageChange(lead, nextStage)}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-800 hover:bg-amber-900 text-white font-semibold cursor-pointer"
+                                      >
+                                        <span>{nextStage}</span>
+                                        <ArrowRight className="w-3 h-3" />
+                                      </button>
+                                    )}
+                                  </>
                                 )}
                               </div>
                             </td>
@@ -712,23 +1060,35 @@ export const LeadsAndSurveysView: React.FC<LeadsAndSurveysViewProps> = ({
                                 </p>
                               )}
 
-                              {canModifyPipeline && lead.stage !== 'Converted' && (
-                                <div className="pt-2 flex items-center justify-between gap-2">
-                                  <select
-                                    disabled={busyId === lead.id}
-                                    value={lead.stage}
-                                    onChange={(e) =>
-                                      handleStageChange(lead, e.target.value as LeadStage)
-                                    }
-                                    className="text-xs border border-zinc-200 rounded-lg px-2 py-1.5 bg-white text-zinc-700"
-                                  >
-                                    {STAGES.map((st) => (
-                                      <option key={st} value={st}>
-                                        Move to {st}
-                                      </option>
-                                    ))}
-                                  </select>
-                                  {nextStage && (
+                              {(canModifyPipeline || canLogSample) && lead.stage !== 'Converted' && (
+                                <div className="pt-2 flex flex-wrap items-center justify-between gap-2">
+                                  {canLogSample && (
+                                    <button
+                                      type="button"
+                                      onClick={() => openSampleModal(lead)}
+                                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-[11px] font-semibold cursor-pointer"
+                                    >
+                                      <PackageCheck className="w-3 h-3" />
+                                      Log Sample
+                                    </button>
+                                  )}
+                                  {canModifyPipeline && (
+                                    <select
+                                      disabled={busyId === lead.id}
+                                      value={lead.stage}
+                                      onChange={(e) =>
+                                        handleStageChange(lead, e.target.value as LeadStage)
+                                      }
+                                      className="text-xs border border-zinc-200 rounded-lg px-2 py-1.5 bg-white text-zinc-700"
+                                    >
+                                      {STAGES.map((st) => (
+                                        <option key={st} value={st}>
+                                          Move to {st}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  )}
+                                  {canModifyPipeline && nextStage && (
                                     <button
                                       type="button"
                                       disabled={busyId === lead.id}
@@ -837,6 +1197,107 @@ export const LeadsAndSurveysView: React.FC<LeadsAndSurveysViewProps> = ({
             </div>
           )}
         </div>
+      ) : subTab === 'samples' ? (
+        <div className="space-y-6">
+          {/* Daily Per-Rep Samples Provided Summary */}
+          <div className="bg-white border border-zinc-200 rounded-2xl p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="font-display text-base font-semibold text-zinc-900">
+                  Daily Samples Provided by Team ({data.dateIST})
+                </h3>
+                <p className="text-xs text-zinc-500">
+                  Tracks samples given during B2B lead visits without disturbing Finished Goods warehouse stock.
+                </p>
+              </div>
+              <div className="inline-flex p-1 bg-zinc-100 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => setSampleDateFilter('today')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                    sampleDateFilter === 'today' ? 'bg-white text-zinc-900 shadow-xs' : 'text-zinc-600'
+                  }`}
+                >
+                  Today ({data.dateIST})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSampleDateFilter('all')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                    sampleDateFilter === 'all' ? 'bg-white text-zinc-900 shadow-xs' : 'text-zinc-600'
+                  }`}
+                >
+                  All History ({leadSamples.length})
+                </button>
+              </div>
+            </div>
+
+            {dailyRepSampleSummary.length > 0 ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                {dailyRepSampleSummary.map((rep) => (
+                  <div
+                    key={rep.repName}
+                    className="rounded-xl border border-emerald-200 bg-emerald-50/60 px-4 py-3 flex items-center justify-between"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-zinc-900 truncate">{rep.repName}</p>
+                      <p className="text-[11px] text-zinc-500">{rep.drops} shop drop{rep.drops === 1 ? '' : 's'} today</p>
+                    </div>
+                    <span className="font-mono-num text-base font-bold text-emerald-800 shrink-0">
+                      {rep.totalUnits} packs
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-zinc-500 py-2">
+                No lead sample drops logged yet for {data.dateIST}. Use &ldquo;Log Sample&rdquo; on any lead row in B2B Leads Pipeline.
+              </p>
+            )}
+          </div>
+
+          <div className="bg-white border border-zinc-200 rounded-2xl p-5 overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-zinc-200 text-zinc-500">
+                  <th className="py-2.5 pr-4 font-medium">Date (IST)</th>
+                  <th className="py-2.5 pr-4 font-medium">Provided By</th>
+                  <th className="py-2.5 pr-4 font-medium">Lead / Party</th>
+                  <th className="py-2.5 pr-4 font-medium">SKU &amp; Fragrance</th>
+                  <th className="py-2.5 pr-4 font-medium text-right">Quantity</th>
+                  <th className="py-2.5 font-medium">Notes</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-100">
+                {filteredSamples.map((s) => (
+                  <tr key={s.id} className="hover:bg-zinc-50/70">
+                    <td className="py-2.5 pr-4 font-mono-num text-zinc-600">{s.sampleDate}</td>
+                    <td className="py-2.5 pr-4 font-semibold text-zinc-900">{s.loggedByName}</td>
+                    <td className="py-2.5 pr-4">
+                      <p className="font-medium text-zinc-800">{s.leadName}</p>
+                      {s.leadZone && <p className="text-[11px] text-zinc-400">{s.leadZone}</p>}
+                    </td>
+                    <td className="py-2.5 pr-4">
+                      <p className="font-medium text-zinc-800">{s.productName}</p>
+                      <p className="text-[11px] text-zinc-500">{s.fragrance}</p>
+                    </td>
+                    <td className="py-2.5 pr-4 text-right font-mono-num font-semibold text-emerald-800">
+                      {s.sampleQty} {s.unitLabel}
+                    </td>
+                    <td className="py-2.5 text-zinc-600">{s.notes || '—'}</td>
+                  </tr>
+                ))}
+                {filteredSamples.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="py-8 text-center text-zinc-500">
+                      No sample drops match the selected filter.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
       ) : (
         <div className="space-y-6">
           {/* Competitor Survey Form */}
@@ -936,6 +1397,257 @@ export const LeadsAndSurveysView: React.FC<LeadsAndSurveysViewProps> = ({
               </tbody>
             </table>
           </div>
+        </div>
+      )}
+
+      {/* Modal: Bulk Import Leads (Excel / CSV) */}
+      {showImportModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-lg bg-white rounded-2xl border border-zinc-200 p-6 space-y-4 shadow-xl max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <FileSpreadsheet className="w-5 h-5 text-emerald-700" />
+                <h3 className="font-display text-base font-bold text-zinc-900">
+                  Import Leads from Excel (.xlsx) or CSV
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowImportModal(false)}
+                className="p-1.5 text-zinc-500 hover:bg-zinc-100 rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="rounded-xl bg-zinc-50 border border-zinc-200 p-3.5 text-xs text-zinc-600 space-y-2">
+              <p>
+                Columns recognized: <code>business_name</code>, <code>contact_person</code>,{' '}
+                <code>phone</code> (Indian numbers normalized to 10 digits, duplicates skipped),{' '}
+                <code>city_zone</code>, <code>lead_type</code>, <code>source</code>,{' '}
+                <code>notes</code>.
+              </p>
+              <button
+                type="button"
+                onClick={handleDownloadSampleCsv}
+                className="inline-flex items-center gap-1.5 text-amber-800 font-semibold hover:underline cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Download Sample CSV Template
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div>
+                <label className="block text-zinc-500 mb-1 font-medium">Opt-In Source Tag</label>
+                <select
+                  value={importOptIn}
+                  onChange={(e) => setImportOptIn(e.target.value)}
+                  className="w-full min-h-[38px] border border-zinc-200 rounded-xl px-3 bg-white"
+                >
+                  <option value="Cold_Scrape">Cold_Scrape</option>
+                  <option value="Inbound_OptIn">Inbound_OptIn</option>
+                  <option value="Field_Consent">Field_Consent</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-zinc-500 mb-1 font-medium">Default Lead Source</label>
+                <select
+                  value={importDefaultSource}
+                  onChange={(e) => setImportDefaultSource(e.target.value)}
+                  className="w-full min-h-[38px] border border-zinc-200 rounded-xl px-3 bg-white"
+                >
+                  {SOURCES.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs text-zinc-500 mb-1 font-medium">
+                Select .xlsx or .csv file
+              </label>
+              <input
+                type="file"
+                accept=".xlsx,.xls,.csv"
+                onChange={handleImportFileChange}
+                className="block w-full text-xs text-zinc-700 file:mr-3 file:py-2 file:px-3.5 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-amber-50 file:text-amber-900 hover:file:bg-amber-100 border border-zinc-200 rounded-xl p-1.5"
+              />
+            </div>
+
+            {importFileName && (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs text-emerald-950">
+                <strong>{importFileName}</strong>: Parsed{' '}
+                <span className="font-mono-num font-bold">{importRows.length}</span> row
+                {importRows.length === 1 ? '' : 's'} ready for deduplication &amp; import.
+              </div>
+            )}
+
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowImportModal(false)}
+                className="flex-1 min-h-[40px] rounded-xl border border-zinc-200 text-xs font-semibold text-zinc-700 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={importRows.length === 0 || importingBusy}
+                onClick={handleConfirmBulkImport}
+                className="flex-1 min-h-[40px] rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+              >
+                {importingBusy ? 'Importing...' : `Import ${importRows.length || 0} Leads`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Log Non-Inventory Sample Drop */}
+      {sampleLead && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
+          <form
+            onSubmit={handleSubmitSampleDrop}
+            className="w-full max-w-md bg-white rounded-2xl border border-zinc-200 p-6 space-y-4 shadow-xl"
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="font-display text-base font-bold text-zinc-900">
+                  Log Sample Drop
+                </h3>
+                <p className="text-xs text-zinc-500">
+                  {sampleLead.businessName} · {sampleLead.cityZone}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSampleLead(null)}
+                className="p-1.5 text-zinc-500 hover:bg-zinc-100 rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2 text-[11px] text-emerald-900">
+              Records daily team sampling, sets stage to <strong>Sample Sent</strong>, and sets next
+              follow-up +3 days IST. Does <strong>not</strong> modify warehouse inventory.
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block text-zinc-500 mb-1">Bliss SKU *</label>
+                <select
+                  value={sampleForm.productId}
+                  onChange={(e) => {
+                    const pid = Number(e.target.value);
+                    const prod = data.products.find((p) => p.id === pid);
+                    setSampleForm({
+                      ...sampleForm,
+                      productId: pid,
+                      fragrance: prod?.fragrances?.[0] || 'Standard',
+                    });
+                  }}
+                  className="w-full min-h-[40px] border border-zinc-200 rounded-xl px-3 bg-white text-sm"
+                >
+                  {data.products.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.productName} ({p.weightLabel})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-zinc-500 mb-1">Fragrance *</label>
+                <select
+                  value={sampleForm.fragrance}
+                  onChange={(e) => setSampleForm({ ...sampleForm, fragrance: e.target.value })}
+                  className="w-full min-h-[40px] border border-zinc-200 rounded-xl px-3 bg-white text-sm"
+                >
+                  {(selectedSampleProduct?.fragrances?.length
+                    ? selectedSampleProduct.fragrances
+                    : ['Standard']
+                  ).map((fr) => (
+                    <option key={fr} value={fr}>
+                      {fr}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="block text-zinc-500 mb-1">Qty *</label>
+                  <input
+                    type="number"
+                    min={1}
+                    required
+                    value={sampleForm.sampleQty}
+                    onChange={(e) =>
+                      setSampleForm({
+                        ...sampleForm,
+                        sampleQty: Math.max(1, Number(e.target.value)),
+                      })
+                    }
+                    className="w-full min-h-[40px] border border-zinc-200 rounded-xl px-3 text-sm font-mono-num"
+                  />
+                </div>
+                <div>
+                  <label className="block text-zinc-500 mb-1">Unit</label>
+                  <select
+                    value={sampleForm.unitLabel}
+                    onChange={(e) => setSampleForm({ ...sampleForm, unitLabel: e.target.value })}
+                    className="w-full min-h-[40px] border border-zinc-200 rounded-xl px-2 bg-white text-xs"
+                  >
+                    <option value="Sample Pack">Sample Pack</option>
+                    <option value="Pouch">Pouch</option>
+                    <option value="Box">Box</option>
+                    <option value="Display Card">Display Card</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-zinc-500 mb-1">Date (IST)</label>
+                  <input
+                    type="date"
+                    value={sampleForm.sampleDate}
+                    onChange={(e) => setSampleForm({ ...sampleForm, sampleDate: e.target.value })}
+                    className="w-full min-h-[40px] border border-zinc-200 rounded-xl px-2 text-xs font-mono-num"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-zinc-500 mb-1">Notes</label>
+                <input
+                  value={sampleForm.notes}
+                  onChange={(e) => setSampleForm({ ...sampleForm, notes: e.target.value })}
+                  placeholder="Shopkeeper feedback or trial details (optional)"
+                  className="w-full min-h-[40px] border border-zinc-200 rounded-xl px-3 text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setSampleLead(null)}
+                className="flex-1 min-h-[40px] rounded-xl border border-zinc-200 text-xs font-semibold text-zinc-700 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingSample}
+                className="flex-1 min-h-[40px] rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+              >
+                {savingSample ? 'Saving...' : 'Confirm Sample Drop'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>
