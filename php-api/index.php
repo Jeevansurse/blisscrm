@@ -580,6 +580,28 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
         ];
     }, $batchRows);
 
+    $formattedRepLocations = [];
+    if (in_array((string)$currentUser['role'], ['superadmin', 'owner', 'admin', 'marketing_coordinator'], true)) {
+        $locStmt = $pdo->prepare(
+            'SELECT * FROM rep_location_logs WHERE ping_date = :d ORDER BY created_at ASC, id ASC'
+        );
+        $locStmt->execute([':d' => $dateIST]);
+        foreach ($locStmt->fetchAll() as $loc) {
+            $uRow = $userMap[(string)$loc['user_id']] ?? null;
+            $formattedRepLocations[] = [
+                'id' => (int)$loc['id'],
+                'userId' => (string)$loc['user_id'],
+                'repName' => $uRow ? (string)$uRow['full_name'] : 'Field Rep',
+                'pingDate' => (string)$loc['ping_date'],
+                'lat' => (float)$loc['lat'],
+                'lng' => (float)$loc['lng'],
+                'accuracyM' => $loc['accuracy_m'] !== null ? (int)$loc['accuracy_m'] : null,
+                'source' => (string)$loc['source'],
+                'createdAt' => iso_ist((string)$loc['created_at']) ?? '',
+            ];
+        }
+    }
+
     return [
         'currentUser' => format_user($currentUser),
         'dateIST' => $dateIST,
@@ -594,6 +616,7 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
         'leadSamples' => $formattedLeadSamples,
         'competitorSurveys' => $formattedSurveys,
         'dailyBeats' => $formattedBeats,
+        'repLocations' => $formattedRepLocations,
         'stockSummary' => $stockSummary,
         'inventoryLedger' => $formattedLedger,
         'rawMaterials' => $formattedRawMaterials,
@@ -1290,6 +1313,74 @@ try {
         $sel = $pdo->prepare('SELECT * FROM daily_beats WHERE id = :id');
         $sel->execute([':id' => $beatId]);
         json_response(200, $sel->fetch() ?: []);
+    }
+
+    // POST /api/tracking/ping (Lightweight rep live GPS breadcrumb)
+    if ($method === 'POST' && $route === '/tracking/ping') {
+        $user = require_auth($pdo);
+        require_roles($user, ['sales_rep', 'superadmin', 'marketing_coordinator', 'sales_manager']);
+
+        $body = read_json_body();
+        $lat = isset($body['lat']) && is_numeric($body['lat']) ? (float)$body['lat'] : null;
+        $lng = isset($body['lng']) && is_numeric($body['lng']) ? (float)$body['lng'] : null;
+        $accuracyM = isset($body['accuracyM']) && is_numeric($body['accuracyM'])
+            ? max(0, min(50000, (int)round((float)$body['accuracyM'])))
+            : null;
+        $source = is_string($body['source'] ?? null)
+            ? substr(trim($body['source']), 0, 24)
+            : 'heartbeat';
+        if ($source === '') {
+            $source = 'heartbeat';
+        }
+
+        if (
+            $lat === null ||
+            $lng === null ||
+            !is_finite($lat) ||
+            !is_finite($lng) ||
+            $lat < -90.0 ||
+            $lat > 90.0 ||
+            $lng < -180.0 ||
+            $lng > 180.0 ||
+            ($lat == 0.0 && $lng == 0.0)
+        ) {
+            json_response(400, ['error' => 'Valid GPS coordinates are required.']);
+        }
+
+        $pingDate = today_ist();
+        $prevStmt = $pdo->prepare(
+            'SELECT lat, lng, TIMESTAMPDIFF(SECOND, created_at, NOW()) AS age_sec
+             FROM rep_location_logs
+             WHERE user_id = :uid AND ping_date = :d
+             ORDER BY created_at DESC, id DESC
+             LIMIT 1'
+        );
+        $prevStmt->execute([':uid' => $user['id'], ':d' => $pingDate]);
+        $prev = $prevStmt->fetch();
+        if ($prev && (int)$prev['age_sec'] < 90 && abs((float)$prev['lat'] - $lat) < 0.0003 && abs((float)$prev['lng'] - $lng) < 0.0003) {
+            json_response(200, ['ok' => true, 'throttled' => true]);
+        }
+
+        $ins = $pdo->prepare(
+            'INSERT INTO rep_location_logs (user_id, ping_date, lat, lng, accuracy_m, source)
+             VALUES (:uid, :d, :lat, :lng, :acc, :src)'
+        );
+        $ins->execute([
+            ':uid' => $user['id'],
+            ':d' => $pingDate,
+            ':lat' => $lat,
+            ':lng' => $lng,
+            ':acc' => $accuracyM,
+            ':src' => $source,
+        ]);
+
+        // Opportunistically keep only the last 60 days of raw breadcrumbs
+        if (random_int(1, 25) === 1) {
+            $cleanup = $pdo->prepare('DELETE FROM rep_location_logs WHERE ping_date < DATE_SUB(:d, INTERVAL 60 DAY)');
+            $cleanup->execute([':d' => $pingDate]);
+        }
+
+        json_response(201, ['ok' => true, 'throttled' => false, 'pingDate' => $pingDate]);
     }
 
     // POST /api/leads

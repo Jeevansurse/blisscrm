@@ -124,11 +124,13 @@ export default function App() {
   const [pwBusy, setPwBusy] = useState(false);
 
   const fetchCRMData = useCallback(
-    async (targetDate = dateIST) => {
+    async (targetDate = dateIST, silent = false) => {
       const token = getToken();
       if (!currentUser || !token) return;
-      setLoading(true);
-      setError(null);
+      if (!silent) {
+        setLoading(true);
+        setError(null);
+      }
       try {
         const payload = await apiRequest<BootstrapPayload>(
           `/api/bootstrap?date=${encodeURIComponent(targetDate)}`,
@@ -155,21 +157,23 @@ export default function App() {
           await logout();
           return;
         }
-        try {
-          const raw = localStorage.getItem(OFFLINE_CACHE_KEY);
-          if (raw) {
-            const parsed = JSON.parse(raw);
-            if (parsed?.payload) {
-              setData(parsed.payload);
-              setCachedAt(parsed.cachedAt || null);
+        if (!silent) {
+          try {
+            const raw = localStorage.getItem(OFFLINE_CACHE_KEY);
+            if (raw) {
+              const parsed = JSON.parse(raw);
+              if (parsed?.payload) {
+                setData(parsed.payload);
+                setCachedAt(parsed.cachedAt || null);
+              }
             }
+          } catch {
+            // Ignore cache parse error
           }
-        } catch {
-          // Ignore cache parse error
+          setError(err?.message || 'Unable to sync live CRM data.');
         }
-        setError(err?.message || 'Unable to sync live CRM data.');
       } finally {
-        setLoading(false);
+        if (!silent) setLoading(false);
       }
     },
     [currentUser, dateIST, getToken, logout]
@@ -188,6 +192,70 @@ export default function App() {
   const actualRole: UserRole =
     data?.currentUser?.role || currentUser?.role || 'sales_rep';
   const effectiveRole: UserRole = viewAsRole || actualRole;
+
+  // Lightweight background GPS heartbeat while sales_rep has the CRM open
+  useEffect(() => {
+    if (!currentUser || actualRole !== 'sales_rep') return;
+    if (typeof navigator === 'undefined' || !navigator.geolocation) return;
+
+    let cancelled = false;
+    const sendHeartbeat = () => {
+      if (cancelled || document.visibilityState !== 'visible') return;
+      const token = getToken();
+      if (!token) return;
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          if (cancelled) return;
+          apiRequest('/api/tracking/ping', token, {
+            method: 'POST',
+            body: JSON.stringify({
+              lat: Number(pos.coords.latitude.toFixed(6)),
+              lng: Number(pos.coords.longitude.toFixed(6)),
+              accuracyM: Math.round(pos.coords.accuracy || 0),
+              source: 'heartbeat',
+            }),
+          }).catch(() => {
+            // Silent ignore when offline or permission unavailable
+          });
+        },
+        () => {
+          // Silent ignore
+        },
+        { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 }
+      );
+    };
+
+    sendHeartbeat();
+    const intervalId = window.setInterval(sendHeartbeat, 180000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') sendHeartbeat();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [currentUser, actualRole, getToken]);
+
+  // Silent 60s live map refresh for Chairman / Super Admin / Marketing Coordinator on Executive Vitals
+  useEffect(() => {
+    if (!currentUser || activeTab !== 'vitals') return;
+    if (
+      effectiveRole !== 'superadmin' &&
+      effectiveRole !== 'owner' &&
+      effectiveRole !== 'admin' &&
+      effectiveRole !== 'marketing_coordinator'
+    ) {
+      return;
+    }
+    const id = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        fetchCRMData(dateIST, true);
+      }
+    }, 60000);
+    return () => window.clearInterval(id);
+  }, [currentUser, activeTab, effectiveRole, dateIST, fetchCRMData]);
 
   const visibleNav = useMemo(
     () => NAV_ITEMS.filter((item) => item.roles.includes(effectiveRole)),
@@ -602,6 +670,8 @@ export default function App() {
                   activeRole={effectiveRole}
                   actualRole={actualRole}
                   onSaveBeat={(payload) => authedCall('/api/beats', 'POST', payload)}
+                  onRefresh={() => fetchCRMData(dateIST)}
+                  refreshing={loading}
                 />
               )}
 

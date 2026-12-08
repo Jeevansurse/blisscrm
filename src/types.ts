@@ -125,6 +125,18 @@ export interface Lead {
   createdAt: string;
 }
 
+export interface RepLocationPing {
+  id: number;
+  userId: string;
+  repName: string;
+  pingDate: string;
+  lat: number;
+  lng: number;
+  accuracyM: number | null;
+  source: string;
+  createdAt: string;
+}
+
 export interface LeadSample {
   id: number;
   sampleDate: string;
@@ -233,6 +245,7 @@ export interface BootstrapPayload {
   leadSamples?: LeadSample[];
   competitorSurveys: CompetitorSurvey[];
   dailyBeats: DailyBeat[];
+  repLocations?: RepLocationPing[];
   stockSummary: StockSummaryItem[];
   inventoryLedger: InventoryLedgerEntry[];
   rawMaterials: RawMaterial[];

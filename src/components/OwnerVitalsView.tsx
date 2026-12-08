@@ -26,12 +26,15 @@ import {
   formatINR,
   formatTimeIST,
 } from '../utils/istDate';
+import { LiveRepMap } from './LiveRepMap';
 
 interface OwnerVitalsViewProps {
   data: BootstrapPayload;
   activeRole: UserRole;
   actualRole: UserRole;
   onSaveBeat: (payload: any) => Promise<void>;
+  onRefresh?: () => void;
+  refreshing?: boolean;
 }
 
 export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
@@ -39,6 +42,8 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
   activeRole,
   actualRole,
   onSaveBeat,
+  onRefresh,
+  refreshing,
 }) => {
   const [copiedEOD, setCopiedEOD] = useState(false);
   const [inspectPhoto, setInspectPhoto] = useState<string | null>(null);
@@ -298,6 +303,11 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
     (activeRole === 'superadmin' ||
       activeRole === 'marketing_coordinator' ||
       activeRole === 'sales_manager');
+  const canViewLiveMap =
+    activeRole === 'superadmin' ||
+    activeRole === 'owner' ||
+    activeRole === 'admin' ||
+    activeRole === 'marketing_coordinator';
 
   return (
     <div className="space-y-6">
@@ -377,6 +387,11 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
             ))}
           </div>
         </section>
+      )}
+
+      {/* Live Sales Rep GPS Map (Chairman / Admin / Super Admin / Marketing Coordinator) */}
+      {canViewLiveMap && (
+        <LiveRepMap data={data} onRefresh={onRefresh} refreshing={refreshing} />
       )}
 
       {/* 7:00 PM EOD Summary & Rep Performance Chart */}
