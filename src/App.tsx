@@ -88,7 +88,7 @@ const NAV_ITEMS: {
     label: 'Factory, Pricing & Data',
     shortLabel: 'Factory',
     icon: Factory,
-    roles: ['superadmin', 'owner', 'marketing_coordinator', 'production'],
+    roles: ['superadmin', 'marketing_coordinator', 'production'],
   },
 ];
 
@@ -317,8 +317,7 @@ export default function App() {
   const currentTabObj = visibleNav.find((n) => n.id === effectiveTab) || visibleNav[0];
   const canSwitchRolePreview =
     actualRole === 'superadmin' ||
-    actualRole === 'marketing_coordinator' ||
-    actualRole === 'owner';
+    actualRole === 'marketing_coordinator';
   const roleSwitchOptions = (Object.entries(ROLE_LABELS) as [UserRole, string][]).filter(
     ([val]) => actualRole === 'superadmin' || val !== 'superadmin'
   );

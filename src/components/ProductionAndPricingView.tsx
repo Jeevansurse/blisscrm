@@ -172,7 +172,7 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
   const [exportingShops, setExportingShops] = useState(false);
 
   const selectedBatchProduct = data.products.find((p) => p.id === batchForm.productId);
-  const isOwnerReadOnly = actualRole === 'owner';
+  const isOwnerReadOnly = actualRole === 'owner' || actualRole === 'admin';
   const canLogProduction =
     !isOwnerReadOnly &&
     (activeRole === 'superadmin' ||
@@ -181,10 +181,7 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
   const canManageData =
     !isOwnerReadOnly &&
     (activeRole === 'superadmin' || activeRole === 'marketing_coordinator');
-  const canManageTeam =
-    activeRole === 'superadmin' ||
-    activeRole === 'owner' ||
-    activeRole === 'marketing_coordinator';
+  const canManageTeam = canManageData;
   const isSuperAdmin = actualRole === 'superadmin' && activeRole === 'superadmin';
 
   const roleLabels: Record<UserRole, string> = {
@@ -1259,16 +1256,23 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
                     <tr key={u.id} className="hover:bg-zinc-50/70 align-top">
                       <td className="py-3 pr-4">
                         {canEditThisUser && canManageData ? (
-                          <input
-                            value={draft.fullName}
-                            onChange={(e) =>
-                              setUserDrafts((prev) => ({
-                                ...prev,
-                                [u.id]: { ...draft, fullName: e.target.value },
-                              }))
-                            }
-                            className="border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs font-semibold w-40"
-                          />
+                          <div className="space-y-1">
+                            <input
+                              value={draft.fullName}
+                              onChange={(e) =>
+                                setUserDrafts((prev) => ({
+                                  ...prev,
+                                  [u.id]: { ...draft, fullName: e.target.value },
+                                }))
+                              }
+                              className="border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs font-semibold w-40"
+                            />
+                            {u.id === data.currentUser.id && (
+                              <span className="block text-[10px] font-semibold text-amber-800">
+                                Currently signed-in account
+                              </span>
+                            )}
+                          </div>
                         ) : (
                           <span className="font-semibold text-zinc-900">
                             {u.fullName}

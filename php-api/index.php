@@ -1700,7 +1700,7 @@ try {
     // POST /api/users (Create team user with local password)
     if ($method === 'POST' && $route === '/users') {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'owner', 'marketing_coordinator']);
+        require_roles($user, ['superadmin', 'marketing_coordinator']);
 
         $body = read_json_body();
         $fullName = trim((string)($body['fullName'] ?? ''));
@@ -1743,7 +1743,7 @@ try {
     // PATCH /api/users/:id
     if ($method === 'PATCH' && preg_match('#^/users/([^/]+)$#', $route, $m)) {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'owner', 'marketing_coordinator']);
+        require_roles($user, ['superadmin', 'marketing_coordinator']);
 
         $userId = $m[1];
         $body = read_json_body();
@@ -1816,9 +1816,21 @@ try {
         }
 
         // Revoke active sessions if password was reset or user was deactivated
-        if ($newPassword !== '' || $isActiveVal === 0) {
+        // Keep current session alive if Super Admin updates their own password while logged in
+        if ($isActiveVal === 0) {
             $delSess = $pdo->prepare('DELETE FROM auth_sessions WHERE user_id = :id');
             $delSess->execute([':id' => $userId]);
+        } elseif ($newPassword !== '') {
+            if ((string)$user['id'] === $userId) {
+                $curTok = get_bearer_token();
+                if ($curTok !== null) {
+                    $delSess = $pdo->prepare('DELETE FROM auth_sessions WHERE user_id = :id AND token_hash != :cur');
+                    $delSess->execute([':id' => $userId, ':cur' => hash('sha256', $curTok)]);
+                }
+            } else {
+                $delSess = $pdo->prepare('DELETE FROM auth_sessions WHERE user_id = :id');
+                $delSess->execute([':id' => $userId]);
+            }
         }
 
         $sel = $pdo->prepare('SELECT * FROM users WHERE id = :id');
@@ -1833,8 +1845,9 @@ try {
     json_response(404, ['error' => 'API endpoint not found.']);
 } catch (Throwable $e) {
     error_log('Bliss CRM API error: ' . $e->getMessage());
-    $msg = $e instanceof PDOException && str_contains($e->getMessage(), 'Duplicate entry')
-        ? 'A record with this phone number or email already exists.'
-        : 'Server error processing request.';
-    json_response(500, ['error' => $msg]);
+    $isDuplicate = $e instanceof PDOException && str_contains($e->getMessage(), 'Duplicate entry');
+    json_response(
+        $isDuplicate ? 409 : 500,
+        ['error' => $isDuplicate ? 'A record with this phone number or email already exists.' : 'Server error processing request.']
+    );
 }

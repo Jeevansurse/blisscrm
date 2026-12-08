@@ -58,7 +58,7 @@ if ($userCount === 0) {
     $defaultPasswordHash = password_hash('Bliss@2026', PASSWORD_DEFAULT);
     $seedUsers = [
         ['Chairman (Owner)', 'owner@blisscrm.in', '9999999991', 'owner', 'All'],
-        ['Marketing Coordinator', 'admin@blisscrm.in', '7769033290', 'marketing_coordinator', 'All'],
+        ['Super Admin', 'admin@blisscrm.in', '7769033290', 'superadmin', 'All'],
         ['Sales Manager', 'manager@blisscrm.in', '9999999992', 'sales_manager', 'All'],
         ['Mr. Nagori Saiffuddin', 'nagori@blisscrm.in', '9999999993', 'sales_rep', 'Badnapur & Karmad'],
         ['Sales Rep 2', 'rep2@blisscrm.in', '9999999994', 'sales_rep', 'Zone 2'],
