@@ -593,6 +593,7 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
             $reserved = $agg ? (int)$agg['reserved'] : 0;
             $dispatched = $agg ? (int)$agg['dispatched'] : 0;
             $sampleIssued = $agg ? (int)$agg['sample_issued'] : 0;
+            $minStock = (int)($p['min_stock_outers'] ?? 20);
             $metrics = calculate_stock_metrics($inProduction, $reserved, $dispatched, $sampleIssued, $minStock);
             $stockSummary[] = array_merge([
                 'productId' => $pid,
