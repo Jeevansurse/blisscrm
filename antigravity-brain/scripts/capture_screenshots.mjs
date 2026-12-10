@@ -8,7 +8,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const OUT_DIR = path.join(REPO_ROOT, 'docs', 'screenshots');
 const USER_DATA_DIR = path.join(os.tmpdir(), 'bliss-crm-screenshots-profile');
-const BASE_URL = process.env.CRM_BASE_URL || 'https://blisscrm.voxorbit.in';
+const BASE_URL = process.env.CRM_BASE_URL || 'https://crm.blisspremiumagarbatti.com';
 const LOGIN_ID = process.env.CRM_LOGIN_ID || '';
 const LOGIN_PASS = process.env.CRM_LOGIN_PASS || '';
 

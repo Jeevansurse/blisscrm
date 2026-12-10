@@ -1,6 +1,6 @@
 # Antigravity Project Brain Context — Bliss Premium Agarbatti CRM
 
-This document captures the full technical state, architecture decisions, database schema, API contracts, solved production issues, and verification procedures from building and deploying **Bliss Premium Agarbatti CRM** (`https://blisscrm.voxorbit.in`).
+This document captures the full technical state, architecture decisions, database schema, API contracts, solved production issues, and verification procedures from building and deploying **Bliss Premium Agarbatti CRM** (`https://crm.blisspremiumagarbatti.com`).
 
 ---
 
@@ -8,14 +8,12 @@ This document captures the full technical state, architecture decisions, databas
 
 | Item | Value / Location |
 | --- | --- |
-| **Live Website** | `https://blisscrm.voxorbit.in` |
-| **Live Client User Guide (HTML)** | `https://blisscrm.voxorbit.in/how-to-use.html` |
-| **Live Client User Guide (PDF)** | `https://blisscrm.voxorbit.in/Bliss_CRM_User_Guide.pdf` |
-| **API Health Endpoint** | `https://blisscrm.voxorbit.in/api/health` |
+| **Live Website** | `https://crm.blisspremiumagarbatti.com` |
+| **API Health Endpoint** | `https://crm.blisspremiumagarbatti.com/api/health` |
 | **SSH Host & Port** | `u679710939@82.112.239.146` on port `65002` |
 | **SSH Key Required** | `ssh_key.pem` (keep privately on your machine; do **not** use `hostinger_ssh_key`, which fails auth on this host) |
-| **Web Root on Server** | `/home/u679710939/domains/blisscrm.voxorbit.in/public_html/` |
-| **API Directory on Server** | `/home/u679710939/domains/blisscrm.voxorbit.in/public_html/api/` |
+| **Web Root on Server** | `/home/u679710939/domains/blisspremiumagarbatti.com/public_html/crm/` |
+| **API Directory on Server** | `/home/u679710939/domains/blisspremiumagarbatti.com/public_html/crm/api/` |
 | **Web Runtime** | Hostinger Shared/Cloud with LiteSpeed (`lsphp`, PHP 8.3.37 web / PHP 8.2.36 CLI) + `hcdn` edge proxy |
 | **Database Engine** | MariaDB `11.8.9-MariaDB-log` on `127.0.0.1:3306` |
 | **Database Name / User** | Database: `u679710939_bliaa` · Username: `u679710939_bliss` (password stored only in server `api/config.php`) |

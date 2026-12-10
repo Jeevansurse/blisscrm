@@ -4,9 +4,9 @@
 # defaults file (never hardcoded or exposed on command-line args) and retains 14 days of dumps.
 set -euo pipefail
 
-DOMAIN_DIR="${HOME}/domains/blisscrm.voxorbit.in"
-CONFIG_FILE="${DOMAIN_DIR}/public_html/api/config.php"
-BACKUP_DIR="${DOMAIN_DIR}/backups"
+DOMAIN_DIR="${HOME}/domains/blisspremiumagarbatti.com"
+CONFIG_FILE="${DOMAIN_DIR}/public_html/crm/api/config.php"
+BACKUP_DIR="${DOMAIN_DIR}/backups/crm"
 
 if [ ! -f "$CONFIG_FILE" ]; then
   echo "Missing config file: $CONFIG_FILE" >&2

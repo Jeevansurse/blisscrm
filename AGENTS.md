@@ -1,6 +1,6 @@
 # Bliss Premium Agarbatti CRM — Workspace Instructions (`AGENTS.md`)
 
-This folder is the complete, portable workspace for **Bliss Premium Agarbatti CRM (AF Enterprises)** deployed at `https://blisscrm.voxorbit.in`.
+This folder is the complete, portable workspace for **Bliss Premium Agarbatti CRM (AF Enterprises)** deployed at `https://crm.blisspremiumagarbatti.com`.
 
 Read `antigravity-brain/PROJECT_BRAIN_CONTEXT.md` and `antigravity-brain/HOW_TO_UPDATE_AND_DEPLOY.md` before making changes or deploying.
 
@@ -15,7 +15,7 @@ Read `antigravity-brain/PROJECT_BRAIN_CONTEXT.md` and `antigravity-brain/HOW_TO_
 ## Critical Deployment Rules
 
 1. **Always run `npm run lint` (`tsc --noEmit`) and `npm run build` before uploading `dist/`.**
-2. **Never overwrite `~/domains/blisscrm.voxorbit.in/public_html/api/config.php` on the server** — it lives only on the server (`chmod 600`) with the production MySQL password.
+2. **Never overwrite `~/domains/blisspremiumagarbatti.com/public_html/crm/api/config.php` on the server** — it lives only on the server (`chmod 600`) with the production MySQL password.
 3. **Never remove the Service Worker cache/denylist protections:**
    - `vite.config.ts` uses `filename: 'sw-v2.js'` and `navigateFallbackDenylist` excluding `/api/`, `/how-to-use`, `/Bliss_CRM_User_Guide`, `/screenshots/`, and all `.ext` file paths.
    - `php-api/public.htaccess` sets `Cache-Control: no-cache, no-store, must-revalidate` on `sw*.js`, `workbox-*.js`, `index.html`, and `manifest.webmanifest` so Hostinger `hcdn` never serves a stale Service Worker.

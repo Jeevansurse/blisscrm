@@ -2,7 +2,11 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SSH_KEY="${SSH_KEY:-$REPO_ROOT/ssh-access/ssh_key.pem}"
+DEFAULT_KEY="$REPO_ROOT/ssh-access/ssh_key.pem"
+if [[ ! -f "$DEFAULT_KEY" && -f "$REPO_ROOT/key.pem" ]]; then
+  DEFAULT_KEY="$REPO_ROOT/key.pem"
+fi
+SSH_KEY="${SSH_KEY:-$DEFAULT_KEY}"
 if [[ ! -f "$SSH_KEY" ]]; then
   echo "SSH key not found at: $SSH_KEY" >&2
   exit 1
@@ -11,7 +15,7 @@ chmod 600 "$SSH_KEY"
 
 SSH_HOST="u679710939@82.112.239.146"
 SSH_PORT="65002"
-REMOTE_ROOT="~/domains/blisscrm.voxorbit.in/public_html"
+REMOTE_ROOT="~/domains/blisspremiumagarbatti.com/public_html/crm"
 TMP_TAR="$(mktemp /tmp/bliss_dist.XXXXXX.tar.gz)"
 trap 'rm -f "$TMP_TAR"' EXIT
 
@@ -48,5 +52,5 @@ ssh -i "$SSH_KEY" -o IdentitiesOnly=yes -p "$SSH_PORT" -o BatchMode=yes -o Conne
   "rm -rf $REMOTE_ROOT/assets $REMOTE_ROOT/sw.js && tar -xzf ~/bliss_dist_deploy.tar.gz -C $REMOTE_ROOT/ && rm -f ~/bliss_dist_deploy.tar.gz && chmod 755 $REMOTE_ROOT/assets && chmod 644 $REMOTE_ROOT/assets/* && php -l $REMOTE_ROOT/api/helpers.php && php -l $REMOTE_ROOT/api/index.php"
 
 echo "6. Checking /api/health..."
-curl -fsS https://blisscrm.voxorbit.in/api/health
+curl -fsS https://crm.blisspremiumagarbatti.com/api/health
 echo ""

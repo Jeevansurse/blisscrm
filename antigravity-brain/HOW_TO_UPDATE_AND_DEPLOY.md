@@ -1,6 +1,6 @@
 # How to Update & Deploy Bliss CRM on Any New Computer
 
-Follow this guide whenever you open this folder on a new laptop/PC and want to modify the UI, add backend features, update the database, or deploy to `https://blisscrm.voxorbit.in`.
+Follow this guide whenever you open this folder on a new laptop/PC and want to modify the UI, add backend features, update the database, or deploy to `https://crm.blisspremiumagarbatti.com`.
 
 ---
 
@@ -45,7 +45,7 @@ npm run build
 - Always preserve `require_auth($pdo)` and `require_roles(...)` on protected endpoints.
 - Before or right after uploading `php-api/index.php`, validate syntax on the server:
   ```bash
-  php -l ~/domains/blisscrm.voxorbit.in/public_html/api/index.php
+  php -l ~/domains/blisspremiumagarbatti.com/public_html/crm/api/index.php
   ```
 
 ### C. Database Changes (`php-api/schema.sql`)
@@ -57,7 +57,7 @@ npm run build
   ```
 - **Important:** Do **not** run `php-api/seed.php` if you want to keep modified team passwords untouched unless `users` is empty — `seed.php` only inserts when each table has 0 rows.
 - To check or update `config.php` on the server:
-  `~/domains/blisscrm.voxorbit.in/public_html/api/config.php` (`chmod 600`). Keep `php-api/config.example.php` as template only.
+  `~/domains/blisspremiumagarbatti.com/public_html/crm/api/config.php` (`chmod 600`). Keep `php-api/config.example.php` as template only.
 
 ### D. Local Development Preview
 - Vite (`npm run dev`) runs the frontend locally. If you want local Vite requests to `/api/*` to hit a local PHP server, run `php -S 127.0.0.1:8080 -t php-api` (with a local MySQL DB + `php-api/config.php`) and configure `server.proxy` in `vite.config.ts`.
@@ -94,17 +94,17 @@ INCLUDE_API=1 INCLUDE_HTACCESS=1 bash ./scripts/deploy.sh
    ```
 3. Upload `php-api/index.php` (if modified):
    ```powershell
-   scp -i "C:\path\to\ssh_key.pem" -o IdentitiesOnly=yes -P 65002 php-api\index.php u679710939@82.112.239.146:~/domains/blisscrm.voxorbit.in/public_html/api/index.php
+   scp -i "C:\path\to\ssh_key.pem" -o IdentitiesOnly=yes -P 65002 php-api\index.php u679710939@82.112.239.146:~/domains/blisspremiumagarbatti.com/public_html/crm/api/index.php
    ```
 4. Extract on server, preserve `config.php`, `how-to-use.html`, `Bliss_CRM_User_Guide.pdf`, and `screenshots/`, and fix permissions:
    ```bash
    ssh -i "C:\path\to\ssh_key.pem" -o IdentitiesOnly=yes -p 65002 u679710939@82.112.239.146 \
-     "rm -rf ~/domains/blisscrm.voxorbit.in/public_html/assets && \
-      tar -xzf ~/bliss_dist.tar.gz -C ~/domains/blisscrm.voxorbit.in/public_html/ && \
+     "rm -rf ~/domains/blisspremiumagarbatti.com/public_html/crm/assets && \
+      tar -xzf ~/bliss_dist.tar.gz -C ~/domains/blisspremiumagarbatti.com/public_html/crm/ && \
       rm -f ~/bliss_dist.tar.gz && \
-      chmod 755 ~/domains/blisscrm.voxorbit.in/public_html/assets && \
-      chmod 644 ~/domains/blisscrm.voxorbit.in/public_html/assets/* && \
-      php -l ~/domains/blisscrm.voxorbit.in/public_html/api/index.php"
+      chmod 755 ~/domains/blisspremiumagarbatti.com/public_html/crm/assets && \
+      chmod 644 ~/domains/blisspremiumagarbatti.com/public_html/crm/assets/* && \
+      php -l ~/domains/blisspremiumagarbatti.com/public_html/crm/api/index.php"
    ```
 
 ---
@@ -130,8 +130,7 @@ Whenever UI changes are deployed and you want fresh client documentation:
 
 ## 5. Post-Deployment Verification Checklist
 
-1. `curl -sS https://blisscrm.voxorbit.in/api/health` returns `{"ok":true,"status":"healthy","database":"connected",...}`.
-2. `curl -sI https://blisscrm.voxorbit.in/sw-v2.js` shows `Cache-Control: no-cache, no-store, must-revalidate`.
-3. `https://blisscrm.voxorbit.in/` loads the Sign In page cleanly.
-4. `https://blisscrm.voxorbit.in/how-to-use.html` loads the User Guide (test with `node ./antigravity-brain/scripts/test_sw_guide.mjs`).
-5. `https://blisscrm.voxorbit.in/api/config.php` returns `404` JSON (never raw file contents).
+1. `curl -sS https://crm.blisspremiumagarbatti.com/api/health` returns `{"ok":true,"status":"healthy","database":"connected",...}`.
+2. `curl -sI https://crm.blisspremiumagarbatti.com/sw-v2.js` shows `Cache-Control: no-cache, no-store, must-revalidate`.
+3. `https://crm.blisspremiumagarbatti.com/` loads the Sign In page cleanly.
+4. `https://crm.blisspremiumagarbatti.com/api/config.php` returns `404` JSON (never raw file contents).

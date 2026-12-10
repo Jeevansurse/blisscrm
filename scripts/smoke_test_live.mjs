@@ -1,4 +1,4 @@
-const BASE_URL = process.env.CRM_BASE_URL || 'https://blisscrm.voxorbit.in';
+const BASE_URL = process.env.CRM_BASE_URL || 'https://crm.blisspremiumagarbatti.com';
 
 async function checkEndpoint(path, expectedStatuses, checkFn, method = 'GET') {
   const res = await fetch(`${BASE_URL}${path}`, {

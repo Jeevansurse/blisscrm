@@ -1,6 +1,6 @@
 # Bliss Premium Agarbatti CRM (AF Enterprises) — Portable Project & Antigravity Brain Package
 
-Complete self-contained source code, PHP/MariaDB backend, client user manual, deployment scripts, and Antigravity technical brain context for `https://blisscrm.voxorbit.in`.
+Complete self-contained source code, PHP/MariaDB backend, client user manual, deployment scripts, and Antigravity technical brain context for `https://crm.blisspremiumagarbatti.com`.
 
 ## Start Here (New Computer / New Antigravity Session)
 

@@ -8,7 +8,8 @@ $ErrorActionPreference = "Stop"
 
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 if ([string]::IsNullOrWhiteSpace($SshKeyPath)) {
-  $SshKeyPath = Join-Path $RepoRoot "ssh-access\ssh_key.pem"
+  $candidate = Join-Path $RepoRoot "ssh-access\ssh_key.pem"
+  $SshKeyPath = if (Test-Path $candidate) { $candidate } else { Join-Path $RepoRoot "key.pem" }
 }
 if (-not (Test-Path $SshKeyPath)) {
   throw "SSH key file not found at: $SshKeyPath"
@@ -19,7 +20,7 @@ icacls $SshKeyPath /inheritance:r /grant:r "${env:USERNAME}:(R)" | Out-Null
 
 $SshHost = "u679710939@82.112.239.146"
 $SshPort = "65002"
-$RemoteRoot = "~/domains/blisscrm.voxorbit.in/public_html"
+$RemoteRoot = "~/domains/blisspremiumagarbatti.com/public_html/crm"
 $TmpTar = Join-Path ([System.IO.Path]::GetTempPath()) "bliss_dist_deploy.tar.gz"
 
 Push-Location $RepoRoot
@@ -65,9 +66,9 @@ try {
   if ($LASTEXITCODE -ne 0) { throw "Remote extraction/check failed." }
 
   Write-Host "6. Verifying live endpoints..." -ForegroundColor Cyan
-  $health = Invoke-WebRequest -Uri "https://blisscrm.voxorbit.in/api/health" -UseBasicParsing
+  $health = Invoke-WebRequest -Uri "https://crm.blisspremiumagarbatti.com/api/health" -UseBasicParsing
   Write-Host "Health: $($health.StatusCode) $($health.Content)" -ForegroundColor Green
-  $sw = Invoke-WebRequest -Uri "https://blisscrm.voxorbit.in/sw-v2.js" -Method Head -UseBasicParsing
+  $sw = Invoke-WebRequest -Uri "https://crm.blisspremiumagarbatti.com/sw-v2.js" -Method Head -UseBasicParsing
   Write-Host "SW Cache-Control: $($sw.Headers['Cache-Control'])" -ForegroundColor Green
 }
 finally {
