@@ -1258,33 +1258,9 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
             </div>
           )}
 
-          <div
-            className={`rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs ${
-              gps.lat !== null && gps.lng !== null
-                ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
-                : 'bg-amber-50 border-amber-300 text-amber-950'
-            }`}
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              <MapPin className="w-4 h-4 shrink-0" />
-              <span>
-                {gps.lat !== null && gps.lng !== null
-                  ? `GPS Locked (${gps.lat}, ${gps.lng}) — refreshed live for every visit, shop & order`
-                  : `GPS Required (${gps.status}). Enable Location/GPS to check in, add shops, log visits, or punch orders.`}
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={captureGPS}
-              className="px-2.5 py-1 rounded-lg bg-white border border-zinc-200 text-zinc-800 font-semibold hover:bg-zinc-50 cursor-pointer shrink-0"
-            >
-              {gps.lat !== null ? 'Refresh GPS' : 'Enable / Retry GPS'}
-            </button>
-          </div>
-
           <button
             type="submit"
-            disabled={submitting || !selectedRepId || gps.lat === null || gps.lng === null}
+            disabled={submitting || !selectedRepId}
             className="w-full min-h-[48px] bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white font-semibold text-sm rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
           >
             <ShoppingBag className="w-4 h-4" />
@@ -1293,8 +1269,6 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
                 ? outcome === 'Order Booked'
                   ? 'Locking GPS & Saving Order...'
                   : 'Locking GPS & Saving Visit...'
-                : gps.lat === null || gps.lng === null
-                ? 'Enable GPS Location to Submit'
                 : outcome === 'Order Booked'
                 ? `Submit Order (${formatINR(cartTotal)})`
                 : `Log ${outcome}`}
@@ -1898,27 +1872,6 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
                 placeholder="Landmark / Full Address"
                 className="w-full min-h-[44px] border border-zinc-200 rounded-xl px-3.5 text-sm"
               />
-              <div
-                className={`rounded-xl border px-3 py-2 text-xs flex items-center justify-between gap-2 ${
-                  gps.lat !== null && gps.lng !== null
-                    ? 'border-emerald-200 bg-emerald-50/70 text-emerald-900'
-                    : 'border-amber-200 bg-amber-50 text-amber-900'
-                }`}
-              >
-                <span className="inline-flex items-center gap-1.5">
-                  <MapPin className="w-3.5 h-3.5 shrink-0" />
-                  {gps.lat !== null && gps.lng !== null
-                    ? `Shop GPS Ready (${gps.lat}, ${gps.lng})`
-                    : 'Live GPS required — will lock automatically on Save Outlet'}
-                </span>
-                <button
-                  type="button"
-                  onClick={captureGPS}
-                  className="px-2 py-0.5 rounded bg-white border border-zinc-200 text-[11px] font-semibold text-zinc-700 cursor-pointer shrink-0"
-                >
-                  Refresh GPS
-                </button>
-              </div>
             </div>
 
             <div className="flex gap-2 pt-2">
@@ -1934,7 +1887,7 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
                 disabled={addingShop}
                 className="flex-1 min-h-[44px] rounded-xl bg-amber-800 hover:bg-amber-900 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
               >
-                {addingShop ? 'Saving...' : 'Save Outlet'}
+                {addingShop ? 'Locking GPS & Saving...' : 'Save Outlet'}
               </button>
             </div>
           </form>

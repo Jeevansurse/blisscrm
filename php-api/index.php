@@ -384,7 +384,7 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
     $isRep = $role === 'sales_rep';
     $isProduction = $role === 'production';
     $isDelivery = $role === 'delivery';
-    $canSeeMap = in_array($role, ['superadmin', 'owner', 'admin', 'marketing_coordinator'], true);
+    $canSeeMap = in_array($role, ['superadmin', 'owner', 'admin', 'marketing_coordinator', 'sales_manager'], true);
 
     // Role-scoped user directory (low-privilege roles do not receive admin PII)
     $usersRows = $pdo->query('SELECT * FROM users ORDER BY full_name ASC')->fetchAll();
@@ -1002,10 +1002,10 @@ try {
         json_response(200, get_bootstrap_data($pdo, $user, $dateIST));
     }
 
-    // GET /api/tracking/live (Lightweight 60s Live Rep Map poll for Chairman/Admin/Coordinator)
+    // GET /api/tracking/live (Lightweight 60s Live Rep Map poll for Chairman/Admin/Coordinator/Sales Manager)
     if ($method === 'GET' && $route === '/tracking/live') {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'owner', 'admin', 'marketing_coordinator']);
+        require_roles($user, ['superadmin', 'owner', 'admin', 'marketing_coordinator', 'sales_manager']);
 
         $reqDate = (string)($_GET['date'] ?? today_ist());
         $dateIST = preg_match(DATE_RE, $reqDate) ? $reqDate : today_ist();

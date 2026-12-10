@@ -255,14 +255,15 @@ export default function App() {
     };
   }, [currentUser, actualRole, getToken]);
 
-  // Silent 60s lightweight map-only poll (/api/tracking/live) for Chairman / Super Admin / Coordinator
+  // Silent 60s lightweight map-only poll (/api/tracking/live) for Chairman / Super Admin / Coordinator / Sales Manager
   useEffect(() => {
     if (!currentUser || activeTab !== 'vitals') return;
     if (
       effectiveRole !== 'superadmin' &&
       effectiveRole !== 'owner' &&
       effectiveRole !== 'admin' &&
-      effectiveRole !== 'marketing_coordinator'
+      effectiveRole !== 'marketing_coordinator' &&
+      effectiveRole !== 'sales_manager'
     ) {
       return;
     }

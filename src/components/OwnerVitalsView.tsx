@@ -307,7 +307,8 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
     activeRole === 'superadmin' ||
     activeRole === 'owner' ||
     activeRole === 'admin' ||
-    activeRole === 'marketing_coordinator';
+    activeRole === 'marketing_coordinator' ||
+    activeRole === 'sales_manager';
 
   return (
     <div className="space-y-6">
