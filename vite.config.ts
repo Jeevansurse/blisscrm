@@ -18,7 +18,7 @@ export default defineConfig(() => {
           id: '/',
           name: 'Bliss Premium Agarbatti CRM',
           short_name: 'Bliss CRM',
-          description: 'Mobile-first PWA CRM & Mini-ERP for Bliss Premium Agarbatti (AF Enterprises).',
+          description: 'Mobile-first PWA CRM & Mini-ERP for Bliss Premium Agarbatti (AI Enterprises).',
           theme_color: '#92400e',
           background_color: '#f8f7f4',
           display: 'standalone',

@@ -58,7 +58,7 @@ export function buildEODWhatsAppReport(params: {
     )
     .join('\n');
 
-  return `*BLISS PREMIUM AGARBATTI (AF ENTERPRISES) – 7:00 PM EOD REPORT (${params.dateIST})*
+  return `*BLISS PREMIUM AGARBATTI (AI ENTERPRISES) – 7:00 PM EOD REPORT (${params.dateIST})*
 • *Total Visits:* ${params.totalVisits} / ${tv} Target
 • *Orders Booked:* ${params.totalConversions} / ${tc} Target
 • *New Shops Added:* ${params.newShopsToday} / ${tn} Target
@@ -91,5 +91,5 @@ Date: ${params.dateIST}
 ${lines}
 
 *Total Payable: ₹${params.totalAmount.toLocaleString('en-IN')}*
-Thank you for partnering with AF Enterprises!`;
+Thank you for partnering with AI Enterprises!`;
 }

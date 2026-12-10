@@ -21,15 +21,15 @@ export const SignInScreen: React.FC = () => {
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <img
-              src="/icon.svg"
-              alt="Bliss Premium Agarbatti"
-              className="w-9 h-9 rounded-xl shrink-0"
+              src="/pwa-192x192.png"
+              alt="AI Enterprises"
+              className="w-10 h-10 rounded-xl border border-zinc-200 bg-white object-contain p-0.5 shrink-0"
             />
             <div className="min-w-0">
               <h1 className="font-display text-lg font-bold tracking-tight text-zinc-900 truncate">
                 Bliss Premium Agarbatti
               </h1>
-              <p className="text-xs text-zinc-500 truncate">AF Enterprises CRM</p>
+              <p className="text-xs text-zinc-500 truncate">AI Enterprises CRM</p>
             </div>
           </div>
           <PWAInstallButton compact />

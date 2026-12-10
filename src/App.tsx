@@ -440,12 +440,16 @@ export default function App() {
       {/* Desktop Left Sidebar */}
       <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-white border-r border-zinc-200 z-30">
         <div className="h-16 px-5 flex items-center gap-3 border-b border-zinc-100">
-          <img src="/icon.svg" alt="Bliss" className="w-8 h-8 rounded-lg shrink-0" />
+          <img
+            src="/pwa-192x192.png"
+            alt="AI Enterprises"
+            className="w-9 h-9 rounded-lg border border-zinc-200 bg-white object-contain p-0.5 shrink-0"
+          />
           <div className="min-w-0">
             <p className="font-display text-sm font-bold text-zinc-900 truncate">
               Bliss Agarbatti
             </p>
-            <p className="text-[11px] text-zinc-500 truncate">AF Enterprises CRM</p>
+            <p className="text-[11px] text-zinc-500 truncate">AI Enterprises CRM</p>
           </div>
         </div>
 
@@ -560,9 +564,9 @@ export default function App() {
           <div className="h-14 lg:h-16 px-4 lg:px-8 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <img
-                src="/icon.svg"
-                alt="Bliss"
-                className="w-7 h-7 rounded-lg lg:hidden shrink-0"
+                src="/pwa-192x192.png"
+                alt="AI Enterprises"
+                className="w-8 h-8 rounded-lg border border-zinc-200 bg-white object-contain p-0.5 lg:hidden shrink-0"
               />
               <div className="min-w-0">
                 <h1 className="font-display text-sm sm:text-base font-bold text-zinc-900 truncate">
