@@ -5,6 +5,14 @@ import { AuthProvider } from './context/AuthContext.tsx';
 import './index.css';
 
 if ('serviceWorker' in navigator) {
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloading) return;
+    reloading = true;
+    window.location.reload();
+  });
+
   navigator.serviceWorker.getRegistrations().then((registrations) => {
     for (const reg of registrations) {
       const url = reg.active?.scriptURL || reg.waiting?.scriptURL || reg.installing?.scriptURL || '';
