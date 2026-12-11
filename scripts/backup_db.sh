@@ -3,8 +3,9 @@
 # Reads DB credentials securely from public_html/api/config.php into an ephemeral chmod-600
 # defaults file (never hardcoded or exposed on command-line args) and retains 14 days of dumps.
 set -euo pipefail
+export PATH="/usr/local/bin:/usr/bin:/bin:${PATH:-}"
 
-DOMAIN_DIR="${HOME}/domains/blisspremiumagarbatti.com"
+DOMAIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONFIG_FILE="${DOMAIN_DIR}/public_html/crm/api/config.php"
 BACKUP_DIR="${DOMAIN_DIR}/backups/crm"
 
