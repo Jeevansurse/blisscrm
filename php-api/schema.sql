@@ -145,6 +145,28 @@ CREATE TABLE IF NOT EXISTS lead_samples (
   CONSTRAINT fk_lead_samples_user FOREIGN KEY (logged_by) REFERENCES users(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS shop_samples (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  sample_date DATE NOT NULL,
+  sales_rep_id CHAR(36) NOT NULL,
+  account_id CHAR(36) NOT NULL,
+  product_id INT NOT NULL,
+  fragrance VARCHAR(191) NOT NULL DEFAULT 'Standard',
+  qty_pieces INT NOT NULL DEFAULT 1,
+  checkin_lat DOUBLE NULL,
+  checkin_lng DOUBLE NULL,
+  notes TEXT NULL,
+  logged_by CHAR(36) NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_shop_samples_date (sample_date),
+  INDEX idx_shop_samples_rep_date (sales_rep_id, sample_date),
+  INDEX idx_shop_samples_account (account_id),
+  CONSTRAINT fk_shop_samples_rep FOREIGN KEY (sales_rep_id) REFERENCES users(id) ON DELETE CASCADE,
+  CONSTRAINT fk_shop_samples_account FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE,
+  CONSTRAINT fk_shop_samples_product FOREIGN KEY (product_id) REFERENCES products(id),
+  CONSTRAINT fk_shop_samples_user FOREIGN KEY (logged_by) REFERENCES users(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS competitor_surveys (
   id INT AUTO_INCREMENT PRIMARY KEY,
   zone VARCHAR(120) NOT NULL,

@@ -709,6 +709,7 @@ export default function App() {
                   onSubmitOrder={(payload) => authedCall('/api/orders', 'POST', payload)}
                   onCreateAccount={(payload) => authedCall('/api/accounts', 'POST', payload)}
                   onBeatCheckin={(payload) => authedCall('/api/beats/checkin', 'POST', payload)}
+                  onLogShopSample={(payload) => authedCall('/api/shop-samples', 'POST', payload)}
                   onSearchAccounts={(q) => searchAccounts(q, 'all', 50)}
                 />
               )}

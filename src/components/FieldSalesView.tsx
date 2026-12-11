@@ -30,7 +30,7 @@ import {
   formatINR,
   formatTimeIST,
 } from '../utils/istDate';
-import { calculateEffectiveSkuRate } from '../utils/crmLogic';
+import { calculateEffectiveSkuRate, isSinglePieceSampleProduct } from '../utils/crmLogic';
 import { useOnlineStatus } from '../hooks/usePWA';
 
 interface FieldSalesViewProps {
@@ -40,6 +40,7 @@ interface FieldSalesViewProps {
   onSubmitOrder: (payload: any) => Promise<void>;
   onCreateAccount: (payload: any) => Promise<Account>;
   onBeatCheckin: (payload: any) => Promise<void>;
+  onLogShopSample: (payload: any) => Promise<void>;
   onSearchAccounts?: (q: string) => Promise<Account[]>;
 }
 
@@ -57,6 +58,7 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
   onSubmitOrder,
   onCreateAccount,
   onBeatCheckin,
+  onLogShopSample,
   onSearchAccounts,
 }) => {
   const isOnline = useOnlineStatus();
@@ -128,6 +130,25 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
     () => data.products.filter((p) => p.isActive),
     [data.products]
   );
+
+  const singlePieceProducts = useMemo(
+    () => activeProducts.filter(isSinglePieceSampleProduct),
+    [activeProducts]
+  );
+
+  const [isSampleGiven, setIsSampleGiven] = useState<boolean>(false);
+  const [sampleProductId, setSampleProductId] = useState<number>(
+    singlePieceProducts[0]?.id || activeProducts[0]?.id || 1
+  );
+  const [sampleFragrance, setSampleFragrance] = useState<string>(
+    singlePieceProducts[0]?.fragrances?.[0] || ''
+  );
+  const [sampleQty, setSampleQty] = useState<number>(1);
+  const [sampleNotes, setSampleNotes] = useState<string>('');
+  const [sampleItems, setSampleItems] = useState<
+    Array<{ productId: number; productName: string; fragrance: string; qtyPieces: number }>
+  >([]);
+  const [sampleSubmitting, setSampleSubmitting] = useState<boolean>(false);
 
   // Order cart
   const [selProductId, setSelProductId] = useState<number>(
@@ -636,6 +657,114 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
     }
   };
 
+  const selectedSampleProduct =
+    singlePieceProducts.find((p) => p.id === sampleProductId) || singlePieceProducts[0];
+
+  useEffect(() => {
+    if (selectedSampleProduct && selectedSampleProduct.id !== sampleProductId) {
+      setSampleProductId(selectedSampleProduct.id);
+      setSampleFragrance(selectedSampleProduct.fragrances?.[0] || 'Standard');
+    } else if (
+      selectedSampleProduct &&
+      selectedSampleProduct.fragrances?.length > 0 &&
+      !selectedSampleProduct.fragrances.includes(sampleFragrance)
+    ) {
+      setSampleFragrance(selectedSampleProduct.fragrances[0]);
+    }
+  }, [selectedSampleProduct, sampleProductId, sampleFragrance]);
+
+  const handleAddSamplePiece = () => {
+    if (!selectedSampleProduct || isReadOnlyFieldView) return;
+    const frag = sampleFragrance || selectedSampleProduct.fragrances?.[0] || 'Standard';
+    const qty = Math.max(1, sampleQty);
+    setSampleItems((prev) => {
+      const idx = prev.findIndex(
+        (it) => it.productId === selectedSampleProduct.id && it.fragrance === frag
+      );
+      if (idx >= 0) {
+        return prev.map((it, i) => (i === idx ? { ...it, qtyPieces: it.qtyPieces + qty } : it));
+      }
+      return [
+        ...prev,
+        {
+          productId: selectedSampleProduct.id,
+          productName: selectedSampleProduct.productName,
+          fragrance: frag,
+          qtyPieces: qty,
+        },
+      ];
+    });
+    setSampleQty(1);
+  };
+
+  const handleSubmitShopSample = async () => {
+    if (!activeAccount || !selectedRepId || sampleSubmitting || isReadOnlyFieldView) return;
+    if (!isOnline) {
+      setFeedback({
+        type: 'error',
+        message: 'You are currently offline. Reconnect to 4G/Wi-Fi to log shop samples.',
+      });
+      return;
+    }
+    const itemsToSubmit =
+      sampleItems.length > 0
+        ? sampleItems
+        : selectedSampleProduct
+        ? [
+            {
+              productId: selectedSampleProduct.id,
+              productName: selectedSampleProduct.productName,
+              fragrance: sampleFragrance || selectedSampleProduct.fragrances?.[0] || 'Standard',
+              qtyPieces: Math.max(1, sampleQty),
+            },
+          ]
+        : [];
+    if (itemsToSubmit.length === 0) {
+      setFeedback({
+        type: 'error',
+        message: 'Select a single-piece SKU before submitting Sample provided.',
+      });
+      return;
+    }
+
+    setSampleSubmitting(true);
+    setFeedback(null);
+    try {
+      const fresh = await acquireFreshGPS();
+      await onLogShopSample({
+        accountId: activeAccount.id,
+        salesRepId: selectedRepId,
+        sampleDate: data.dateIST,
+        lat: fresh.lat,
+        lng: fresh.lng,
+        notes: sampleNotes.trim() || null,
+        items: itemsToSubmit.map((it) => ({
+          productId: it.productId,
+          fragrance: it.fragrance,
+          qtyPieces: it.qtyPieces,
+        })),
+      });
+      const totalPcs = itemsToSubmit.reduce((s, it) => s + it.qtyPieces, 0);
+      setSampleItems([]);
+      setSampleQty(1);
+      setSampleNotes('');
+      setIsSampleGiven(false);
+      setFeedback({
+        type: 'success',
+        message: `Sample provided logged for ${activeAccount.businessName} (${totalPcs} single piece${
+          totalPcs === 1 ? '' : 's'
+        }) — no inventory impact.`,
+      });
+    } catch (err: any) {
+      setFeedback({
+        type: 'error',
+        message: err?.message || 'Could not log Sample provided.',
+      });
+    } finally {
+      setSampleSubmitting(false);
+    }
+  };
+
   // Live Target Bar KPIs for selected rep (or all today when Manager/Coordinator views)
   const repOrders = useMemo(
     () =>
@@ -997,7 +1126,7 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
             </div>
           </div>
 
-          <div>
+          <div className="space-y-2.5">
             <label className="flex items-center gap-3 min-h-[44px] px-3.5 rounded-xl border border-zinc-200 bg-zinc-50/70 cursor-pointer">
               <input
                 type="checkbox"
@@ -1009,6 +1138,144 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
                 Repeat Order (Counts toward &gt;60% KPI)
               </span>
             </label>
+
+            <label className="flex items-center gap-3 min-h-[44px] px-3.5 rounded-xl border border-emerald-200 bg-emerald-50/40 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={isSampleGiven}
+                onChange={(e) => setIsSampleGiven(e.target.checked)}
+                className="w-4 h-4 accent-emerald-700 rounded"
+              />
+              <span className="text-xs font-medium text-zinc-800">
+                Sample given (Single-piece SKU drop at shop — no inventory impact)
+              </span>
+            </label>
+
+            {isSampleGiven && (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3.5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-emerald-950">
+                    Log Single-Piece Sample Drop ({activeAccount ? activeAccount.businessName : 'Select shop'})
+                  </p>
+                  <span className="text-[11px] font-medium text-emerald-800">
+                    Single-piece SKUs only · Stock untouched
+                  </span>
+                </div>
+
+                {singlePieceProducts.length === 0 ? (
+                  <p className="text-xs text-amber-900">
+                    No active single-piece SKUs available in catalog.
+                  </p>
+                ) : (
+                  <>
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                      <div className="sm:col-span-5">
+                        <label className="block text-[11px] text-zinc-600 mb-1">
+                          Single-Piece SKU
+                        </label>
+                        <select
+                          value={selectedSampleProduct?.id || ''}
+                          onChange={(e) => {
+                            const id = Number(e.target.value);
+                            setSampleProductId(id);
+                            const p = singlePieceProducts.find((item) => item.id === id);
+                            setSampleFragrance(p?.fragrances?.[0] || 'Standard');
+                          }}
+                          className="w-full min-h-[40px] border border-zinc-200 rounded-xl px-2.5 text-xs bg-white"
+                        >
+                          {singlePieceProducts.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.productName} ({p.weightLabel} · Single Piece)
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="sm:col-span-4">
+                        <label className="block text-[11px] text-zinc-600 mb-1">Fragrance</label>
+                        <select
+                          value={sampleFragrance}
+                          onChange={(e) => setSampleFragrance(e.target.value)}
+                          className="w-full min-h-[40px] border border-zinc-200 rounded-xl px-2.5 text-xs bg-white"
+                        >
+                          {(selectedSampleProduct?.fragrances || ['Standard']).map((f) => (
+                            <option key={f} value={f}>
+                              {f}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="sm:col-span-3 flex items-end gap-1.5">
+                        <div className="flex-1">
+                          <label className="block text-[11px] text-zinc-600 mb-1">
+                            Qty (Pcs)
+                          </label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={500}
+                            value={sampleQty}
+                            onChange={(e) => setSampleQty(Math.max(1, Number(e.target.value) || 1))}
+                            className="w-full min-h-[40px] border border-zinc-200 rounded-xl px-2.5 text-xs bg-white font-mono-num"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleAddSamplePiece}
+                          className="min-h-[40px] px-2.5 rounded-xl border border-emerald-300 bg-white hover:bg-emerald-50 text-emerald-900 text-[11px] font-semibold cursor-pointer whitespace-nowrap"
+                          title="Add another single-piece SKU to this shop's sample drop"
+                        >
+                          + Add Piece
+                        </button>
+                      </div>
+                    </div>
+
+                    {sampleItems.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {sampleItems.map((it, idx) => (
+                          <span
+                            key={`${it.productId}-${it.fragrance}`}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-emerald-200 text-[11px] font-medium text-emerald-950"
+                          >
+                            {it.productName} ({it.fragrance}) × {it.qtyPieces} pc{it.qtyPieces === 1 ? '' : 's'}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSampleItems((prev) => prev.filter((_, i) => i !== idx))
+                              }
+                              className="text-zinc-400 hover:text-red-600 cursor-pointer"
+                              aria-label="Remove sample piece"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    <input
+                      value={sampleNotes}
+                      onChange={(e) => setSampleNotes(e.target.value)}
+                      placeholder="Optional note (e.g. Left 2 zipper pcs for trial)"
+                      className="w-full min-h-[38px] border border-zinc-200 rounded-xl px-3 text-xs bg-white"
+                    />
+
+                    <button
+                      type="button"
+                      onClick={handleSubmitShopSample}
+                      disabled={sampleSubmitting || !selectedRepId || !activeAccount}
+                      className="w-full min-h-[44px] bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-semibold text-xs sm:text-sm rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                    >
+                      <Check className="w-4 h-4" />
+                      <span>
+                        {sampleSubmitting ? 'Locking GPS & Logging Sample...' : 'Sample provided'}
+                      </span>
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
           </div>
 
           {/* 3-Tier Auto-Locked Product Cart */}
@@ -1695,6 +1962,50 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
             </div>
           )}
         </div>
+
+        {/* Today's Shop Sample Drops */}
+        {(() => {
+          const visibleSamples = (data.shopSamples || []).filter((s) =>
+            s.sampleDate === data.dateIST &&
+            (isRepLocked
+              ? s.salesRepId === selectedRepId
+              : logRepFilter === 'All' || s.salesRepId === logRepFilter)
+          );
+          if (visibleSamples.length === 0) return null;
+          return (
+            <div className="pt-4 border-t border-zinc-100 space-y-2.5">
+              <h4 className="text-xs font-semibold text-zinc-700 uppercase tracking-wide">
+                Logged Shop Samples Today ({visibleSamples.length})
+              </h4>
+              <div className="divide-y divide-zinc-100">
+                {visibleSamples.map((s) => (
+                  <div
+                    key={s.id}
+                    className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono-num text-zinc-500">
+                          {formatTimeIST(s.createdAt)}
+                        </span>
+                        <span className="font-semibold text-zinc-900">{s.accountName}</span>
+                        <span className="text-zinc-500 capitalize">({s.accountZone})</span>
+                        {!isRepLocked && <span className="text-zinc-600">· {s.repName}</span>}
+                      </div>
+                      <p className="mt-0.5 text-zinc-600">
+                        {s.productName} ({s.fragrance})
+                        {s.notes ? ` · ${s.notes}` : ''}
+                      </p>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 font-mono-num font-semibold text-emerald-800 shrink-0">
+                      {s.qtyPieces} Single Pc{s.qtyPieces === 1 ? '' : 's'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
       </section>
 
       {inspectPhoto && (

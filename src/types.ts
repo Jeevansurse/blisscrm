@@ -157,6 +157,28 @@ export interface LeadSample {
   createdAt: string;
 }
 
+export interface ShopSample {
+  id: number;
+  sampleDate: string;
+  salesRepId: string;
+  repName: string;
+  accountId: string;
+  accountName: string;
+  accountZone: string;
+  accountType: CustomerTier;
+  accountPhone: string;
+  productId: number;
+  productName: string;
+  fragrance: string;
+  qtyPieces: number;
+  checkinLat: number | null;
+  checkinLng: number | null;
+  notes: string | null;
+  loggedBy: string | null;
+  loggedByName: string;
+  createdAt: string;
+}
+
 export interface CompetitorSurvey {
   id: number;
   zone: string;
@@ -247,6 +269,7 @@ export interface BootstrapPayload {
   deliveryOrders: OrderRecord[];
   leads: Lead[];
   leadSamples?: LeadSample[];
+  shopSamples?: ShopSample[];
   competitorSurveys: CompetitorSurvey[];
   dailyBeats: DailyBeat[];
   repLocations?: RepLocationPing[];

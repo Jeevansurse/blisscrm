@@ -52,4 +52,10 @@ assert_same(false, is_role_allowed(['role' => 'admin'], ['superadmin', 'marketin
 assert_same(false, is_role_allowed(['role' => 'owner'], ['superadmin', 'marketing_coordinator']), 'owner blocked from write routes');
 assert_same(false, is_role_allowed(['role' => 'production'], ['superadmin', 'marketing_coordinator']), 'factory supervisor blocked from product/team/shop data mgmt');
 
+// 7. Single-piece SKU sample eligibility
+assert_same(true, is_single_piece_sample_product(['product_name' => 'Zipper 115g', 'scheme_label' => '1 Outer = 24+4', 'is_active' => 1]), 'single piece zipper allowed');
+assert_same(false, is_single_piece_sample_product(['product_name' => 'MIX 20g OUTER', 'scheme_label' => 'Standard Outer', 'is_active' => 1]), 'outer pack excluded from single piece sampling');
+assert_same(false, is_single_piece_sample_product(['product_name' => 'Mixed 115 gm Zipper', 'scheme_label' => 'Standard Outer', 'is_active' => 1]), 'mixed outer excluded');
+assert_same(false, is_single_piece_sample_product(['product_name' => 'Latkan 20g (Regular)', 'scheme_label' => 'Standard', 'is_active' => 0]), 'inactive SKU excluded');
+
 echo "PHP_UNIT_TESTS_PASSED\n";

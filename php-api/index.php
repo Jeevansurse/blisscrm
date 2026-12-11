@@ -373,6 +373,38 @@ function compute_validated_order_items(PDO $pdo, array $items, string $tier): ar
     return [$validatedItems, $computedTotal];
 }
 
+function format_shop_sample_row(array $ss, array $accountMap, array $productMap, array $userMap): array
+{
+    $aid = (string)$ss['account_id'];
+    $pid = (int)$ss['product_id'];
+    $repId = (string)$ss['sales_rep_id'];
+    $acc = $accountMap[$aid] ?? null;
+    $prod = $productMap[$pid] ?? null;
+    $rep = $userMap[$repId] ?? null;
+    $logger = $ss['logged_by'] ? ($userMap[(string)$ss['logged_by']] ?? null) : null;
+    return [
+        'id' => (int)$ss['id'],
+        'sampleDate' => (string)$ss['sample_date'],
+        'salesRepId' => $repId,
+        'repName' => $rep ? (string)$rep['full_name'] : 'Field Rep',
+        'accountId' => $aid,
+        'accountName' => $acc ? (string)$acc['business_name'] : 'Unknown Shop',
+        'accountZone' => $acc ? (string)$acc['zone'] : '',
+        'accountType' => $acc ? (string)$acc['account_type'] : 'retailer',
+        'accountPhone' => $acc ? (string)$acc['phone'] : '',
+        'productId' => $pid,
+        'productName' => $prod ? (string)$prod['product_name'] : "SKU #$pid",
+        'fragrance' => (string)$ss['fragrance'],
+        'qtyPieces' => (int)$ss['qty_pieces'],
+        'checkinLat' => $ss['checkin_lat'] !== null ? (float)$ss['checkin_lat'] : null,
+        'checkinLng' => $ss['checkin_lng'] !== null ? (float)$ss['checkin_lng'] : null,
+        'notes' => $ss['notes'] !== null ? (string)$ss['notes'] : null,
+        'loggedBy' => $ss['logged_by'] !== null ? (string)$ss['logged_by'] : null,
+        'loggedByName' => $logger ? (string)$logger['full_name'] : ($rep ? (string)$rep['full_name'] : 'Team Member'),
+        'createdAt' => iso_ist((string)$ss['created_at']) ?? '',
+    ];
+}
+
 function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): array
 {
     $role = (string)$currentUser['role'];
@@ -533,9 +565,24 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
     foreach ($listedAccountsRows as $a) {
         $accountMap[(string)$a['id']] = $a;
     }
+    $shopSamplesRows = [];
+    if ($isAdminOrManager) {
+        $shopSamplesRows = $pdo->query('SELECT * FROM shop_samples ORDER BY sample_date DESC, id DESC LIMIT 400')->fetchAll();
+    } elseif ($isRep) {
+        $ssStmt = $pdo->prepare('SELECT * FROM shop_samples WHERE sales_rep_id = :uid AND sample_date = :d ORDER BY created_at DESC, id DESC');
+        $ssStmt->execute([':uid' => $userId, ':d' => $dateIST]);
+        $shopSamplesRows = $ssStmt->fetchAll();
+    }
+
     $missingOrderAccountIds = [];
     foreach ($allCombinedOrders as $o) {
         $aid = (string)$o['account_id'];
+        if (!isset($accountMap[$aid])) {
+            $missingOrderAccountIds[$aid] = true;
+        }
+    }
+    foreach ($shopSamplesRows as $ss) {
+        $aid = (string)$ss['account_id'];
         if (!isset($accountMap[$aid])) {
             $missingOrderAccountIds[$aid] = true;
         }
@@ -763,6 +810,11 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
         ];
     }, $leadSamplesRows);
 
+    $formattedShopSamples = array_map(
+        static fn(array $ss): array => format_shop_sample_row($ss, $accountMap, $productMap, $userMap),
+        $shopSamplesRows
+    );
+
     $formattedSurveys = array_map(static fn(array $s): array => [
         'id' => (int)$s['id'],
         'zone' => (string)$s['zone'],
@@ -857,6 +909,7 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
         'deliveryOrders' => $formattedDeliveryOrders,
         'leads' => $formattedLeads,
         'leadSamples' => $formattedLeadSamples,
+        'shopSamples' => $formattedShopSamples,
         'competitorSurveys' => $formattedSurveys,
         'dailyBeats' => $formattedBeats,
         'repLocations' => $formattedRepLocations,
@@ -2022,6 +2075,200 @@ try {
             'sample' => $selSample->fetch(),
             'lead' => $selLead->fetch(),
             'followupDate' => $followupDate,
+        ]);
+    }
+
+    // GET /api/shop-samples (Shop-by-shop single-piece samples for Chairman, Sales Manager, Coordinator & Rep)
+    if ($method === 'GET' && $route === '/shop-samples') {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin', 'owner', 'admin', 'marketing_coordinator', 'sales_manager', 'sales_rep']);
+
+        $where = [];
+        $params = [];
+        if ($user['role'] === 'sales_rep') {
+            $where[] = 'sales_rep_id = :uid';
+            $params[':uid'] = $user['id'];
+        }
+        $reqDate = trim((string)($_GET['date'] ?? ''));
+        $reqFrom = trim((string)($_GET['from'] ?? ''));
+        $reqTo = trim((string)($_GET['to'] ?? ''));
+        if ($reqDate !== '' && preg_match(DATE_RE, $reqDate)) {
+            $where[] = 'sample_date = :sdate';
+            $params[':sdate'] = $reqDate;
+        } else {
+            if ($reqFrom !== '' && preg_match(DATE_RE, $reqFrom)) {
+                $where[] = 'sample_date >= :dfrom';
+                $params[':dfrom'] = $reqFrom;
+            }
+            if ($reqTo !== '' && preg_match(DATE_RE, $reqTo)) {
+                $where[] = 'sample_date <= :dto';
+                $params[':dto'] = $reqTo;
+            }
+        }
+        $sql = 'SELECT * FROM shop_samples';
+        if (count($where) > 0) {
+            $sql .= ' WHERE ' . implode(' AND ', $where);
+        }
+        $sql .= ' ORDER BY sample_date DESC, id DESC LIMIT 1000';
+        $stmt = $pdo->prepare($sql);
+        $stmt->execute($params);
+        $rows = $stmt->fetchAll();
+
+        $userMap = [];
+        foreach ($pdo->query('SELECT * FROM users')->fetchAll() as $u) {
+            $userMap[(string)$u['id']] = $u;
+        }
+        $productMap = [];
+        foreach ($pdo->query('SELECT * FROM products')->fetchAll() as $p) {
+            $productMap[(int)$p['id']] = $p;
+        }
+        $accountMap = [];
+        $accIds = array_values(array_unique(array_map(static fn($r) => (string)$r['account_id'], $rows)));
+        if (count($accIds) > 0) {
+            $ph = implode(',', array_fill(0, count($accIds), '?'));
+            $accStmt = $pdo->prepare("SELECT * FROM accounts WHERE id IN ($ph)");
+            $accStmt->execute($accIds);
+            foreach ($accStmt->fetchAll() as $a) {
+                $accountMap[(string)$a['id']] = $a;
+            }
+        }
+        json_response(200, [
+            'shopSamples' => array_map(
+                static fn(array $ss): array => format_shop_sample_row($ss, $accountMap, $productMap, $userMap),
+                $rows
+            ),
+        ]);
+    }
+
+    // POST /api/shop-samples (Log shop-by-shop single-piece sample drops with live GPS; zero inventory impact)
+    if ($method === 'POST' && $route === '/shop-samples') {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'sales_manager', 'sales_rep']);
+
+        $body = read_json_body();
+        $accountId = (string)($body['accountId'] ?? '');
+        $requestedRepId = (string)($body['salesRepId'] ?? '');
+        $salesRepId = $user['role'] === 'sales_rep' ? (string)$user['id'] : ($requestedRepId ?: (string)$user['id']);
+        $rawDate = $body['sampleDate'] ?? null;
+        $sampleDate = (is_string($rawDate) && preg_match(DATE_RE, $rawDate)) ? $rawDate : today_ist();
+        $notes = isset($body['notes']) && is_string($body['notes']) ? substr(trim($body['notes']), 0, 500) : null;
+
+        if (!preg_match(UUID_RE, $accountId) || !preg_match(UUID_RE, $salesRepId)) {
+            json_response(400, ['error' => 'Valid shop/outlet and sales rep are required.']);
+        }
+        [$lat, $lng] = assert_valid_gps(
+            $body['lat'] ?? $body['checkinLat'] ?? null,
+            $body['lng'] ?? $body['checkinLng'] ?? null,
+            'Live GPS location is required to record Sample provided.'
+        );
+
+        $accStmt = $pdo->prepare('SELECT * FROM accounts WHERE id = :id LIMIT 1');
+        $accStmt->execute([':id' => $accountId]);
+        $accRow = $accStmt->fetch();
+        if (!$accRow) {
+            json_response(404, ['error' => 'Selected outlet was not found.']);
+        }
+
+        $repStmt = $pdo->prepare('SELECT * FROM users WHERE id = :id LIMIT 1');
+        $repStmt->execute([':id' => $salesRepId]);
+        $repRow = $repStmt->fetch();
+        if (!$repRow) {
+            json_response(404, ['error' => 'Selected sales rep was not found.']);
+        }
+
+        $rawItems = is_array($body['items'] ?? null) ? $body['items'] : [];
+        if (count($rawItems) === 0 && isset($body['productId'])) {
+            $rawItems = [[
+                'productId' => $body['productId'],
+                'fragrance' => $body['fragrance'] ?? 'Standard',
+                'qtyPieces' => $body['qtyPieces'] ?? 1,
+            ]];
+        }
+        if (count($rawItems) === 0) {
+            json_response(400, ['error' => 'Select at least one single-piece SKU for sample drop.']);
+        }
+
+        $prodRows = $pdo->query('SELECT * FROM products')->fetchAll();
+        $productMap = [];
+        foreach ($prodRows as $p) {
+            $productMap[(int)$p['id']] = $p;
+        }
+
+        $validated = [];
+        foreach ($rawItems as $rawItem) {
+            if (!is_array($rawItem)) {
+                continue;
+            }
+            $pid = (int)($rawItem['productId'] ?? 0);
+            if ($pid < 1 || !isset($productMap[$pid])) {
+                json_response(400, ['error' => 'Selected single-piece SKU was not found.']);
+            }
+            $prod = $productMap[$pid];
+            if (!is_single_piece_sample_product($prod)) {
+                json_response(400, ['error' => 'Only single-piece SKUs can be logged as samples (outer packs excluded).']);
+            }
+            $frags = json_decode((string)$prod['fragrances'], true);
+            $defaultFrag = is_array($frags) && isset($frags[0]) ? (string)$frags[0] : 'Standard';
+            $fragrance = trim((string)($rawItem['fragrance'] ?? '')) ?: $defaultFrag;
+            $qtyPieces = max(1, min(500, (int)($rawItem['qtyPieces'] ?? $rawItem['qty'] ?? 1)));
+            $validated[] = [
+                'product_id' => $pid,
+                'fragrance' => substr($fragrance, 0, 191),
+                'qty_pieces' => $qtyPieces,
+            ];
+        }
+        if (count($validated) === 0) {
+            json_response(400, ['error' => 'Select at least one valid single-piece SKU.']);
+        }
+
+        $createdIds = [];
+        $pdo->beginTransaction();
+        try {
+            $ins = $pdo->prepare(
+                'INSERT INTO shop_samples (sample_date, sales_rep_id, account_id, product_id, fragrance, qty_pieces, checkin_lat, checkin_lng, notes, logged_by)
+                 VALUES (:sdate, :rid, :aid, :pid, :frag, :qty, :lat, :lng, :notes, :uid)'
+            );
+            foreach ($validated as $item) {
+                $ins->execute([
+                    ':sdate' => $sampleDate,
+                    ':rid' => $salesRepId,
+                    ':aid' => $accountId,
+                    ':pid' => $item['product_id'],
+                    ':frag' => $item['fragrance'],
+                    ':qty' => $item['qty_pieces'],
+                    ':lat' => $lat,
+                    ':lng' => $lng,
+                    ':notes' => ($notes !== null && $notes !== '') ? $notes : null,
+                    ':uid' => $user['id'],
+                ]);
+                $createdIds[] = (int)$pdo->lastInsertId();
+            }
+            record_rep_location_pin(
+                $pdo,
+                $salesRepId,
+                $sampleDate,
+                $lat,
+                $lng,
+                null,
+                'sample',
+                'Sample provided: ' . (string)$accRow['business_name']
+            );
+            $pdo->commit();
+        } catch (Throwable $e) {
+            $pdo->rollBack();
+            throw $e;
+        }
+
+        $ph = implode(',', array_fill(0, count($createdIds), '?'));
+        $selStmt = $pdo->prepare("SELECT * FROM shop_samples WHERE id IN ($ph) ORDER BY id ASC");
+        $selStmt->execute($createdIds);
+        $accountMap = [$accountId => $accRow];
+        $userMap = [(string)$user['id'] => $user, $salesRepId => $repRow];
+        json_response(201, [
+            'shopSamples' => array_map(
+                static fn(array $ss): array => format_shop_sample_row($ss, $accountMap, $productMap, $userMap),
+                $selStmt->fetchAll()
+            ),
         ]);
     }
 

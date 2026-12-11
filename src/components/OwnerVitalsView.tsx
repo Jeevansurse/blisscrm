@@ -7,6 +7,7 @@ import {
   Copy,
   Download,
   Edit3,
+  FileSpreadsheet,
   MapPin,
   Send,
   X,
@@ -20,6 +21,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import type { Row, Sheet } from 'write-excel-file/browser';
 import { BootstrapPayload, UserRole } from '../types';
 import {
   buildEODWhatsAppReport,
@@ -48,6 +50,9 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
   const [copiedEOD, setCopiedEOD] = useState(false);
   const [inspectPhoto, setInspectPhoto] = useState<string | null>(null);
   const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
+  const [sampleDateFilter, setSampleDateFilter] = useState<'today' | 'all'>('today');
+  const [sampleRepFilter, setSampleRepFilter] = useState<string>('All');
+  const [exportingSamples, setExportingSamples] = useState(false);
   const [beatError, setBeatError] = useState<string | null>(null);
   const [beatNotice, setBeatNotice] = useState<string | null>(null);
   const [beatForm, setBeatForm] = useState(() => {
@@ -263,6 +268,154 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
     a.download = `bliss-crm-field-report-${data.dateIST}.csv`;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const allShopSamples = data.shopSamples || [];
+  const filteredShopSamples = useMemo(
+    () =>
+      allShopSamples.filter((s) => {
+        if (sampleDateFilter === 'today' && s.sampleDate !== data.dateIST) return false;
+        if (sampleRepFilter !== 'All' && s.salesRepId !== sampleRepFilter) return false;
+        return true;
+      }),
+    [allShopSamples, sampleDateFilter, sampleRepFilter, data.dateIST]
+  );
+
+  const repSampleSummary = useMemo(() => {
+    const map = new Map<string, { repId: string; repName: string; drops: number; totalPieces: number }>();
+    for (const s of filteredShopSamples) {
+      const cur = map.get(s.salesRepId) || {
+        repId: s.salesRepId,
+        repName: s.repName,
+        drops: 0,
+        totalPieces: 0,
+      };
+      cur.drops += 1;
+      cur.totalPieces += Number(s.qtyPieces || 0);
+      map.set(s.salesRepId, cur);
+    }
+    return Array.from(map.values()).sort((a, b) => b.totalPieces - a.totalPieces);
+  }, [filteredShopSamples]);
+
+  const buildSampleExportRows = () =>
+    filteredShopSamples.map((s) => ({
+      'Date (IST)': s.sampleDate,
+      'Time (IST)': formatTimeIST(s.createdAt),
+      'Sales Rep': s.repName,
+      'Shop / Outlet': s.accountName,
+      Zone: s.accountZone,
+      Tier: s.accountType,
+      Phone: s.accountPhone,
+      'Single-Piece SKU': s.productName,
+      Fragrance: s.fragrance,
+      'Qty (Single Pcs)': s.qtyPieces,
+      'GPS Lat': s.checkinLat ?? '',
+      'GPS Lng': s.checkinLng ?? '',
+      Notes: s.notes || '',
+    }));
+
+  const handleExportSamplesCSV = () => {
+    const rows = buildSampleExportRows();
+    const headers = rows.length
+      ? Object.keys(rows[0])
+      : [
+          'Date (IST)',
+          'Time (IST)',
+          'Sales Rep',
+          'Shop / Outlet',
+          'Zone',
+          'Tier',
+          'Phone',
+          'Single-Piece SKU',
+          'Fragrance',
+          'Qty (Single Pcs)',
+          'GPS Lat',
+          'GPS Lng',
+          'Notes',
+        ];
+    const csv = [
+      headers,
+      ...rows.map((r) => headers.map((h) => (r as Record<string, unknown>)[h] ?? '')),
+    ]
+      .map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','))
+      .join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `bliss-shop-samples-${sampleDateFilter === 'today' ? data.dateIST : 'all'}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExportSamplesXLSX = async () => {
+    if (exportingSamples) return;
+    setExportingSamples(true);
+    try {
+      const headerStyle = {
+        fontWeight: 'bold' as const,
+        backgroundColor: '#f4f4f5',
+        textColor: '#18181b',
+      };
+      const headers: Row = [
+        { value: 'Date (IST)', type: String, ...headerStyle },
+        { value: 'Time (IST)', type: String, ...headerStyle },
+        { value: 'Sales Rep', type: String, ...headerStyle },
+        { value: 'Shop / Outlet', type: String, ...headerStyle },
+        { value: 'Zone', type: String, ...headerStyle },
+        { value: 'Tier', type: String, ...headerStyle },
+        { value: 'Phone', type: String, ...headerStyle },
+        { value: 'Single-Piece SKU', type: String, ...headerStyle },
+        { value: 'Fragrance', type: String, ...headerStyle },
+        { value: 'Qty (Single Pcs)', type: String, ...headerStyle },
+        { value: 'GPS Lat', type: String, ...headerStyle },
+        { value: 'GPS Lng', type: String, ...headerStyle },
+        { value: 'Notes', type: String, ...headerStyle },
+      ];
+      const rows: Row[] = filteredShopSamples.map((s) => [
+        { value: s.sampleDate, type: String },
+        { value: formatTimeIST(s.createdAt), type: String },
+        { value: s.repName, type: String },
+        { value: s.accountName, type: String },
+        { value: s.accountZone, type: String },
+        { value: s.accountType.toUpperCase(), type: String },
+        { value: s.accountPhone, type: String },
+        { value: s.productName, type: String },
+        { value: s.fragrance, type: String },
+        { value: s.qtyPieces, type: Number },
+        { value: s.checkinLat !== null ? String(s.checkinLat) : '', type: String },
+        { value: s.checkinLng !== null ? String(s.checkinLng) : '', type: String },
+        { value: s.notes || '', type: String, wrap: true },
+      ]);
+      const sheets: Sheet<File>[] = [
+        {
+          sheet: 'Shop Samples',
+          data: [headers, ...rows],
+          stickyRowsCount: 1,
+          columns: [
+            { width: 13 },
+            { width: 12 },
+            { width: 20 },
+            { width: 28 },
+            { width: 18 },
+            { width: 13 },
+            { width: 15 },
+            { width: 24 },
+            { width: 18 },
+            { width: 15 },
+            { width: 13 },
+            { width: 13 },
+            { width: 30 },
+          ],
+        },
+      ];
+      const { default: writeXlsxFile } = await import('write-excel-file/browser');
+      await writeXlsxFile(sheets).toFile(
+        `bliss-shop-samples-${sampleDateFilter === 'today' ? data.dateIST : 'all'}.xlsx`
+      );
+    } finally {
+      setExportingSamples(false);
+    }
   };
 
   const handleAssignBeat = async (e: React.FormEvent) => {
@@ -899,6 +1052,151 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
                     </React.Fragment>
                   );
                 })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {/* Shop-by-Shop Single-Piece Sample Logs (Chairman & Sales Manager Visibility + Export) */}
+      <section className="bg-white border border-zinc-200 rounded-2xl p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="font-display text-base font-semibold text-zinc-900">
+              Shop Sample Logs — Single-Piece SKUs ({filteredShopSamples.length})
+            </h3>
+            <p className="text-xs text-zinc-500">
+              Shop-by-shop single-piece samples distributed by field reps (zero warehouse stock deduction)
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex p-1 bg-zinc-100 rounded-xl">
+              <button
+                type="button"
+                onClick={() => setSampleDateFilter('today')}
+                className={`px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
+                  sampleDateFilter === 'today' ? 'bg-white text-zinc-900 shadow-xs' : 'text-zinc-600'
+                }`}
+              >
+                Today ({data.dateIST})
+              </button>
+              <button
+                type="button"
+                onClick={() => setSampleDateFilter('all')}
+                className={`px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
+                  sampleDateFilter === 'all' ? 'bg-white text-zinc-900 shadow-xs' : 'text-zinc-600'
+                }`}
+              >
+                All ({allShopSamples.length})
+              </button>
+            </div>
+
+            <select
+              value={sampleRepFilter}
+              onChange={(e) => setSampleRepFilter(e.target.value)}
+              className="min-h-[34px] border border-zinc-200 rounded-xl px-2.5 text-xs bg-zinc-50 text-zinc-800"
+              aria-label="Filter samples by sales rep"
+            >
+              <option value="All">All Reps</option>
+              {salesReps.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.fullName}
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              onClick={handleExportSamplesCSV}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-zinc-200 text-xs font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export CSV
+            </button>
+            <button
+              type="button"
+              onClick={handleExportSamplesXLSX}
+              disabled={exportingSamples}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              {exportingSamples ? 'Exporting...' : 'Export Excel'}
+            </button>
+          </div>
+        </div>
+
+        {repSampleSummary.length > 0 && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {repSampleSummary.map((rep) => (
+              <div
+                key={rep.repId}
+                className="rounded-xl border border-emerald-200 bg-emerald-50/50 px-4 py-3 flex items-center justify-between gap-2"
+              >
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-zinc-900 truncate">{rep.repName}</p>
+                  <p className="text-[11px] text-zinc-500">
+                    {rep.drops} shop drop{rep.drops === 1 ? '' : 's'}
+                  </p>
+                </div>
+                <span className="font-mono-num text-sm font-bold text-emerald-800 shrink-0">
+                  {rep.totalPieces} pcs
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {filteredShopSamples.length === 0 ? (
+          <div className="py-8 text-center text-xs text-zinc-500 border border-dashed border-zinc-200 rounded-xl">
+            No shop-by-shop single-piece sample drops logged for this selection.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-zinc-200 text-zinc-500">
+                  <th className="py-2.5 pr-3 font-medium">Date &amp; Time (IST)</th>
+                  <th className="py-2.5 pr-3 font-medium">Sales Rep</th>
+                  <th className="py-2.5 pr-3 font-medium">Shop / Outlet</th>
+                  <th className="py-2.5 pr-3 font-medium">Single-Piece SKU</th>
+                  <th className="py-2.5 pr-3 font-medium text-right">Qty</th>
+                  <th className="py-2.5 pr-3 font-medium">GPS</th>
+                  <th className="py-2.5 font-medium">Notes</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-100">
+                {filteredShopSamples.map((s) => (
+                  <tr key={s.id} className="hover:bg-zinc-50/70">
+                    <td className="py-2.5 pr-3 font-mono-num text-zinc-600 whitespace-nowrap">
+                      {s.sampleDate} · {formatTimeIST(s.createdAt)}
+                    </td>
+                    <td className="py-2.5 pr-3 font-semibold text-zinc-900">{s.repName}</td>
+                    <td className="py-2.5 pr-3">
+                      <p className="font-medium text-zinc-800">{s.accountName}</p>
+                      <p className="text-[11px] text-zinc-500 capitalize">
+                        {s.accountZone} · {s.accountType}
+                      </p>
+                    </td>
+                    <td className="py-2.5 pr-3">
+                      <p className="font-medium text-zinc-800">{s.productName}</p>
+                      <p className="text-[11px] text-zinc-500">{s.fragrance}</p>
+                    </td>
+                    <td className="py-2.5 pr-3 text-right font-mono-num font-semibold text-emerald-800 whitespace-nowrap">
+                      {s.qtyPieces} pc{s.qtyPieces === 1 ? '' : 's'}
+                    </td>
+                    <td className="py-2.5 pr-3 font-mono-num text-zinc-600 whitespace-nowrap">
+                      {s.checkinLat !== null && s.checkinLng !== null ? (
+                        <span className="inline-flex items-center gap-1">
+                          <MapPin className="w-3 h-3 text-amber-700" />
+                          {s.checkinLat.toFixed(3)}, {s.checkinLng.toFixed(3)}
+                        </span>
+                      ) : (
+                        '—'
+                      )}
+                    </td>
+                    <td className="py-2.5 text-zinc-600">{s.notes || '—'}</td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>

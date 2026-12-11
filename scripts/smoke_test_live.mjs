@@ -38,12 +38,12 @@ async function main() {
   });
 
   // Unauthenticated GET guards
-  for (const guarded of ['/api/bootstrap', '/api/accounts', '/api/tracking/live']) {
+  for (const guarded of ['/api/bootstrap', '/api/accounts', '/api/tracking/live', '/api/shop-samples']) {
     await checkEndpoint(guarded, [401], null, 'GET');
   }
 
   // Unauthenticated POST guards
-  for (const guarded of ['/api/orders', '/api/accounts', '/api/leads/bulk', '/api/products', '/api/users']) {
+  for (const guarded of ['/api/orders', '/api/accounts', '/api/leads/bulk', '/api/products', '/api/users', '/api/shop-samples']) {
     await checkEndpoint(guarded, [401], null, 'POST');
   }
 

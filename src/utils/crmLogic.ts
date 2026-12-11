@@ -219,3 +219,21 @@ export function canRoleManageData(actualRole: UserRole, activeRole: UserRole): b
   if (actualRole === 'owner' || actualRole === 'admin') return false;
   return activeRole === 'superadmin' || activeRole === 'marketing_coordinator';
 }
+
+/**
+ * Filters active single-piece SKUs eligible for shop-by-shop sampling
+ * (excludes combo/outer-only SKUs like "MIX 20g OUTER" or "Mixed 115 gm Zipper").
+ */
+export function isSinglePieceSampleProduct(product: {
+  productName: string;
+  schemeLabel?: string | null;
+  isActive?: boolean;
+}): boolean {
+  if (product.isActive === false) return false;
+  const name = product.productName.trim().toLowerCase();
+  const scheme = (product.schemeLabel || '').trim().toLowerCase();
+  if (!name) return false;
+  if (scheme.includes('standard outer')) return false;
+  if (/\bouter\b/i.test(name) || name.startsWith('mixed ')) return false;
+  return true;
+}

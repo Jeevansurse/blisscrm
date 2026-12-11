@@ -96,3 +96,29 @@ function compute_order_item_rate(
     $isAltSelected = $hasAltOption && str_contains($app, '30+1');
     return $isAltSelected ? $baseRate + ($tier === 'distributor' ? 15.0 : 10.0) : $baseRate;
 }
+
+/**
+ * Returns true for individual single-piece SKUs eligible for shop-by-shop sampling
+ * (excludes outer-only / mixed combo packs such as MIX 20g OUTER).
+ */
+function is_single_piece_sample_product(array $product): bool
+{
+    if (isset($product['is_active']) && !(bool)$product['is_active']) {
+        return false;
+    }
+    if (isset($product['isActive']) && !(bool)$product['isActive']) {
+        return false;
+    }
+    $name = strtolower(trim((string)($product['product_name'] ?? $product['productName'] ?? '')));
+    $scheme = strtolower(trim((string)($product['scheme_label'] ?? $product['schemeLabel'] ?? '')));
+    if ($name === '') {
+        return false;
+    }
+    if (str_contains($scheme, 'standard outer')) {
+        return false;
+    }
+    if (preg_match('/\bouter\b/i', $name) === 1 || str_starts_with($name, 'mixed ')) {
+        return false;
+    }
+    return true;
+}

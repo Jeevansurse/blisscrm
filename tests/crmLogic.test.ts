@@ -6,6 +6,7 @@ import {
   canRoleSwitchPreview,
   haversineMeters,
   isGeoMismatch,
+  isSinglePieceSampleProduct,
   mapSpreadsheetRows,
   normalizeIndianPhone,
   parseCSVText,
@@ -112,5 +113,23 @@ describe('Bliss CRM Core Business Logic', () => {
     expect(receipt).toContain('Shree Ganesh Kirana');
     expect(receipt).toContain('₹400');
     expect(receipt.toLowerCase()).not.toContain('payment mode');
+  });
+
+  it('includes single-piece SKUs and excludes outer/mixed packs for shop sampling', () => {
+    expect(
+      isSinglePieceSampleProduct({ productName: 'Zipper 115g', schemeLabel: '1 Outer = 24+4', isActive: true })
+    ).toBe(true);
+    expect(
+      isSinglePieceSampleProduct({ productName: 'Latkan 20g (Regular)', schemeLabel: '1 Outer = 24+6 OR 30+1 (125g Zipper)', isActive: true })
+    ).toBe(true);
+    expect(
+      isSinglePieceSampleProduct({ productName: 'MIX 20g OUTER', schemeLabel: 'Standard Outer', isActive: true })
+    ).toBe(false);
+    expect(
+      isSinglePieceSampleProduct({ productName: 'Mixed 115 gm Zipper', schemeLabel: 'Standard Outer', isActive: true })
+    ).toBe(false);
+    expect(
+      isSinglePieceSampleProduct({ productName: 'Zipper 140g', schemeLabel: '1 Outer = 12+2', isActive: false })
+    ).toBe(false);
   });
 });
