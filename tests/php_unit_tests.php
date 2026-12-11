@@ -58,4 +58,21 @@ assert_same(false, is_single_piece_sample_product(['product_name' => 'MIX 20g OU
 assert_same(false, is_single_piece_sample_product(['product_name' => 'Mixed 115 gm Zipper', 'scheme_label' => 'Standard Outer', 'is_active' => 1]), 'mixed outer excluded');
 assert_same(false, is_single_piece_sample_product(['product_name' => 'Latkan 20g (Regular)', 'scheme_label' => 'Standard', 'is_active' => 0]), 'inactive SKU excluded');
 
+// 8. Accountant role & GST / Estimate invoice calculation
+assert_same(true, in_array('accountant', VALID_ROLES, true), 'accountant role registered');
+$gstInv = calculate_invoice_totals([
+    ['itemName' => 'Zipper 115g', 'fragrance' => 'Chandan', 'qty' => 10, 'rate' => 100, 'gstPct' => 5],
+], 100.0, 50.0, 'CGST_SGST');
+assert_same(1000.0, $gstInv['subtotal'], 'invoice subtotal');
+assert_same(950.0, $gstInv['taxableAmount'], 'taxable amount');
+assert_same(22.5, $gstInv['cgstAmount'], 'cgst half');
+assert_same(22.5, $gstInv['sgstAmount'], 'sgst half');
+assert_same(995.0, $gstInv['grandTotal'], 'grand total rounded');
+
+$estInv = calculate_invoice_totals([
+    ['itemName' => 'Latkan 20g', 'fragrance' => 'Rose', 'qty' => 2, 'rate' => 190, 'gstPct' => 5],
+], 0.0, 0.0, 'NONE');
+assert_same(0.0, $estInv['igstAmount'], 'non-gst tax 0');
+assert_same(380.0, $estInv['grandTotal'], 'non-gst total');
+
 echo "PHP_UNIT_TESTS_PASSED\n";

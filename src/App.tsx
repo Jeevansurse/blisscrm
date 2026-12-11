@@ -5,6 +5,7 @@ import {
   ClipboardList,
   Eye,
   Factory,
+  IndianRupee,
   KeyRound,
   LogOut,
   Package,
@@ -41,11 +42,29 @@ const ProductionAndPricingView = lazy(() =>
 const DeliveryView = lazy(() =>
   import('./components/DeliveryView').then((m) => ({ default: m.DeliveryView }))
 );
+const AccountingView = lazy(() =>
+  import('./components/AccountingView').then((m) => ({ default: m.AccountingView }))
+);
 
-type ModuleTab = 'field' | 'vitals' | 'leads' | 'inventory' | 'delivery' | 'production';
+type ModuleTab =
+  | 'field'
+  | 'vitals'
+  | 'leads'
+  | 'inventory'
+  | 'delivery'
+  | 'production'
+  | 'accounting';
 
 const OFFLINE_CACHE_KEY = 'bliss_crm_offline_cache_v1';
-const VALID_TABS: ModuleTab[] = ['field', 'vitals', 'leads', 'inventory', 'delivery', 'production'];
+const VALID_TABS: ModuleTab[] = [
+  'field',
+  'vitals',
+  'leads',
+  'inventory',
+  'delivery',
+  'production',
+  'accounting',
+];
 
 const ROLE_LABELS: Record<UserRole, string> = {
   superadmin: 'Super Admin',
@@ -56,6 +75,7 @@ const ROLE_LABELS: Record<UserRole, string> = {
   sales_rep: 'Field Sales Representative',
   production: 'Factory Supervisor',
   delivery: 'Delivery Person',
+  accountant: 'Accountant (Billing)',
 };
 
 const NAV_ITEMS: {
@@ -98,7 +118,14 @@ const NAV_ITEMS: {
     label: 'Delivery & Route Sheet',
     shortLabel: 'Delivery',
     icon: Truck,
-    roles: ['delivery', 'superadmin', 'admin', 'owner', 'marketing_coordinator', 'sales_manager'],
+    roles: ['delivery', 'accountant', 'superadmin', 'admin', 'owner', 'marketing_coordinator', 'sales_manager'],
+  },
+  {
+    id: 'accounting',
+    label: 'Billing & Accounts',
+    shortLabel: 'Accounts',
+    icon: IndianRupee,
+    roles: ['superadmin', 'accountant', 'admin', 'owner', 'marketing_coordinator', 'sales_manager'],
   },
   {
     id: 'production',
@@ -111,6 +138,7 @@ const NAV_ITEMS: {
 
 function getDefaultTabForRole(role: UserRole): ModuleTab {
   if (role === 'admin' || role === 'owner') return 'vitals';
+  if (role === 'accountant') return 'accounting';
   if (role === 'delivery') return 'delivery';
   if (role === 'production') return 'inventory';
   return 'field';
@@ -439,7 +467,7 @@ export default function App() {
   return (
     <div className="min-h-screen bg-[#F8F7F4] text-zinc-900 flex flex-col lg:flex-row">
       {/* Desktop Left Sidebar */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-white border-r border-zinc-200 z-30">
+      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-white border-r border-zinc-200 z-30 print:hidden">
         <div className="h-16 px-5 flex items-center gap-3 border-b border-zinc-100">
           <img
             src="/pwa-192x192.png"
@@ -557,11 +585,11 @@ export default function App() {
       </aside>
 
       {/* Main Content Wrapper */}
-      <div className="flex-1 lg:pl-64 flex flex-col min-h-screen">
+      <div className="flex-1 lg:pl-64 print:pl-0 flex flex-col min-h-screen">
         <OfflineBanner cachedAt={cachedAt} />
 
         {/* Compact Top Header */}
-        <header className="sticky top-0 z-20 bg-white/95 backdrop-blur-sm border-b border-zinc-200">
+        <header className="sticky top-0 z-20 bg-white/95 backdrop-blur-sm border-b border-zinc-200 print:hidden">
           <div className="h-14 lg:h-16 px-4 lg:px-8 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <img
@@ -771,9 +799,21 @@ export default function App() {
                   data={data}
                   activeRole={effectiveRole}
                   actualRole={actualRole}
-                  onUpdateDeliveryStatus={(orderId, dispatchStatus) =>
-                    authedCall(`/api/orders/${orderId}/dispatch`, 'PATCH', { dispatchStatus })
+                  onUpdateDeliveryStatus={(orderId, dispatchStatus, collection) =>
+                    authedCall(`/api/orders/${orderId}/dispatch`, 'PATCH', {
+                      dispatchStatus,
+                      ...collection,
+                    })
                   }
+                />
+              )}
+
+              {effectiveTab === 'accounting' && (
+                <AccountingView
+                  bootstrapData={data}
+                  activeRole={effectiveRole}
+                  actualRole={actualRole}
+                  getToken={getToken}
                 />
               )}
 
@@ -911,7 +951,7 @@ export default function App() {
       )}
 
       {/* Mobile Fixed Bottom Tab Bar */}
-      <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur-md border-t border-zinc-200 pb-safe">
+      <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur-md border-t border-zinc-200 pb-safe print:hidden">
         <div
           className="grid items-center h-14 px-1"
           style={{ gridTemplateColumns: `repeat(${visibleNav.length}, minmax(0, 1fr))` }}

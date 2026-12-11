@@ -12,6 +12,7 @@ import {
   Search,
   Table2,
   Truck,
+  X,
 } from 'lucide-react';
 import type { Row, Sheet } from 'write-excel-file/browser';
 import { BootstrapPayload, OrderRecord, UserRole } from '../types';
@@ -23,7 +24,12 @@ interface DeliveryViewProps {
   actualRole: UserRole;
   onUpdateDeliveryStatus: (
     orderId: string,
-    status: 'Dispatched' | 'Delivered'
+    status: 'Dispatched' | 'Delivered',
+    collection?: {
+      collectedAmount?: number;
+      collectedMode?: 'Cash' | 'UPI' | 'Cheque';
+      collectionNote?: string;
+    }
   ) => Promise<void>;
 }
 
@@ -44,6 +50,10 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
   const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
   const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [deliverModalOrder, setDeliverModalOrder] = useState<OrderRecord | null>(null);
+  const [collectedAmount, setCollectedAmount] = useState<string>('');
+  const [collectedMode, setCollectedMode] = useState<'Cash' | 'UPI' | 'Cheque'>('Cash');
+  const [collectionNote, setCollectionNote] = useState<string>('');
   const [exporting, setExporting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -160,20 +170,41 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
     return null;
   };
 
-  const handleStatusUpdate = async (order: OrderRecord, status: 'Dispatched' | 'Delivered') => {
+  const handleStatusUpdate = async (
+    order: OrderRecord,
+    status: 'Dispatched' | 'Delivered',
+    collection?: {
+      collectedAmount?: number;
+      collectedMode?: 'Cash' | 'UPI' | 'Cheque';
+      collectionNote?: string;
+    }
+  ) => {
     setBusyId(order.id);
     setNotice(null);
     setErrorMsg(null);
     try {
-      await onUpdateDeliveryStatus(order.id, status);
+      await onUpdateDeliveryStatus(order.id, status, collection);
       setNotice(
-        `Order for "${order.accountName}" marked as ${status}.`
+        collection?.collectedAmount && collection.collectedAmount > 0
+          ? `Order for "${order.accountName}" marked Delivered (${collection.collectedMode} ${formatINR(collection.collectedAmount)} logged for Accountant verification).`
+          : `Order for "${order.accountName}" marked as ${status}.`
       );
+      setDeliverModalOrder(null);
+      setCollectedAmount('');
+      setCollectedMode('Cash');
+      setCollectionNote('');
     } catch (err: any) {
       setErrorMsg(err?.message || 'Could not update delivery status.');
     } finally {
       setBusyId(null);
     }
+  };
+
+  const openDeliverPrompt = (order: OrderRecord) => {
+    setDeliverModalOrder(order);
+    setCollectedAmount('');
+    setCollectedMode('Cash');
+    setCollectionNote('');
   };
 
   const handleDownloadExcel = async (mode: 'shop' | 'address') => {
@@ -650,7 +681,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                                 <button
                                   type="button"
                                   disabled={busyId === o.id}
-                                  onClick={() => handleStatusUpdate(o, 'Delivered')}
+                                  onClick={() => openDeliverPrompt(o)}
                                   className="px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white font-semibold inline-flex items-center gap-1 cursor-pointer"
                                 >
                                   <CheckCircle2 className="w-3.5 h-3.5" />
@@ -801,7 +832,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                           <button
                             type="button"
                             disabled={busyId === o.id}
-                            onClick={() => handleStatusUpdate(o, 'Delivered')}
+                            onClick={() => openDeliverPrompt(o)}
                             className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-semibold inline-flex items-center gap-1 cursor-pointer"
                           >
                             <CheckCircle2 className="w-3.5 h-3.5" />
@@ -817,6 +848,112 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
           </div>
         )}
       </section>
+
+      {deliverModalOrder && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+          onClick={() => setDeliverModalOrder(null)}
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => {
+              e.preventDefault();
+              const amt = Math.max(0, Number(collectedAmount) || 0);
+              handleStatusUpdate(
+                deliverModalOrder,
+                'Delivered',
+                amt > 0
+                  ? {
+                      collectedAmount: amt,
+                      collectedMode,
+                      collectionNote: collectionNote.trim() || undefined,
+                    }
+                  : undefined
+              );
+            }}
+            className="w-full max-w-md bg-white rounded-2xl border border-zinc-200 p-5 space-y-4 shadow-xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="font-display text-base font-bold text-zinc-900">
+                  Confirm Delivery — {deliverModalOrder.accountName}
+                </h3>
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  Order Total: <strong className="font-mono-num">{formatINR(deliverModalOrder.totalAmount)}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeliverModalOrder(null)}
+                className="p-1.5 text-zinc-500 hover:bg-zinc-100 rounded-lg cursor-pointer"
+                aria-label="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="rounded-xl bg-zinc-50 border border-zinc-200 p-3.5 space-y-3 text-xs">
+              <p className="font-semibold text-zinc-800">
+                Payment Collected at Shop (Optional — leave blank if on Credit / Udhar)
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[11px] text-zinc-600 mb-1">
+                    Amount Collected (₹)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="1"
+                    value={collectedAmount}
+                    onChange={(e) => setCollectedAmount(e.target.value)}
+                    placeholder="0 (Credit / Udhar)"
+                    className="w-full min-h-[40px] border border-zinc-200 rounded-lg px-3 bg-white font-mono-num text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-zinc-600 mb-1">
+                    Collection Mode
+                  </label>
+                  <select
+                    value={collectedMode}
+                    onChange={(e) => setCollectedMode(e.target.value as 'Cash' | 'UPI' | 'Cheque')}
+                    className="w-full min-h-[40px] border border-zinc-200 rounded-lg px-2.5 bg-white text-xs"
+                  >
+                    <option value="Cash">Cash</option>
+                    <option value="UPI">UPI</option>
+                    <option value="Cheque">Cheque</option>
+                  </select>
+                </div>
+              </div>
+              <input
+                value={collectionNote}
+                onChange={(e) => setCollectionNote(e.target.value)}
+                placeholder="Receipt / UPI ref / note (optional)"
+                className="w-full min-h-[38px] border border-zinc-200 rounded-lg px-3 bg-white text-xs"
+              />
+            </div>
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setDeliverModalOrder(null)}
+                className="flex-1 min-h-[42px] rounded-xl border border-zinc-200 text-xs font-semibold text-zinc-700 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={busyId === deliverModalOrder.id}
+                className="flex-1 min-h-[42px] rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                {busyId === deliverModalOrder.id ? 'Saving...' : 'Confirm Delivered'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 };

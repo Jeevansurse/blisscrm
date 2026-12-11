@@ -46,13 +46,12 @@ try {
   }
 
   if ($IncludeApi) {
-    Write-Host "4b. Uploading php-api/helpers.php & php-api/index.php..." -ForegroundColor Cyan
-    scp -i $SshKeyPath -o IdentitiesOnly=yes -P $SshPort -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=5 `
-      (Join-Path $RepoRoot "php-api\helpers.php") "${SshHost}:${RemoteRoot}/api/helpers.php"
-    if ($LASTEXITCODE -ne 0) { throw "Failed to upload api/helpers.php." }
-    scp -i $SshKeyPath -o IdentitiesOnly=yes -P $SshPort -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=5 `
-      (Join-Path $RepoRoot "php-api\index.php") "${SshHost}:${RemoteRoot}/api/index.php"
-    if ($LASTEXITCODE -ne 0) { throw "Failed to upload api/index.php." }
+    Write-Host "4b. Uploading php-api/helpers.php, accounting_routes.php & index.php..." -ForegroundColor Cyan
+    foreach ($apiFile in @("helpers.php", "accounting_routes.php", "index.php")) {
+      scp -i $SshKeyPath -o IdentitiesOnly=yes -P $SshPort -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=5 `
+        (Join-Path $RepoRoot "php-api\$apiFile") "${SshHost}:${RemoteRoot}/api/$apiFile"
+      if ($LASTEXITCODE -ne 0) { throw "Failed to upload api/$apiFile." }
+    }
   }
 
   Write-Host "4c. Uploading frontend bundle..." -ForegroundColor Cyan
@@ -61,7 +60,7 @@ try {
   if ($LASTEXITCODE -ne 0) { throw "Failed to upload dist archive." }
 
   Write-Host "5. Extracting on server & fixing permissions..." -ForegroundColor Cyan
-  $remoteCmd = "rm -rf $RemoteRoot/assets $RemoteRoot/sw.js && tar -xzf ~/bliss_dist_deploy.tar.gz -C $RemoteRoot/ && rm -f ~/bliss_dist_deploy.tar.gz && chmod 755 $RemoteRoot/assets && chmod 644 $RemoteRoot/assets/* && php -l $RemoteRoot/api/helpers.php && php -l $RemoteRoot/api/index.php"
+  $remoteCmd = "rm -rf $RemoteRoot/assets $RemoteRoot/sw.js && tar -xzf ~/bliss_dist_deploy.tar.gz -C $RemoteRoot/ && rm -f ~/bliss_dist_deploy.tar.gz && chmod 755 $RemoteRoot/assets && chmod 644 $RemoteRoot/assets/* && php -l $RemoteRoot/api/helpers.php && php -l $RemoteRoot/api/accounting_routes.php && php -l $RemoteRoot/api/index.php"
   ssh -i $SshKeyPath -o IdentitiesOnly=yes -p $SshPort -o BatchMode=yes -o ConnectTimeout=10 $SshHost $remoteCmd
   if ($LASTEXITCODE -ne 0) { throw "Remote extraction/check failed." }
 

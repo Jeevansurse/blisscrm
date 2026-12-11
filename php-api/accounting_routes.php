@@ -1,0 +1,605 @@
+<?php
+/**
+ * Accounting & Billing routes for Bliss Premium Agarbatti CRM.
+ * Role access: superadmin, accountant (full write) | owner, admin, sales_manager, marketing_coordinator (read-only).
+ * Completely blocked for sales_rep, production, and delivery.
+ */
+declare(strict_types=1);
+
+function ensure_billing_settings(PDO $pdo): array
+{
+    $pdo->exec("INSERT IGNORE INTO billing_settings (id, company_name) VALUES (1, 'AI Enterprises — Bliss Premium Agarbatti')");
+    $row = $pdo->query('SELECT * FROM billing_settings WHERE id = 1 LIMIT 1')->fetch();
+    return $row ?: [];
+}
+
+function format_billing_settings(array $s): array
+{
+    return [
+        'companyName' => (string)($s['company_name'] ?? 'AI Enterprises — Bliss Premium Agarbatti'),
+        'gstin' => $s['gstin'] !== null ? (string)$s['gstin'] : '',
+        'address' => $s['address'] !== null ? (string)$s['address'] : '',
+        'phone' => $s['phone'] !== null ? (string)$s['phone'] : '',
+        'stateName' => (string)($s['state_name'] ?? 'Maharashtra'),
+        'bankName' => $s['bank_name'] !== null ? (string)$s['bank_name'] : '',
+        'accountNumber' => $s['account_number'] !== null ? (string)$s['account_number'] : '',
+        'ifscCode' => $s['ifsc_code'] !== null ? (string)$s['ifsc_code'] : '',
+        'upiId' => $s['upi_id'] !== null ? (string)$s['upi_id'] : '',
+        'invoicePrefix' => (string)($s['invoice_prefix'] ?? 'INV-'),
+        'estimatePrefix' => (string)($s['estimate_prefix'] ?? 'EST-'),
+        'challanPrefix' => (string)($s['challan_prefix'] ?? 'DC-'),
+        'defaultHsn' => (string)($s['default_hsn'] ?? '33074100'),
+        'defaultGstPct' => (float)($s['default_gst_pct'] ?? 5.0),
+        'nextInvoiceSeq' => (int)($s['next_invoice_seq'] ?? 1),
+        'nextEstimateSeq' => (int)($s['next_estimate_seq'] ?? 1),
+        'nextChallanSeq' => (int)($s['next_challan_seq'] ?? 1),
+    ];
+}
+
+function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
+{
+    if (!str_starts_with($route, '/accounting')) {
+        return false;
+    }
+
+    // GET /api/accounting/overview (lazy-loaded only when Management/Accountant opens Billing tab)
+    if ($method === 'GET' && $route === '/accounting/overview') {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin', 'accountant', 'owner', 'admin', 'sales_manager', 'marketing_coordinator']);
+
+        $today = today_ist();
+        $settings = format_billing_settings(ensure_billing_settings($pdo));
+
+        $userMap = [];
+        foreach ($pdo->query('SELECT id, full_name FROM users')->fetchAll() as $u) {
+            $userMap[(string)$u['id']] = (string)$u['full_name'];
+        }
+
+        $accRows = $pdo->query('SELECT * FROM accounts ORDER BY business_name ASC')->fetchAll();
+        $accMap = [];
+        foreach ($accRows as $a) {
+            $accMap[(string)$a['id']] = $a;
+        }
+
+        $invRows = $pdo->query('SELECT * FROM invoices ORDER BY doc_date DESC, created_at DESC, id DESC LIMIT 300')->fetchAll();
+        $invIds = array_map(static fn($r) => (string)$r['id'], $invRows);
+        $itemsByInv = [];
+        if (count($invIds) > 0) {
+            $ph = implode(',', array_fill(0, count($invIds), '?'));
+            $itStmt = $pdo->prepare("SELECT * FROM invoice_items WHERE invoice_id IN ($ph) ORDER BY id ASC");
+            $itStmt->execute($invIds);
+            foreach ($itStmt->fetchAll() as $it) {
+                $itemsByInv[(string)$it['invoice_id']][] = [
+                    'id' => (int)$it['id'],
+                    'invoiceId' => (string)$it['invoice_id'],
+                    'productId' => $it['product_id'] !== null ? (int)$it['product_id'] : null,
+                    'itemName' => (string)$it['item_name'],
+                    'hsnCode' => (string)$it['hsn_code'],
+                    'fragrance' => (string)$it['fragrance'],
+                    'qty' => (int)$it['qty'],
+                    'unitLabel' => (string)$it['unit_label'],
+                    'rate' => (float)$it['rate'],
+                    'schemeApplied' => $it['scheme_applied'] !== null ? (string)$it['scheme_applied'] : null,
+                    'gstPct' => (float)$it['gst_pct'],
+                    'taxableValue' => (float)$it['taxable_value'],
+                    'taxAmount' => (float)$it['tax_amount'],
+                    'lineTotal' => (float)$it['line_total'],
+                ];
+            }
+        }
+
+        $linkedOrderIds = [];
+        $formattedInvoices = [];
+        foreach ($invRows as $inv) {
+            $id = (string)$inv['id'];
+            if ($inv['order_id'] !== null && (string)$inv['status'] !== 'Cancelled' && (string)$inv['doc_type'] === 'TAX_INVOICE') {
+                $linkedOrderIds[(string)$inv['order_id']] = true;
+            }
+            $formattedInvoices[] = [
+                'id' => $id,
+                'docType' => (string)$inv['doc_type'],
+                'docNumber' => (string)$inv['doc_number'],
+                'docDate' => (string)$inv['doc_date'],
+                'dueDate' => $inv['due_date'] !== null ? (string)$inv['due_date'] : null,
+                'orderId' => $inv['order_id'] !== null ? (string)$inv['order_id'] : null,
+                'accountId' => (string)$inv['account_id'],
+                'partyName' => (string)$inv['party_name'],
+                'partyGstin' => $inv['party_gstin'] !== null ? (string)$inv['party_gstin'] : '',
+                'partyPhone' => (string)$inv['party_phone'],
+                'partyAddress' => $inv['party_address'] !== null ? (string)$inv['party_address'] : '',
+                'partyZone' => (string)$inv['party_zone'],
+                'partyTier' => (string)$inv['party_tier'],
+                'taxMode' => (string)$inv['tax_mode'],
+                'subtotal' => (float)$inv['subtotal'],
+                'discountAmount' => (float)$inv['discount_amount'],
+                'freightCharge' => (float)$inv['freight_charge'],
+                'taxableAmount' => (float)$inv['taxable_amount'],
+                'cgstAmount' => (float)$inv['cgst_amount'],
+                'sgstAmount' => (float)$inv['sgst_amount'],
+                'igstAmount' => (float)$inv['igst_amount'],
+                'roundOff' => (float)$inv['round_off'],
+                'grandTotal' => (float)$inv['grand_total'],
+                'status' => (string)$inv['status'],
+                'notes' => $inv['notes'] !== null ? (string)$inv['notes'] : null,
+                'createdByName' => $inv['created_by'] ? ($userMap[(string)$inv['created_by']] ?? 'Accounts') : 'Accounts',
+                'createdAt' => iso_ist((string)$inv['created_at']) ?? '',
+                'items' => $itemsByInv[$id] ?? [],
+            ];
+        }
+
+        $payRows = $pdo->query('SELECT * FROM party_payments ORDER BY payment_date DESC, id DESC LIMIT 400')->fetchAll();
+        $formattedPayments = array_map(static function (array $p) use ($accMap, $userMap): array {
+            $aid = (string)$p['account_id'];
+            $acc = $accMap[$aid] ?? null;
+            return [
+                'id' => (int)$p['id'],
+                'paymentDate' => (string)$p['payment_date'],
+                'accountId' => $aid,
+                'partyName' => $acc ? (string)$acc['business_name'] : 'Unknown Shop',
+                'partyZone' => $acc ? (string)$acc['zone'] : '',
+                'invoiceId' => $p['invoice_id'] !== null ? (string)$p['invoice_id'] : null,
+                'orderId' => $p['order_id'] !== null ? (string)$p['order_id'] : null,
+                'entryType' => (string)$p['entry_type'],
+                'paymentMode' => (string)$p['payment_mode'],
+                'amount' => (float)$p['amount'],
+                'referenceNo' => $p['reference_no'] !== null ? (string)$p['reference_no'] : null,
+                'notes' => $p['notes'] !== null ? (string)$p['notes'] : null,
+                'verificationStatus' => (string)$p['verification_status'],
+                'collectedByName' => $p['collected_by'] ? ($userMap[(string)$p['collected_by']] ?? 'Staff') : 'Accounts',
+                'verifiedByName' => $p['verified_by'] ? ($userMap[(string)$p['verified_by']] ?? null) : null,
+                'createdAt' => iso_ist((string)$p['created_at']) ?? '',
+            ];
+        }, $payRows);
+
+        // Full SQL aggregation per account so ledger totals never truncate at 300 rows
+        $invAggStmt = $pdo->query(
+            "SELECT account_id,
+                    SUM(CASE WHEN doc_type = 'TAX_INVOICE' AND status != 'Cancelled' THEN grand_total ELSE 0 END) AS tax_invoiced,
+                    MIN(CASE WHEN doc_type = 'TAX_INVOICE' AND status != 'Cancelled' THEN due_date ELSE NULL END) AS earliest_due,
+                    MAX(CASE WHEN doc_type = 'TAX_INVOICE' AND status != 'Cancelled' THEN doc_date ELSE NULL END) AS last_invoice_date
+             FROM invoices
+             GROUP BY account_id"
+        );
+        $invAgg = [];
+        foreach ($invAggStmt->fetchAll() as $r) {
+            $invAgg[(string)$r['account_id']] = $r;
+        }
+
+        $payAggStmt = $pdo->query(
+            "SELECT account_id,
+                    SUM(CASE WHEN entry_type = 'OPENING_DUE' AND verification_status = 'Verified' THEN amount ELSE 0 END) AS opening_due,
+                    SUM(CASE WHEN entry_type = 'PAYMENT' AND verification_status = 'Verified' THEN amount ELSE 0 END) AS paid_verified,
+                    SUM(CASE WHEN entry_type = 'PAYMENT' AND verification_status = 'Pending Verification' THEN amount ELSE 0 END) AS pending_verif,
+                    SUM(CASE WHEN entry_type = 'CREDIT_NOTE' AND verification_status = 'Verified' THEN amount ELSE 0 END) AS credit_notes
+             FROM party_payments
+             GROUP BY account_id"
+        );
+        $payAgg = [];
+        foreach ($payAggStmt->fetchAll() as $r) {
+            $payAgg[(string)$r['account_id']] = $r;
+        }
+
+        $partyLedgers = [];
+        foreach ($accRows as $a) {
+            $aid = (string)$a['id'];
+            $ia = $invAgg[$aid] ?? null;
+            $pa = $payAgg[$aid] ?? null;
+            $taxInvoiced = $ia ? round((float)$ia['tax_invoiced'], 2) : 0.0;
+            $openingDue = $pa ? round((float)$pa['opening_due'], 2) : 0.0;
+            $paidVerified = $pa ? round((float)$pa['paid_verified'], 2) : 0.0;
+            $pendingVerif = $pa ? round((float)$pa['pending_verif'], 2) : 0.0;
+            $creditNotes = $pa ? round((float)$pa['credit_notes'], 2) : 0.0;
+            $balanceDue = round($taxInvoiced + $openingDue - $paidVerified - $creditNotes, 2);
+            $earliestDue = $ia && $ia['earliest_due'] !== null ? (string)$ia['earliest_due'] : null;
+            $creditLimit = isset($a['credit_limit']) && $a['credit_limit'] !== null ? (float)$a['credit_limit'] : null;
+            $creditDays = isset($a['credit_days']) ? (int)$a['credit_days'] : 15;
+            $isOverdue = $balanceDue > 0.01 && $earliestDue !== null && $earliestDue < $today;
+            $overCreditLimit = $creditLimit !== null && $balanceDue > $creditLimit;
+
+            $partyLedgers[] = [
+                'accountId' => $aid,
+                'businessName' => (string)$a['business_name'],
+                'phone' => (string)$a['phone'],
+                'zone' => (string)$a['zone'],
+                'accountType' => (string)$a['account_type'],
+                'gstin' => isset($a['gstin']) && $a['gstin'] !== null ? (string)$a['gstin'] : '',
+                'creditLimit' => $creditLimit,
+                'creditDays' => $creditDays,
+                'taxInvoiced' => $taxInvoiced,
+                'openingDue' => $openingDue,
+                'paidVerified' => $paidVerified,
+                'pendingVerification' => $pendingVerif,
+                'creditNotes' => $creditNotes,
+                'balanceDue' => $balanceDue,
+                'lastInvoiceDate' => $ia && $ia['last_invoice_date'] !== null ? (string)$ia['last_invoice_date'] : null,
+                'isOverdue' => $isOverdue,
+                'overCreditLimit' => $overCreditLimit,
+            ];
+        }
+
+        // Booked orders ready to convert into Estimate / Tax Invoice / Delivery Challan
+        $ordRows = $pdo->query(
+            "SELECT * FROM orders
+             WHERE visit_outcome = 'Order Booked' AND dispatch_status != 'Cancelled'
+             ORDER BY order_date DESC, created_at DESC
+             LIMIT 120"
+        )->fetchAll();
+        $ordIds = array_map(static fn($o) => (string)$o['id'], $ordRows);
+        $ordItemsByOrder = [];
+        if (count($ordIds) > 0) {
+            $ph = implode(',', array_fill(0, count($ordIds), '?'));
+            $oiStmt = $pdo->prepare("SELECT oi.*, p.product_name FROM order_items oi LEFT JOIN products p ON p.id = oi.product_id WHERE oi.order_id IN ($ph) ORDER BY oi.id ASC");
+            $oiStmt->execute($ordIds);
+            foreach ($oiStmt->fetchAll() as $oi) {
+                $ordItemsByOrder[(string)$oi['order_id']][] = [
+                    'productId' => (int)$oi['product_id'],
+                    'productName' => (string)($oi['product_name'] ?: ('SKU #' . $oi['product_id'])),
+                    'fragrance' => (string)$oi['fragrance'],
+                    'qtyOuters' => (int)$oi['qty_outers'],
+                    'appliedRate' => (float)$oi['applied_rate'],
+                    'schemeApplied' => $oi['scheme_applied'] !== null ? (string)$oi['scheme_applied'] : null,
+                    'lineTotal' => (float)$oi['line_total'],
+                ];
+            }
+        }
+        $billableOrders = [];
+        foreach ($ordRows as $o) {
+            $oid = (string)$o['id'];
+            $aid = (string)$o['account_id'];
+            $acc = $accMap[$aid] ?? null;
+            $billableOrders[] = [
+                'orderId' => $oid,
+                'orderDate' => (string)$o['order_date'],
+                'accountId' => $aid,
+                'accountName' => $acc ? (string)$acc['business_name'] : 'Unknown Shop',
+                'accountZone' => $acc ? (string)$acc['zone'] : '',
+                'accountType' => $acc ? (string)$acc['account_type'] : 'retailer',
+                'repName' => $userMap[(string)$o['sales_rep_id']] ?? 'Field Rep',
+                'dispatchStatus' => (string)$o['dispatch_status'],
+                'totalAmount' => (float)$o['total_amount'],
+                'hasTaxInvoice' => isset($linkedOrderIds[$oid]),
+                'items' => $ordItemsByOrder[$oid] ?? [],
+            ];
+        }
+
+        json_response(200, [
+            'dateIST' => $today,
+            'settings' => $settings,
+            'invoices' => $formattedInvoices,
+            'payments' => $formattedPayments,
+            'partyLedgers' => $partyLedgers,
+            'billableOrders' => $billableOrders,
+        ]);
+    }
+
+    // PATCH /api/accounting/settings (Super Admin / Accountant updates Company GSTIN, Bank/UPI, Prefixes)
+    if ($method === 'PATCH' && $route === '/accounting/settings') {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin', 'accountant']);
+        ensure_billing_settings($pdo);
+
+        $body = read_json_body();
+        $companyName = trim((string)($body['companyName'] ?? '')) ?: 'AI Enterprises — Bliss Premium Agarbatti';
+        $gstin = trim((string)($body['gstin'] ?? ''));
+        $address = trim((string)($body['address'] ?? ''));
+        $phone = trim((string)($body['phone'] ?? ''));
+        $stateName = trim((string)($body['stateName'] ?? 'Maharashtra')) ?: 'Maharashtra';
+        $bankName = trim((string)($body['bankName'] ?? ''));
+        $accountNumber = trim((string)($body['accountNumber'] ?? ''));
+        $ifscCode = trim((string)($body['ifscCode'] ?? ''));
+        $upiId = trim((string)($body['upiId'] ?? ''));
+        $invPrefix = trim((string)($body['invoicePrefix'] ?? 'INV-')) ?: 'INV-';
+        $estPrefix = trim((string)($body['estimatePrefix'] ?? 'EST-')) ?: 'EST-';
+        $dcPrefix = trim((string)($body['challanPrefix'] ?? 'DC-')) ?: 'DC-';
+        $defaultHsn = trim((string)($body['defaultHsn'] ?? '33074100')) ?: '33074100';
+        $defaultGstPct = max(0.0, min(28.0, (float)($body['defaultGstPct'] ?? 5.0)));
+
+        $upd = $pdo->prepare(
+            'UPDATE billing_settings
+             SET company_name = :cname, gstin = :gstin, address = :addr, phone = :phone, state_name = :state,
+                 bank_name = :bname, account_number = :accno, ifsc_code = :ifsc, upi_id = :upi,
+                 invoice_prefix = :ipref, estimate_prefix = :epref, challan_prefix = :dpref,
+                 default_hsn = :hsn, default_gst_pct = :gstpct
+             WHERE id = 1'
+        );
+        $upd->execute([
+            ':cname' => substr($companyName, 0, 191),
+            ':gstin' => $gstin !== '' ? strtoupper(substr($gstin, 0, 32)) : null,
+            ':addr' => $address !== '' ? $address : null,
+            ':phone' => $phone !== '' ? substr($phone, 0, 64) : null,
+            ':state' => substr($stateName, 0, 64),
+            ':bname' => $bankName !== '' ? substr($bankName, 0, 120) : null,
+            ':accno' => $accountNumber !== '' ? substr($accountNumber, 0, 64) : null,
+            ':ifsc' => $ifscCode !== '' ? strtoupper(substr($ifscCode, 0, 32)) : null,
+            ':upi' => $upiId !== '' ? substr($upiId, 0, 120) : null,
+            ':ipref' => substr($invPrefix, 0, 24),
+            ':epref' => substr($estPrefix, 0, 24),
+            ':dpref' => substr($dcPrefix, 0, 24),
+            ':hsn' => substr($defaultHsn, 0, 32),
+            ':gstpct' => number_format($defaultGstPct, 2, '.', ''),
+        ]);
+        json_response(200, ['settings' => format_billing_settings(ensure_billing_settings($pdo))]);
+    }
+
+    // POST /api/accounting/invoices (Create Tax Invoice, Estimate, or Delivery Challan)
+    if ($method === 'POST' && $route === '/accounting/invoices') {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin', 'accountant']);
+        ensure_billing_settings($pdo);
+
+        $body = read_json_body();
+        $docType = (string)($body['docType'] ?? 'TAX_INVOICE');
+        if (!in_array($docType, VALID_DOC_TYPES, true)) {
+            json_response(400, ['error' => 'Invalid document type.']);
+        }
+        $taxMode = (string)($body['taxMode'] ?? ($docType === 'TAX_INVOICE' ? 'CGST_SGST' : 'NONE'));
+        if (!in_array($taxMode, VALID_TAX_MODES, true)) {
+            json_response(400, ['error' => 'Invalid tax mode.']);
+        }
+        $accountId = (string)($body['accountId'] ?? '');
+        $orderId = isset($body['orderId']) && is_string($body['orderId']) && preg_match(UUID_RE, $body['orderId'])
+            ? $body['orderId']
+            : null;
+        $convertEstId = isset($body['convertFromEstimateId']) && is_string($body['convertFromEstimateId']) && preg_match(UUID_RE, $body['convertFromEstimateId'])
+            ? $body['convertFromEstimateId']
+            : null;
+        if (!preg_match(UUID_RE, $accountId)) {
+            json_response(400, ['error' => 'Valid customer/outlet account is required.']);
+        }
+
+        $accStmt = $pdo->prepare('SELECT * FROM accounts WHERE id = :id LIMIT 1');
+        $accStmt->execute([':id' => $accountId]);
+        $acc = $accStmt->fetch();
+        if (!$acc) {
+            json_response(404, ['error' => 'Customer account not found.']);
+        }
+
+        $rawItems = is_array($body['items'] ?? null) ? $body['items'] : [];
+        if (count($rawItems) === 0 && $orderId !== null) {
+            $oiStmt = $pdo->prepare(
+                'SELECT oi.*, p.product_name FROM order_items oi LEFT JOIN products p ON p.id = oi.product_id WHERE oi.order_id = :oid ORDER BY oi.id ASC'
+            );
+            $oiStmt->execute([':oid' => $orderId]);
+            $settingsNow = ensure_billing_settings($pdo);
+            $defHsn = (string)($settingsNow['default_hsn'] ?? '33074100');
+            $defGst = $taxMode === 'NONE' ? 0.0 : (float)($settingsNow['default_gst_pct'] ?? 5.0);
+            foreach ($oiStmt->fetchAll() as $oi) {
+                $rawItems[] = [
+                    'productId' => (int)$oi['product_id'],
+                    'itemName' => (string)($oi['product_name'] ?: ('SKU #' . $oi['product_id'])),
+                    'hsnCode' => $defHsn,
+                    'fragrance' => (string)$oi['fragrance'],
+                    'qty' => (int)$oi['qty_outers'],
+                    'unitLabel' => 'Outer',
+                    'rate' => (float)$oi['applied_rate'],
+                    'schemeApplied' => $oi['scheme_applied'],
+                    'gstPct' => $defGst,
+                ];
+            }
+        }
+        if (count($rawItems) === 0) {
+            json_response(400, ['error' => 'Add at least one line item before saving document.']);
+        }
+
+        $discountAmount = max(0.0, (float)($body['discountAmount'] ?? 0));
+        $freightCharge = max(0.0, (float)($body['freightCharge'] ?? 0));
+        $totals = calculate_invoice_totals($rawItems, $discountAmount, $freightCharge, $taxMode);
+
+        $rawDate = $body['docDate'] ?? null;
+        $docDate = (is_string($rawDate) && preg_match(DATE_RE, $rawDate)) ? $rawDate : today_ist();
+        $creditDays = max(0, (int)($acc['credit_days'] ?? 15));
+        $rawDue = $body['dueDate'] ?? null;
+        $istTz = new DateTimeZone('Asia/Kolkata');
+        $dueDate = (is_string($rawDue) && preg_match(DATE_RE, $rawDue))
+            ? $rawDue
+            : (DateTimeImmutable::createFromFormat('Y-m-d', $docDate, $istTz) ?: new DateTimeImmutable('today', $istTz))
+                ->modify("+{$creditDays} days")
+                ->format('Y-m-d');
+        $notes = isset($body['notes']) && is_string($body['notes']) ? substr(trim($body['notes']), 0, 1000) : null;
+
+        $invId = uuidv4();
+        $pdo->beginTransaction();
+        try {
+            $setStmt = $pdo->query('SELECT * FROM billing_settings WHERE id = 1 FOR UPDATE');
+            $setRow = $setStmt->fetch();
+            if ($docType === 'ESTIMATE') {
+                $prefix = (string)($setRow['estimate_prefix'] ?? 'EST-');
+                $seq = (int)($setRow['next_estimate_seq'] ?? 1);
+                $seqCol = 'next_estimate_seq';
+            } elseif ($docType === 'CHALLAN') {
+                $prefix = (string)($setRow['challan_prefix'] ?? 'DC-');
+                $seq = (int)($setRow['next_challan_seq'] ?? 1);
+                $seqCol = 'next_challan_seq';
+            } else {
+                $prefix = (string)($setRow['invoice_prefix'] ?? 'INV-');
+                $seq = (int)($setRow['next_invoice_seq'] ?? 1);
+                $seqCol = 'next_invoice_seq';
+            }
+            $docNumber = $prefix . str_pad((string)$seq, 4, '0', STR_PAD_LEFT);
+            $pdo->prepare("UPDATE billing_settings SET {$seqCol} = :nextSeq WHERE id = 1")
+                ->execute([':nextSeq' => $seq + 1]);
+
+            $insInv = $pdo->prepare(
+                'INSERT INTO invoices
+                 (id, doc_type, doc_number, doc_date, due_date, order_id, account_id, party_name, party_gstin, party_phone, party_address, party_zone, party_tier, tax_mode, subtotal, discount_amount, freight_charge, taxable_amount, cgst_amount, sgst_amount, igst_amount, round_off, grand_total, status, notes, created_by)
+                 VALUES
+                 (:id, :dtype, :dnum, :ddate, :due, :oid, :aid, :pname, :pgstin, :pphone, :paddr, :pzone, :ptier, :tmode, :sub, :disc, :frt, :taxable, :cgst, :sgst, :igst, :rnd, :grand, "Issued", :notes, :uid)'
+            );
+            $insInv->execute([
+                ':id' => $invId,
+                ':dtype' => $docType,
+                ':dnum' => $docNumber,
+                ':ddate' => $docDate,
+                ':due' => $docType === 'TAX_INVOICE' ? $dueDate : null,
+                ':oid' => $orderId,
+                ':aid' => $accountId,
+                ':pname' => (string)$acc['business_name'],
+                ':pgstin' => isset($acc['gstin']) && $acc['gstin'] !== null ? (string)$acc['gstin'] : null,
+                ':pphone' => (string)$acc['phone'],
+                ':paddr' => $acc['address'] !== null ? (string)$acc['address'] : null,
+                ':pzone' => (string)$acc['zone'],
+                ':ptier' => (string)$acc['account_type'],
+                ':tmode' => $taxMode,
+                ':sub' => number_format($totals['subtotal'], 2, '.', ''),
+                ':disc' => number_format($totals['discountAmount'], 2, '.', ''),
+                ':frt' => number_format($totals['freightCharge'], 2, '.', ''),
+                ':taxable' => number_format($totals['taxableAmount'], 2, '.', ''),
+                ':cgst' => number_format($totals['cgstAmount'], 2, '.', ''),
+                ':sgst' => number_format($totals['sgstAmount'], 2, '.', ''),
+                ':igst' => number_format($totals['igstAmount'], 2, '.', ''),
+                ':rnd' => number_format($totals['roundOff'], 2, '.', ''),
+                ':grand' => number_format($totals['grandTotal'], 2, '.', ''),
+                ':notes' => $notes !== '' ? $notes : null,
+                ':uid' => $user['id'],
+            ]);
+
+            $insItem = $pdo->prepare(
+                'INSERT INTO invoice_items
+                 (invoice_id, product_id, item_name, hsn_code, fragrance, qty, unit_label, rate, scheme_applied, gst_pct, taxable_value, tax_amount, line_total)
+                 VALUES
+                 (:iid, :pid, :name, :hsn, :frag, :qty, :unit, :rate, :scheme, :gst, :tval, :tamt, :ltot)'
+            );
+            foreach ($totals['items'] as $it) {
+                $insItem->execute([
+                    ':iid' => $invId,
+                    ':pid' => $it['productId'],
+                    ':name' => substr($it['itemName'], 0, 191),
+                    ':hsn' => substr($it['hsnCode'], 0, 32),
+                    ':frag' => substr($it['fragrance'], 0, 191),
+                    ':qty' => $it['qty'],
+                    ':unit' => substr($it['unitLabel'], 0, 32),
+                    ':rate' => number_format($it['rate'], 2, '.', ''),
+                    ':scheme' => $it['schemeApplied'] !== null ? substr($it['schemeApplied'], 0, 191) : null,
+                    ':gst' => number_format($it['gstPct'], 2, '.', ''),
+                    ':tval' => number_format($it['taxableValue'], 2, '.', ''),
+                    ':tamt' => number_format($it['taxAmount'], 2, '.', ''),
+                    ':ltot' => number_format($it['lineTotal'], 2, '.', ''),
+                ]);
+            }
+
+            if ($convertEstId !== null && $docType === 'TAX_INVOICE') {
+                $pdo->prepare("UPDATE invoices SET status = 'Converted' WHERE id = :eid AND doc_type = 'ESTIMATE'")
+                    ->execute([':eid' => $convertEstId]);
+            }
+            $pdo->commit();
+        } catch (Throwable $e) {
+            $pdo->rollBack();
+            throw $e;
+        }
+
+        json_response(201, ['id' => $invId, 'docNumber' => $docNumber]);
+    }
+
+    // PATCH /api/accounting/invoices/:id (Cancel invoice/estimate/challan)
+    if ($method === 'PATCH' && preg_match('#^/accounting/invoices/([^/]+)$#', $route, $m)) {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin', 'accountant']);
+        $invId = $m[1];
+        if (!preg_match(UUID_RE, $invId)) {
+            json_response(400, ['error' => 'Invalid invoice ID.']);
+        }
+        $body = read_json_body();
+        $status = (string)($body['status'] ?? '');
+        if (!in_array($status, ['Issued', 'Cancelled'], true)) {
+            json_response(400, ['error' => 'Status must be Issued or Cancelled.']);
+        }
+        $upd = $pdo->prepare('UPDATE invoices SET status = :st WHERE id = :id');
+        $upd->execute([':st' => $status, ':id' => $invId]);
+        if ($upd->rowCount() === 0) {
+            json_response(404, ['error' => 'Document not found.']);
+        }
+        json_response(200, ['ok' => true, 'id' => $invId, 'status' => $status]);
+    }
+
+    // POST /api/accounting/payments (Record Payment / Credit Note / Opening Balance)
+    if ($method === 'POST' && $route === '/accounting/payments') {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin', 'accountant']);
+
+        $body = read_json_body();
+        $accountId = (string)($body['accountId'] ?? '');
+        $entryType = (string)($body['entryType'] ?? 'PAYMENT');
+        $paymentMode = (string)($body['paymentMode'] ?? 'Cash');
+        $amount = round((float)($body['amount'] ?? 0), 2);
+        $rawDate = $body['paymentDate'] ?? null;
+        $payDate = (is_string($rawDate) && preg_match(DATE_RE, $rawDate)) ? $rawDate : today_ist();
+        $invoiceId = isset($body['invoiceId']) && is_string($body['invoiceId']) && preg_match(UUID_RE, $body['invoiceId'])
+            ? $body['invoiceId']
+            : null;
+        $referenceNo = isset($body['referenceNo']) && is_string($body['referenceNo']) ? substr(trim($body['referenceNo']), 0, 128) : null;
+        $notes = isset($body['notes']) && is_string($body['notes']) ? substr(trim($body['notes']), 0, 500) : null;
+
+        if (!preg_match(UUID_RE, $accountId) || $amount <= 0) {
+            json_response(400, ['error' => 'Valid customer and positive amount are required.']);
+        }
+        if (!in_array($entryType, VALID_PAYMENT_ENTRY_TYPES, true) || !in_array($paymentMode, VALID_PAYMENT_MODES, true)) {
+            json_response(400, ['error' => 'Invalid payment entry type or mode.']);
+        }
+
+        $ins = $pdo->prepare(
+            'INSERT INTO party_payments
+             (payment_date, account_id, invoice_id, entry_type, payment_mode, amount, reference_no, notes, verification_status, collected_by, verified_by)
+             VALUES (:pdate, :aid, :iid, :etype, :pmode, :amt, :ref, :notes, "Verified", :uid, :vid)'
+        );
+        $ins->execute([
+            ':pdate' => $payDate,
+            ':aid' => $accountId,
+            ':iid' => $invoiceId,
+            ':etype' => $entryType,
+            ':pmode' => $paymentMode,
+            ':amt' => number_format($amount, 2, '.', ''),
+            ':ref' => $referenceNo !== '' ? $referenceNo : null,
+            ':notes' => $notes !== '' ? $notes : null,
+            ':uid' => $user['id'],
+            ':vid' => $user['id'],
+        ]);
+        json_response(201, ['id' => (int)$pdo->lastInsertId()]);
+    }
+
+    // PATCH /api/accounting/payments/:id/verify (Accountant / Super Admin verifies Delivery Cash/UPI collection)
+    if ($method === 'PATCH' && preg_match('#^/accounting/payments/(\d+)/verify$#', $route, $m)) {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin', 'accountant']);
+        $payId = (int)$m[1];
+        $body = read_json_body();
+        $action = (string)($body['action'] ?? 'verify');
+        $newStatus = $action === 'reject' ? 'Rejected' : 'Verified';
+
+        $upd = $pdo->prepare('UPDATE party_payments SET verification_status = :st, verified_by = :vid WHERE id = :id');
+        $upd->execute([':st' => $newStatus, ':vid' => $user['id'], ':id' => $payId]);
+        if ($upd->rowCount() === 0) {
+            json_response(404, ['error' => 'Payment entry not found.']);
+        }
+        json_response(200, ['id' => $payId, 'verificationStatus' => $newStatus]);
+    }
+
+    // PATCH /api/accounting/accounts/:id/credit (Set shop GSTIN, credit limit, credit days)
+    if ($method === 'PATCH' && preg_match('#^/accounting/accounts/([^/]+)/credit$#', $route, $m)) {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin', 'accountant']);
+        $accId = $m[1];
+        if (!preg_match(UUID_RE, $accId)) {
+            json_response(400, ['error' => 'Invalid shop ID.']);
+        }
+        $body = read_json_body();
+        $gstin = trim((string)($body['gstin'] ?? ''));
+        $creditLimit = ($body['creditLimit'] !== null && $body['creditLimit'] !== '')
+            ? max(0.0, (float)$body['creditLimit'])
+            : null;
+        $creditDays = max(0, min(365, (int)($body['creditDays'] ?? 15)));
+
+        $upd = $pdo->prepare('UPDATE accounts SET gstin = :gstin, credit_limit = :climit, credit_days = :cdays WHERE id = :id');
+        $upd->execute([
+            ':gstin' => $gstin !== '' ? strtoupper(substr($gstin, 0, 32)) : null,
+            ':climit' => $creditLimit !== null ? number_format($creditLimit, 2, '.', '') : null,
+            ':cdays' => $creditDays,
+            ':id' => $accId,
+        ]);
+        if ($upd->rowCount() === 0) {
+            json_response(404, ['error' => 'Customer account not found.']);
+        }
+        json_response(200, ['ok' => true]);
+    }
+
+    return false;
+}

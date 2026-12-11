@@ -237,3 +237,90 @@ export function isSinglePieceSampleProduct(product: {
   if (/\bouter\b/i.test(name) || name.startsWith('mixed ')) return false;
   return true;
 }
+
+export interface InvoiceLineInput {
+  productId?: number | null;
+  itemName: string;
+  hsnCode?: string;
+  fragrance: string;
+  qty: number;
+  unitLabel?: string;
+  rate: number;
+  schemeApplied?: string | null;
+  gstPct?: number;
+}
+
+export function calculateInvoiceTotals(
+  items: InvoiceLineInput[],
+  discountAmount: number,
+  freightCharge: number,
+  taxMode: 'CGST_SGST' | 'IGST' | 'NONE'
+) {
+  const round2 = (n: number) => Math.round(n * 100) / 100;
+  let subtotal = 0;
+  const normalized = items.map((it) => {
+    const qty = Math.max(1, Math.floor(Number(it.qty) || 1));
+    const rate = Math.max(0, Number(it.rate) || 0);
+    const gstPct = taxMode === 'NONE' ? 0 : Math.max(0, Math.min(28, Number(it.gstPct ?? 5)));
+    const rawLine = round2(qty * rate);
+    subtotal = round2(subtotal + rawLine);
+    return {
+      productId: it.productId ?? null,
+      itemName: it.itemName.trim() || 'Item',
+      hsnCode: (it.hsnCode || '33074100').trim() || '33074100',
+      fragrance: it.fragrance.trim() || 'Standard',
+      qty,
+      unitLabel: (it.unitLabel || 'Outer').trim() || 'Outer',
+      rate: round2(rate),
+      schemeApplied: it.schemeApplied ?? null,
+      gstPct,
+      rawLine,
+    };
+  });
+
+  const discount = Math.max(0, Math.min(subtotal, round2(Number(discountAmount) || 0)));
+  const freight = Math.max(0, round2(Number(freightCharge) || 0));
+  const ratio = subtotal > 0 ? Math.max(0, (subtotal - discount) / subtotal) : 1;
+
+  let totalTax = 0;
+  const computedLines = normalized.map((line) => {
+    const taxableValue = round2(line.rawLine * ratio);
+    const taxAmount = taxMode === 'NONE' ? 0 : round2(taxableValue * (line.gstPct / 100));
+    totalTax = round2(totalTax + taxAmount);
+    return {
+      productId: line.productId,
+      itemName: line.itemName,
+      hsnCode: line.hsnCode,
+      fragrance: line.fragrance,
+      qty: line.qty,
+      unitLabel: line.unitLabel,
+      rate: line.rate,
+      schemeApplied: line.schemeApplied,
+      gstPct: line.gstPct,
+      taxableValue,
+      taxAmount,
+      lineTotal: round2(taxableValue + taxAmount),
+    };
+  });
+
+  const taxableAmount = round2(Math.max(0, subtotal - discount) + freight);
+  const cgstAmount = taxMode === 'CGST_SGST' ? round2(totalTax / 2) : 0;
+  const sgstAmount = taxMode === 'CGST_SGST' ? round2(totalTax - cgstAmount) : 0;
+  const igstAmount = taxMode === 'IGST' ? totalTax : 0;
+  const rawGrand = round2(taxableAmount + cgstAmount + sgstAmount + igstAmount);
+  const grandTotal = Math.round(rawGrand);
+  const roundOff = round2(grandTotal - rawGrand);
+
+  return {
+    items: computedLines,
+    subtotal,
+    discountAmount: discount,
+    freightCharge: freight,
+    taxableAmount,
+    cgstAmount,
+    sgstAmount,
+    igstAmount,
+    roundOff,
+    grandTotal,
+  };
+}

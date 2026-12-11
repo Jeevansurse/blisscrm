@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   calculateEffectiveSkuRate,
+  calculateInvoiceTotals,
   calculateStockBalances,
   canRoleManageData,
   canRoleSwitchPreview,
@@ -131,5 +132,30 @@ describe('Bliss CRM Core Business Logic', () => {
     expect(
       isSinglePieceSampleProduct({ productName: 'Zipper 140g', schemeLabel: '1 Outer = 12+2', isActive: false })
     ).toBe(false);
+  });
+
+  it('computes GST and Non-GST invoice totals with discount, freight, and round-off', () => {
+    const cgstBill = calculateInvoiceTotals(
+      [
+        { itemName: 'Zipper 115g', fragrance: 'Chandan', qty: 10, rate: 100, gstPct: 5 },
+      ],
+      100,
+      50,
+      'CGST_SGST'
+    );
+    expect(cgstBill.subtotal).toBe(1000);
+    expect(cgstBill.taxableAmount).toBe(950);
+    expect(cgstBill.cgstAmount).toBe(22.5);
+    expect(cgstBill.sgstAmount).toBe(22.5);
+    expect(cgstBill.grandTotal).toBe(995);
+
+    const est = calculateInvoiceTotals(
+      [{ itemName: 'Latkan 20g', fragrance: 'Rose', qty: 2, rate: 190, gstPct: 5 }],
+      0,
+      0,
+      'NONE'
+    );
+    expect(est.cgstAmount).toBe(0);
+    expect(est.grandTotal).toBe(380);
   });
 });

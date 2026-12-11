@@ -5,7 +5,11 @@
  */
 declare(strict_types=1);
 
-const VALID_ROLES = ['superadmin', 'admin', 'owner', 'marketing_coordinator', 'sales_manager', 'sales_rep', 'production', 'delivery'];
+const VALID_ROLES = ['superadmin', 'admin', 'owner', 'marketing_coordinator', 'sales_manager', 'sales_rep', 'production', 'delivery', 'accountant'];
+const VALID_DOC_TYPES = ['TAX_INVOICE', 'ESTIMATE', 'CHALLAN'];
+const VALID_TAX_MODES = ['CGST_SGST', 'IGST', 'NONE'];
+const VALID_PAYMENT_ENTRY_TYPES = ['PAYMENT', 'CREDIT_NOTE', 'OPENING_DUE'];
+const VALID_PAYMENT_MODES = ['Cash', 'UPI', 'NEFT/IMPS', 'Cheque', 'Credit Note', 'Adjustment'];
 const VALID_OUTCOMES = ['Order Booked', 'No Order', 'Shop Closed', 'Follow-up Needed'];
 const VALID_TIERS = ['retailer', 'wholesaler', 'distributor'];
 const VALID_STAGES = ['New Lead', 'Contacted', 'Sample Sent', 'Negotiation', 'Converted', 'Lost'];
@@ -121,4 +125,83 @@ function is_single_piece_sample_product(array $product): bool
         return false;
     }
     return true;
+}
+
+/**
+ * Computes GST/Non-GST invoice totals with pro-rata discount and whole-rupee round-off.
+ */
+function calculate_invoice_totals(
+    array $items,
+    float $discountAmount,
+    float $freightCharge,
+    string $taxMode
+): array {
+    $subtotal = 0.0;
+    $normalized = [];
+    foreach ($items as $it) {
+        $qty = max(1, (int)($it['qty'] ?? 1));
+        $rate = max(0.0, (float)($it['rate'] ?? 0));
+        $gstPct = ($taxMode === 'NONE') ? 0.0 : max(0.0, min(28.0, (float)($it['gstPct'] ?? 5.0)));
+        $rawLine = round($qty * $rate, 2);
+        $subtotal = round($subtotal + $rawLine, 2);
+        $normalized[] = [
+            'productId' => isset($it['productId']) && $it['productId'] ? (int)$it['productId'] : null,
+            'itemName' => trim((string)($it['itemName'] ?? 'Item')) ?: 'Item',
+            'hsnCode' => trim((string)($it['hsnCode'] ?? '33074100')) ?: '33074100',
+            'fragrance' => trim((string)($it['fragrance'] ?? 'Standard')) ?: 'Standard',
+            'qty' => $qty,
+            'unitLabel' => trim((string)($it['unitLabel'] ?? 'Outer')) ?: 'Outer',
+            'rate' => round($rate, 2),
+            'schemeApplied' => isset($it['schemeApplied']) && $it['schemeApplied'] !== null ? trim((string)$it['schemeApplied']) : null,
+            'gstPct' => $gstPct,
+            'rawLine' => $rawLine,
+        ];
+    }
+
+    $discount = max(0.0, min($subtotal, round($discountAmount, 2)));
+    $freight = max(0.0, round($freightCharge, 2));
+    $ratio = ($subtotal > 0.0) ? max(0.0, ($subtotal - $discount) / $subtotal) : 1.0;
+
+    $totalTax = 0.0;
+    $computedLines = [];
+    foreach ($normalized as $line) {
+        $taxableVal = round($line['rawLine'] * $ratio, 2);
+        $taxAmt = ($taxMode === 'NONE') ? 0.0 : round($taxableVal * ($line['gstPct'] / 100.0), 2);
+        $totalTax = round($totalTax + $taxAmt, 2);
+        $computedLines[] = [
+            'productId' => $line['productId'],
+            'itemName' => $line['itemName'],
+            'hsnCode' => $line['hsnCode'],
+            'fragrance' => $line['fragrance'],
+            'qty' => $line['qty'],
+            'unitLabel' => $line['unitLabel'],
+            'rate' => $line['rate'],
+            'schemeApplied' => $line['schemeApplied'],
+            'gstPct' => $line['gstPct'],
+            'taxableValue' => $taxableVal,
+            'taxAmount' => $taxAmt,
+            'lineTotal' => round($taxableVal + $taxAmt, 2),
+        ];
+    }
+
+    $taxableAmount = round(max(0.0, $subtotal - $discount) + $freight, 2);
+    $cgstAmount = ($taxMode === 'CGST_SGST') ? round($totalTax / 2.0, 2) : 0.0;
+    $sgstAmount = ($taxMode === 'CGST_SGST') ? round($totalTax - $cgstAmount, 2) : 0.0;
+    $igstAmount = ($taxMode === 'IGST') ? $totalTax : 0.0;
+    $rawGrand = round($taxableAmount + $cgstAmount + $sgstAmount + $igstAmount, 2);
+    $roundedGrand = round($rawGrand, 0);
+    $roundOff = round($roundedGrand - $rawGrand, 2);
+
+    return [
+        'items' => $computedLines,
+        'subtotal' => $subtotal,
+        'discountAmount' => $discount,
+        'freightCharge' => $freight,
+        'taxableAmount' => $taxableAmount,
+        'cgstAmount' => $cgstAmount,
+        'sgstAmount' => $sgstAmount,
+        'igstAmount' => $igstAmount,
+        'roundOff' => $roundOff,
+        'grandTotal' => $roundedGrand,
+    ];
 }

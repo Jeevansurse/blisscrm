@@ -6,7 +6,11 @@ export type UserRole =
   | 'sales_manager'
   | 'sales_rep'
   | 'production'
-  | 'delivery';
+  | 'delivery'
+  | 'accountant';
+
+export type DocType = 'TAX_INVOICE' | 'ESTIMATE' | 'CHALLAN';
+export type TaxMode = 'CGST_SGST' | 'IGST' | 'NONE';
 
 export type CustomerTier = 'retailer' | 'wholesaler' | 'distributor';
 export type VisitOutcome = 'Order Booked' | 'No Order' | 'Shop Closed' | 'Follow-up Needed';
@@ -296,4 +300,142 @@ export interface CartItem {
   appliedRate: number;
   schemeApplied: string;
   lineTotal: number;
+}
+
+export interface BillingSettings {
+  companyName: string;
+  gstin: string;
+  address: string;
+  phone: string;
+  stateName: string;
+  bankName: string;
+  accountNumber: string;
+  ifscCode: string;
+  upiId: string;
+  invoicePrefix: string;
+  estimatePrefix: string;
+  challanPrefix: string;
+  defaultHsn: string;
+  defaultGstPct: number;
+  nextInvoiceSeq: number;
+  nextEstimateSeq: number;
+  nextChallanSeq: number;
+}
+
+export interface InvoiceItemRecord {
+  id: number;
+  invoiceId: string;
+  productId: number | null;
+  itemName: string;
+  hsnCode: string;
+  fragrance: string;
+  qty: number;
+  unitLabel: string;
+  rate: number;
+  schemeApplied: string | null;
+  gstPct: number;
+  taxableValue: number;
+  taxAmount: number;
+  lineTotal: number;
+}
+
+export interface InvoiceRecord {
+  id: string;
+  docType: DocType;
+  docNumber: string;
+  docDate: string;
+  dueDate: string | null;
+  orderId: string | null;
+  accountId: string;
+  partyName: string;
+  partyGstin: string;
+  partyPhone: string;
+  partyAddress: string;
+  partyZone: string;
+  partyTier: string;
+  taxMode: TaxMode;
+  subtotal: number;
+  discountAmount: number;
+  freightCharge: number;
+  taxableAmount: number;
+  cgstAmount: number;
+  sgstAmount: number;
+  igstAmount: number;
+  roundOff: number;
+  grandTotal: number;
+  status: 'Issued' | 'Converted' | 'Cancelled';
+  notes: string | null;
+  createdByName: string;
+  createdAt: string;
+  items: InvoiceItemRecord[];
+}
+
+export interface PartyPaymentRecord {
+  id: number;
+  paymentDate: string;
+  accountId: string;
+  partyName: string;
+  partyZone: string;
+  invoiceId: string | null;
+  orderId: string | null;
+  entryType: 'PAYMENT' | 'CREDIT_NOTE' | 'OPENING_DUE';
+  paymentMode: 'Cash' | 'UPI' | 'NEFT/IMPS' | 'Cheque' | 'Credit Note' | 'Adjustment';
+  amount: number;
+  referenceNo: string | null;
+  notes: string | null;
+  verificationStatus: 'Verified' | 'Pending Verification' | 'Rejected';
+  collectedByName: string;
+  verifiedByName: string | null;
+  createdAt: string;
+}
+
+export interface PartyLedgerRow {
+  accountId: string;
+  businessName: string;
+  phone: string;
+  zone: string;
+  accountType: CustomerTier;
+  gstin: string;
+  creditLimit: number | null;
+  creditDays: number;
+  taxInvoiced: number;
+  openingDue: number;
+  paidVerified: number;
+  pendingVerification: number;
+  creditNotes: number;
+  balanceDue: number;
+  lastInvoiceDate: string | null;
+  isOverdue: boolean;
+  overCreditLimit: boolean;
+}
+
+export interface BillableOrderSummary {
+  orderId: string;
+  orderDate: string;
+  accountId: string;
+  accountName: string;
+  accountZone: string;
+  accountType: CustomerTier;
+  repName: string;
+  dispatchStatus: string;
+  totalAmount: number;
+  hasTaxInvoice: boolean;
+  items: Array<{
+    productId: number;
+    productName: string;
+    fragrance: string;
+    qtyOuters: number;
+    appliedRate: number;
+    schemeApplied: string | null;
+    lineTotal: number;
+  }>;
+}
+
+export interface AccountingOverviewPayload {
+  dateIST: string;
+  settings: BillingSettings;
+  invoices: InvoiceRecord[];
+  payments: PartyPaymentRecord[];
+  partyLedgers: PartyLedgerRow[];
+  billableOrders: BillableOrderSummary[];
 }

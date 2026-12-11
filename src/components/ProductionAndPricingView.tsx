@@ -278,6 +278,7 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
     sales_rep: 'Field Sales Representative',
     production: 'Factory Supervisor',
     delivery: 'Delivery Person',
+    accountant: 'Accountant (Billing)',
   };
 
   const filteredShops = useMemo(() => {
@@ -1531,7 +1532,7 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
               Team Directory &amp; Role Assignments
             </h3>
             <p className="text-xs text-zinc-500">
-              8-role hierarchy: Super Admin · Admin · Owner · Marketing Coordinator · Sales Manager · Field Sales Representative · Factory Supervisor · Delivery Person
+              9-role hierarchy: Super Admin · Admin · Owner · Marketing Coordinator · Sales Manager · Accountant · Field Sales Representative · Factory Supervisor · Delivery Person
             </p>
           </div>
 
@@ -1597,6 +1598,7 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
               >
                 <option value="sales_rep">Field Sales Representative</option>
                 <option value="delivery">Delivery Person</option>
+                <option value="accountant">Accountant (Billing)</option>
                 <option value="sales_manager">Sales Manager</option>
                 <option value="production">Factory Supervisor</option>
                 <option value="marketing_coordinator">Marketing Coordinator</option>
@@ -1740,6 +1742,7 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
                             <option value="sales_manager">Sales Manager</option>
                             <option value="sales_rep">Field Sales Representative</option>
                             <option value="delivery">Delivery Person</option>
+                            <option value="accountant">Accountant (Billing)</option>
                             <option value="production">Factory Supervisor</option>
                           </select>
                         ) : (

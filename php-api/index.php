@@ -8,6 +8,7 @@ declare(strict_types=1);
 date_default_timezone_set('Asia/Kolkata');
 
 require_once __DIR__ . '/helpers.php';
+require_once __DIR__ . '/accounting_routes.php';
 
 header('Content-Type: application/json; charset=utf-8');
 header('X-Content-Type-Options: nosniff');
@@ -427,6 +428,7 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
     $refDateObj = DateTimeImmutable::createFromFormat('Y-m-d', $dateIST, $istTz) ?: new DateTimeImmutable('today', $istTz);
 
     $isAdminOrManager = in_array($role, ['superadmin', 'marketing_coordinator', 'owner', 'admin', 'sales_manager'], true);
+    $isAccountant = $role === 'accountant';
     $isRep = $role === 'sales_rep';
     $isProduction = $role === 'production';
     $isDelivery = $role === 'delivery';
@@ -438,7 +440,7 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
     $formattedUsers = [];
     foreach ($usersRows as $u) {
         $userMap[(string)$u['id']] = $u;
-        if ($isAdminOrManager || (string)$u['id'] === $userId) {
+        if ($isAdminOrManager || $isAccountant || (string)$u['id'] === $userId) {
             $formattedUsers[] = format_user($u);
         } elseif ($isRep && (string)$u['role'] === 'sales_rep') {
             $formattedUsers[] = [
@@ -484,7 +486,7 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
 
     // Role-scoped orders queries
     $dayOrders = [];
-    if ($isAdminOrManager) {
+    if ($isAdminOrManager || $isAccountant) {
         $ordersStmt = $pdo->prepare('SELECT * FROM orders WHERE order_date = :d ORDER BY created_at DESC');
         $ordersStmt->execute([':d' => $dateIST]);
         $dayOrders = $ordersStmt->fetchAll();
@@ -503,7 +505,7 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
         : [];
 
     $deliveryOrdersRows = [];
-    if ($isAdminOrManager || $isDelivery) {
+    if ($isAdminOrManager || $isDelivery || $isAccountant) {
         $deliveryOrdersStmt = $pdo->prepare(
             "SELECT * FROM orders
              WHERE visit_outcome = 'Order Booked'
@@ -546,7 +548,7 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
     $formattedAccounts = [];
     $listedAccountsRows = [];
 
-    if ($isAdminOrManager) {
+    if ($isAdminOrManager || $isAccountant) {
         $listedAccountsRows = $pdo->query('SELECT * FROM accounts ORDER BY created_at DESC LIMIT 500')->fetchAll();
     } elseif ($isRep) {
         $repZones = [];
@@ -580,7 +582,7 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
         $accountMap[(string)$a['id']] = $a;
     }
     $shopSamplesRows = [];
-    if ($isAdminOrManager) {
+    if ($isAdminOrManager || $isAccountant) {
         $shopSamplesRows = $pdo->query('SELECT * FROM shop_samples ORDER BY sample_date DESC, id DESC LIMIT 400')->fetchAll();
     } elseif ($isRep) {
         $ssStmt = $pdo->prepare('SELECT * FROM shop_samples WHERE sales_rep_id = :uid AND sample_date = :d ORDER BY created_at DESC, id DESC');
@@ -1288,6 +1290,29 @@ try {
                     $updAcc->execute([':id' => $accountId]);
                 }
             }
+            // Optional doorstep cash/UPI collection logged when Delivery marks order Delivered
+            $collectedAmount = isset($body['collectedAmount']) ? round((float)$body['collectedAmount'], 2) : 0.0;
+            if ($dispatchStatus === 'Delivered' && $collectedAmount > 0.0) {
+                $colModeRaw = (string)($body['collectedMode'] ?? 'Cash');
+                $colMode = in_array($colModeRaw, VALID_PAYMENT_MODES, true) ? $colModeRaw : 'Cash';
+                $colNote = isset($body['collectionNote']) && is_string($body['collectionNote'])
+                    ? substr(trim($body['collectionNote']), 0, 500)
+                    : null;
+                $insPay = $pdo->prepare(
+                    'INSERT INTO party_payments
+                     (payment_date, account_id, order_id, entry_type, payment_mode, amount, notes, verification_status, collected_by)
+                     VALUES (:pdate, :aid, :oid, "PAYMENT", :pmode, :amt, :notes, "Pending Verification", :uid)'
+                );
+                $insPay->execute([
+                    ':pdate' => today_ist(),
+                    ':aid' => (string)$existing['account_id'],
+                    ':oid' => $orderId,
+                    ':pmode' => $colMode,
+                    ':amt' => number_format($collectedAmount, 2, '.', ''),
+                    ':notes' => $colNote !== '' ? $colNote : 'Doorstep collection at delivery',
+                    ':uid' => $user['id'],
+                ]);
+            }
             $pdo->commit();
         } catch (Throwable $e) {
             $pdo->rollBack();
@@ -1388,6 +1413,29 @@ try {
                 ':id' => $orderId,
             ]);
 
+            // Optional doorstep cash/UPI collection logged when Delivery marks order Delivered
+            $collectedAmount = isset($body['collectedAmount']) ? round((float)$body['collectedAmount'], 2) : 0.0;
+            if ($dispatchStatus === 'Delivered' && $collectedAmount > 0.0) {
+                $colModeRaw = (string)($body['collectedMode'] ?? 'Cash');
+                $colMode = in_array($colModeRaw, VALID_PAYMENT_MODES, true) ? $colModeRaw : 'Cash';
+                $colNote = isset($body['collectionNote']) && is_string($body['collectionNote'])
+                    ? substr(trim($body['collectionNote']), 0, 500)
+                    : null;
+                $insPay = $pdo->prepare(
+                    'INSERT INTO party_payments
+                     (payment_date, account_id, order_id, entry_type, payment_mode, amount, notes, verification_status, collected_by)
+                     VALUES (:pdate, :aid, :oid, "PAYMENT", :pmode, :amt, :notes, "Pending Verification", :uid)'
+                );
+                $insPay->execute([
+                    ':pdate' => today_ist(),
+                    ':aid' => (string)$existing['account_id'],
+                    ':oid' => $orderId,
+                    ':pmode' => $colMode,
+                    ':amt' => number_format($collectedAmount, 2, '.', ''),
+                    ':notes' => $colNote !== '' ? $colNote : 'Doorstep collection at delivery',
+                    ':uid' => $user['id'],
+                ]);
+            }
             $pdo->commit();
         } catch (Throwable $e) {
             $pdo->rollBack();
@@ -1483,6 +1531,29 @@ try {
                         ':note' => "Returned/cancelled after dispatch (Order $shortId)",
                     ]);
                 }
+            }
+            // Optional doorstep cash/UPI collection logged when Delivery marks order Delivered
+            $collectedAmount = isset($body['collectedAmount']) ? round((float)$body['collectedAmount'], 2) : 0.0;
+            if ($dispatchStatus === 'Delivered' && $collectedAmount > 0.0) {
+                $colModeRaw = (string)($body['collectedMode'] ?? 'Cash');
+                $colMode = in_array($colModeRaw, VALID_PAYMENT_MODES, true) ? $colModeRaw : 'Cash';
+                $colNote = isset($body['collectionNote']) && is_string($body['collectionNote'])
+                    ? substr(trim($body['collectionNote']), 0, 500)
+                    : null;
+                $insPay = $pdo->prepare(
+                    'INSERT INTO party_payments
+                     (payment_date, account_id, order_id, entry_type, payment_mode, amount, notes, verification_status, collected_by)
+                     VALUES (:pdate, :aid, :oid, "PAYMENT", :pmode, :amt, :notes, "Pending Verification", :uid)'
+                );
+                $insPay->execute([
+                    ':pdate' => today_ist(),
+                    ':aid' => (string)$existing['account_id'],
+                    ':oid' => $orderId,
+                    ':pmode' => $colMode,
+                    ':amt' => number_format($collectedAmount, 2, '.', ''),
+                    ':notes' => $colNote !== '' ? $colNote : 'Doorstep collection at delivery',
+                    ':uid' => $user['id'],
+                ]);
             }
             $pdo->commit();
         } catch (Throwable $e) {
@@ -2003,6 +2074,29 @@ try {
                 ]);
                 $inserted++;
             }
+            // Optional doorstep cash/UPI collection logged when Delivery marks order Delivered
+            $collectedAmount = isset($body['collectedAmount']) ? round((float)$body['collectedAmount'], 2) : 0.0;
+            if ($dispatchStatus === 'Delivered' && $collectedAmount > 0.0) {
+                $colModeRaw = (string)($body['collectedMode'] ?? 'Cash');
+                $colMode = in_array($colModeRaw, VALID_PAYMENT_MODES, true) ? $colModeRaw : 'Cash';
+                $colNote = isset($body['collectionNote']) && is_string($body['collectionNote'])
+                    ? substr(trim($body['collectionNote']), 0, 500)
+                    : null;
+                $insPay = $pdo->prepare(
+                    'INSERT INTO party_payments
+                     (payment_date, account_id, order_id, entry_type, payment_mode, amount, notes, verification_status, collected_by)
+                     VALUES (:pdate, :aid, :oid, "PAYMENT", :pmode, :amt, :notes, "Pending Verification", :uid)'
+                );
+                $insPay->execute([
+                    ':pdate' => today_ist(),
+                    ':aid' => (string)$existing['account_id'],
+                    ':oid' => $orderId,
+                    ':pmode' => $colMode,
+                    ':amt' => number_format($collectedAmount, 2, '.', ''),
+                    ':notes' => $colNote !== '' ? $colNote : 'Doorstep collection at delivery',
+                    ':uid' => $user['id'],
+                ]);
+            }
             $pdo->commit();
         } catch (Throwable $e) {
             $pdo->rollBack();
@@ -2080,6 +2174,29 @@ try {
                 ':next_date' => $followupDate,
                 ':id' => $leadId,
             ]);
+            // Optional doorstep cash/UPI collection logged when Delivery marks order Delivered
+            $collectedAmount = isset($body['collectedAmount']) ? round((float)$body['collectedAmount'], 2) : 0.0;
+            if ($dispatchStatus === 'Delivered' && $collectedAmount > 0.0) {
+                $colModeRaw = (string)($body['collectedMode'] ?? 'Cash');
+                $colMode = in_array($colModeRaw, VALID_PAYMENT_MODES, true) ? $colModeRaw : 'Cash';
+                $colNote = isset($body['collectionNote']) && is_string($body['collectionNote'])
+                    ? substr(trim($body['collectionNote']), 0, 500)
+                    : null;
+                $insPay = $pdo->prepare(
+                    'INSERT INTO party_payments
+                     (payment_date, account_id, order_id, entry_type, payment_mode, amount, notes, verification_status, collected_by)
+                     VALUES (:pdate, :aid, :oid, "PAYMENT", :pmode, :amt, :notes, "Pending Verification", :uid)'
+                );
+                $insPay->execute([
+                    ':pdate' => today_ist(),
+                    ':aid' => (string)$existing['account_id'],
+                    ':oid' => $orderId,
+                    ':pmode' => $colMode,
+                    ':amt' => number_format($collectedAmount, 2, '.', ''),
+                    ':notes' => $colNote !== '' ? $colNote : 'Doorstep collection at delivery',
+                    ':uid' => $user['id'],
+                ]);
+            }
             $pdo->commit();
         } catch (Throwable $e) {
             $pdo->rollBack();
@@ -2369,6 +2486,29 @@ try {
                 'sample',
                 'Sample provided: ' . (string)$accRow['business_name']
             );
+            // Optional doorstep cash/UPI collection logged when Delivery marks order Delivered
+            $collectedAmount = isset($body['collectedAmount']) ? round((float)$body['collectedAmount'], 2) : 0.0;
+            if ($dispatchStatus === 'Delivered' && $collectedAmount > 0.0) {
+                $colModeRaw = (string)($body['collectedMode'] ?? 'Cash');
+                $colMode = in_array($colModeRaw, VALID_PAYMENT_MODES, true) ? $colModeRaw : 'Cash';
+                $colNote = isset($body['collectionNote']) && is_string($body['collectionNote'])
+                    ? substr(trim($body['collectionNote']), 0, 500)
+                    : null;
+                $insPay = $pdo->prepare(
+                    'INSERT INTO party_payments
+                     (payment_date, account_id, order_id, entry_type, payment_mode, amount, notes, verification_status, collected_by)
+                     VALUES (:pdate, :aid, :oid, "PAYMENT", :pmode, :amt, :notes, "Pending Verification", :uid)'
+                );
+                $insPay->execute([
+                    ':pdate' => today_ist(),
+                    ':aid' => (string)$existing['account_id'],
+                    ':oid' => $orderId,
+                    ':pmode' => $colMode,
+                    ':amt' => number_format($collectedAmount, 2, '.', ''),
+                    ':notes' => $colNote !== '' ? $colNote : 'Doorstep collection at delivery',
+                    ':uid' => $user['id'],
+                ]);
+            }
             $pdo->commit();
         } catch (Throwable $e) {
             $pdo->rollBack();
@@ -2476,6 +2616,29 @@ try {
                     }
                 }
             }
+            // Optional doorstep cash/UPI collection logged when Delivery marks order Delivered
+            $collectedAmount = isset($body['collectedAmount']) ? round((float)$body['collectedAmount'], 2) : 0.0;
+            if ($dispatchStatus === 'Delivered' && $collectedAmount > 0.0) {
+                $colModeRaw = (string)($body['collectedMode'] ?? 'Cash');
+                $colMode = in_array($colModeRaw, VALID_PAYMENT_MODES, true) ? $colModeRaw : 'Cash';
+                $colNote = isset($body['collectionNote']) && is_string($body['collectionNote'])
+                    ? substr(trim($body['collectionNote']), 0, 500)
+                    : null;
+                $insPay = $pdo->prepare(
+                    'INSERT INTO party_payments
+                     (payment_date, account_id, order_id, entry_type, payment_mode, amount, notes, verification_status, collected_by)
+                     VALUES (:pdate, :aid, :oid, "PAYMENT", :pmode, :amt, :notes, "Pending Verification", :uid)'
+                );
+                $insPay->execute([
+                    ':pdate' => today_ist(),
+                    ':aid' => (string)$existing['account_id'],
+                    ':oid' => $orderId,
+                    ':pmode' => $colMode,
+                    ':amt' => number_format($collectedAmount, 2, '.', ''),
+                    ':notes' => $colNote !== '' ? $colNote : 'Doorstep collection at delivery',
+                    ':uid' => $user['id'],
+                ]);
+            }
             $pdo->commit();
         } catch (Throwable $e) {
             $pdo->rollBack();
@@ -2571,6 +2734,29 @@ try {
                 ':qty' => $outers,
                 ':note' => "Factory Batch #$batchId ($batchDate)",
             ]);
+            // Optional doorstep cash/UPI collection logged when Delivery marks order Delivered
+            $collectedAmount = isset($body['collectedAmount']) ? round((float)$body['collectedAmount'], 2) : 0.0;
+            if ($dispatchStatus === 'Delivered' && $collectedAmount > 0.0) {
+                $colModeRaw = (string)($body['collectedMode'] ?? 'Cash');
+                $colMode = in_array($colModeRaw, VALID_PAYMENT_MODES, true) ? $colModeRaw : 'Cash';
+                $colNote = isset($body['collectionNote']) && is_string($body['collectionNote'])
+                    ? substr(trim($body['collectionNote']), 0, 500)
+                    : null;
+                $insPay = $pdo->prepare(
+                    'INSERT INTO party_payments
+                     (payment_date, account_id, order_id, entry_type, payment_mode, amount, notes, verification_status, collected_by)
+                     VALUES (:pdate, :aid, :oid, "PAYMENT", :pmode, :amt, :notes, "Pending Verification", :uid)'
+                );
+                $insPay->execute([
+                    ':pdate' => today_ist(),
+                    ':aid' => (string)$existing['account_id'],
+                    ':oid' => $orderId,
+                    ':pmode' => $colMode,
+                    ':amt' => number_format($collectedAmount, 2, '.', ''),
+                    ':notes' => $colNote !== '' ? $colNote : 'Doorstep collection at delivery',
+                    ':uid' => $user['id'],
+                ]);
+            }
             $pdo->commit();
         } catch (Throwable $e) {
             $pdo->rollBack();
@@ -2710,6 +2896,29 @@ try {
                     ':rate' => $formatted,
                     ':rate2' => $formatted,
                     ':notes' => "$rate/outer",
+                ]);
+            }
+            // Optional doorstep cash/UPI collection logged when Delivery marks order Delivered
+            $collectedAmount = isset($body['collectedAmount']) ? round((float)$body['collectedAmount'], 2) : 0.0;
+            if ($dispatchStatus === 'Delivered' && $collectedAmount > 0.0) {
+                $colModeRaw = (string)($body['collectedMode'] ?? 'Cash');
+                $colMode = in_array($colModeRaw, VALID_PAYMENT_MODES, true) ? $colModeRaw : 'Cash';
+                $colNote = isset($body['collectionNote']) && is_string($body['collectionNote'])
+                    ? substr(trim($body['collectionNote']), 0, 500)
+                    : null;
+                $insPay = $pdo->prepare(
+                    'INSERT INTO party_payments
+                     (payment_date, account_id, order_id, entry_type, payment_mode, amount, notes, verification_status, collected_by)
+                     VALUES (:pdate, :aid, :oid, "PAYMENT", :pmode, :amt, :notes, "Pending Verification", :uid)'
+                );
+                $insPay->execute([
+                    ':pdate' => today_ist(),
+                    ':aid' => (string)$existing['account_id'],
+                    ':oid' => $orderId,
+                    ':pmode' => $colMode,
+                    ':amt' => number_format($collectedAmount, 2, '.', ''),
+                    ':notes' => $colNote !== '' ? $colNote : 'Doorstep collection at delivery',
+                    ':uid' => $user['id'],
                 ]);
             }
             $pdo->commit();
@@ -2972,6 +3181,10 @@ try {
             json_response(404, ['error' => 'User not found.']);
         }
         json_response(200, format_user($row));
+    }
+
+    if (handle_accounting_routes($pdo, $method, $route)) {
+        return;
     }
 
     json_response(404, ['error' => 'API endpoint not found.']);
