@@ -43,7 +43,7 @@ async function main() {
   }
 
   // Unauthenticated POST guards
-  for (const guarded of ['/api/orders', '/api/accounts', '/api/leads/bulk', '/api/products', '/api/users', '/api/shop-samples']) {
+  for (const guarded of ['/api/orders', '/api/accounts', '/api/leads/bulk', '/api/products', '/api/sample-products', '/api/users', '/api/shop-samples']) {
     await checkEndpoint(guarded, [401], null, 'POST');
   }
 

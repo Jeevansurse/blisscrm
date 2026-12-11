@@ -157,6 +157,14 @@ export interface LeadSample {
   createdAt: string;
 }
 
+export interface SampleProduct {
+  id: number;
+  productName: string;
+  weightLabel: string;
+  fragrances: string[];
+  isActive: boolean;
+}
+
 export interface ShopSample {
   id: number;
   sampleDate: string;
@@ -167,7 +175,7 @@ export interface ShopSample {
   accountZone: string;
   accountType: CustomerTier;
   accountPhone: string;
-  productId: number;
+  sampleProductId?: number | null;
   productName: string;
   fragrance: string;
   qtyPieces: number;
@@ -262,6 +270,7 @@ export interface BootstrapPayload {
   accountsTotalCount?: number;
   users: UserProfile[];
   products: Product[];
+  sampleProducts?: SampleProduct[];
   prices: ProductPrice[];
   accounts: Account[];
   orders: OrderRecord[];

@@ -145,12 +145,22 @@ CREATE TABLE IF NOT EXISTS lead_samples (
   CONSTRAINT fk_lead_samples_user FOREIGN KEY (logged_by) REFERENCES users(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS sample_products (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  product_name VARCHAR(191) NOT NULL,
+  weight_label VARCHAR(64) NOT NULL DEFAULT 'Single Piece',
+  fragrances JSON NOT NULL,
+  is_active TINYINT(1) NOT NULL DEFAULT 1,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS shop_samples (
   id INT AUTO_INCREMENT PRIMARY KEY,
   sample_date DATE NOT NULL,
   sales_rep_id CHAR(36) NOT NULL,
   account_id CHAR(36) NOT NULL,
-  product_id INT NOT NULL,
+  sample_product_id INT NULL,
+  product_name VARCHAR(191) NOT NULL,
   fragrance VARCHAR(191) NOT NULL DEFAULT 'Standard',
   qty_pieces INT NOT NULL DEFAULT 1,
   checkin_lat DOUBLE NULL,
@@ -163,7 +173,7 @@ CREATE TABLE IF NOT EXISTS shop_samples (
   INDEX idx_shop_samples_account (account_id),
   CONSTRAINT fk_shop_samples_rep FOREIGN KEY (sales_rep_id) REFERENCES users(id) ON DELETE CASCADE,
   CONSTRAINT fk_shop_samples_account FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE,
-  CONSTRAINT fk_shop_samples_product FOREIGN KEY (product_id) REFERENCES products(id),
+  CONSTRAINT fk_shop_samples_sample_product FOREIGN KEY (sample_product_id) REFERENCES sample_products(id) ON DELETE SET NULL,
   CONSTRAINT fk_shop_samples_user FOREIGN KEY (logged_by) REFERENCES users(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

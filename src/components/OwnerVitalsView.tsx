@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -28,7 +28,9 @@ import {
   formatINR,
   formatTimeIST,
 } from '../utils/istDate';
-import { LiveRepMap } from './LiveRepMap';
+const LiveRepMap = lazy(() =>
+  import('./LiveRepMap').then((m) => ({ default: m.LiveRepMap }))
+);
 
 interface OwnerVitalsViewProps {
   data: BootstrapPayload;
@@ -543,9 +545,17 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
         </section>
       )}
 
-      {/* Live Sales Rep GPS Map (Chairman / Admin / Super Admin / Marketing Coordinator) */}
+      {/* Live Sales Rep GPS Map (Chairman / Admin / Super Admin / Marketing Coordinator / Sales Manager) */}
       {canViewLiveMap && (
-        <LiveRepMap data={data} onRefresh={onRefresh} refreshing={refreshing} />
+        <Suspense
+          fallback={
+            <div className="h-64 rounded-2xl bg-white border border-zinc-200 p-5 animate-pulse flex items-center justify-center text-xs text-zinc-500">
+              Loading Live Rep Map &amp; Route Trail...
+            </div>
+          }
+        >
+          <LiveRepMap data={data} onRefresh={onRefresh} refreshing={refreshing} />
+        </Suspense>
       )}
 
       {/* 7:00 PM EOD Summary & Rep Performance Chart */}

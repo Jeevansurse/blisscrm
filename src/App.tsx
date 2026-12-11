@@ -812,6 +812,15 @@ export default function App() {
                   onUpdateUserRole={(userId, payload) =>
                     authedCall(`/api/users/${userId}`, 'PATCH', payload)
                   }
+                  onCreateSampleProduct={(payload) =>
+                    authedCall('/api/sample-products', 'POST', payload)
+                  }
+                  onUpdateSampleProduct={(id, payload) =>
+                    authedCall(`/api/sample-products/${id}`, 'PATCH', payload)
+                  }
+                  onDeleteSampleProduct={(id) =>
+                    authedCall(`/api/sample-products/${id}`, 'DELETE')
+                  }
                 />
               )}
             </Suspense>

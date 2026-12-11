@@ -373,13 +373,27 @@ function compute_validated_order_items(PDO $pdo, array $items, string $tier): ar
     return [$validatedItems, $computedTotal];
 }
 
-function format_shop_sample_row(array $ss, array $accountMap, array $productMap, array $userMap): array
+function format_sample_product_row(array $sp): array
+{
+    $frags = json_decode((string)$sp['fragrances'], true);
+    if (!is_array($frags)) {
+        $frags = [];
+    }
+    return [
+        'id' => (int)$sp['id'],
+        'productName' => (string)$sp['product_name'],
+        'weightLabel' => (string)$sp['weight_label'],
+        'fragrances' => array_values($frags),
+        'isActive' => (bool)$sp['is_active'],
+    ];
+}
+
+function format_shop_sample_row(array $ss, array $accountMap, array $userMap): array
 {
     $aid = (string)$ss['account_id'];
-    $pid = (int)$ss['product_id'];
+    $spid = isset($ss['sample_product_id']) && $ss['sample_product_id'] !== null ? (int)$ss['sample_product_id'] : null;
     $repId = (string)$ss['sales_rep_id'];
     $acc = $accountMap[$aid] ?? null;
-    $prod = $productMap[$pid] ?? null;
     $rep = $userMap[$repId] ?? null;
     $logger = $ss['logged_by'] ? ($userMap[(string)$ss['logged_by']] ?? null) : null;
     return [
@@ -392,8 +406,8 @@ function format_shop_sample_row(array $ss, array $accountMap, array $productMap,
         'accountZone' => $acc ? (string)$acc['zone'] : '',
         'accountType' => $acc ? (string)$acc['account_type'] : 'retailer',
         'accountPhone' => $acc ? (string)$acc['phone'] : '',
-        'productId' => $pid,
-        'productName' => $prod ? (string)$prod['product_name'] : "SKU #$pid",
+        'sampleProductId' => $spid,
+        'productName' => (string)($ss['product_name'] ?: ($spid ? "Sample SKU #$spid" : 'Sample SKU')),
         'fragrance' => (string)$ss['fragrance'],
         'qtyPieces' => (int)$ss['qty_pieces'],
         'checkinLat' => $ss['checkin_lat'] !== null ? (float)$ss['checkin_lat'] : null,
@@ -694,6 +708,11 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
         ];
     }
 
+    $sampleProductsRows = ($isDelivery || $isProduction)
+        ? []
+        : $pdo->query('SELECT * FROM sample_products ORDER BY id ASC')->fetchAll();
+    $formattedSampleProducts = array_map('format_sample_product_row', $sampleProductsRows);
+
     $formattedPrices = array_map(static fn(array $pr): array => [
         'id' => (int)$pr['id'],
         'productId' => (int)$pr['product_id'],
@@ -811,7 +830,7 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
     }, $leadSamplesRows);
 
     $formattedShopSamples = array_map(
-        static fn(array $ss): array => format_shop_sample_row($ss, $accountMap, $productMap, $userMap),
+        static fn(array $ss): array => format_shop_sample_row($ss, $accountMap, $userMap),
         $shopSamplesRows
     );
 
@@ -902,6 +921,7 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
         'accountsTotalCount' => $accountsTotalCount,
         'users' => $formattedUsers,
         'products' => $formattedProducts,
+        'sampleProducts' => $formattedSampleProducts,
         'prices' => $formattedPrices,
         'accounts' => $formattedAccounts,
         'orders' => $formattedOrders,
@@ -2118,10 +2138,6 @@ try {
         foreach ($pdo->query('SELECT * FROM users')->fetchAll() as $u) {
             $userMap[(string)$u['id']] = $u;
         }
-        $productMap = [];
-        foreach ($pdo->query('SELECT * FROM products')->fetchAll() as $p) {
-            $productMap[(int)$p['id']] = $p;
-        }
         $accountMap = [];
         $accIds = array_values(array_unique(array_map(static fn($r) => (string)$r['account_id'], $rows)));
         if (count($accIds) > 0) {
@@ -2134,10 +2150,108 @@ try {
         }
         json_response(200, [
             'shopSamples' => array_map(
-                static fn(array $ss): array => format_shop_sample_row($ss, $accountMap, $productMap, $userMap),
+                static fn(array $ss): array => format_shop_sample_row($ss, $accountMap, $userMap),
                 $rows
             ),
         ]);
+    }
+
+    // POST /api/sample-products (Super Admin only: add single-piece sample SKU & fragrances)
+    if ($method === 'POST' && $route === '/sample-products') {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin']);
+
+        $body = read_json_body();
+        $name = trim((string)($body['productName'] ?? ''));
+        $weightLabel = trim((string)($body['weightLabel'] ?? 'Single Piece')) ?: 'Single Piece';
+        $fragsRaw = $body['fragrances'] ?? [];
+        if (is_string($fragsRaw)) {
+            $frags = array_values(array_filter(array_map('trim', explode(',', $fragsRaw)), static fn($v) => $v !== ''));
+        } elseif (is_array($fragsRaw)) {
+            $frags = array_values(array_filter(array_map(static fn($v) => trim((string)$v), $fragsRaw), static fn($v) => $v !== ''));
+        } else {
+            $frags = [];
+        }
+        if ($name === '') {
+            json_response(400, ['error' => 'Sample product name is required.']);
+        }
+        if (count($frags) === 0) {
+            $frags = ['Standard'];
+        }
+
+        $ins = $pdo->prepare(
+            'INSERT INTO sample_products (product_name, weight_label, fragrances, is_active) VALUES (:name, :weight, :frags, 1)'
+        );
+        $ins->execute([
+            ':name' => substr($name, 0, 191),
+            ':weight' => substr($weightLabel, 0, 64),
+            ':frags' => json_encode($frags, JSON_UNESCAPED_UNICODE),
+        ]);
+        $newId = (int)$pdo->lastInsertId();
+        $sel = $pdo->prepare('SELECT * FROM sample_products WHERE id = :id');
+        $sel->execute([':id' => $newId]);
+        json_response(201, format_sample_product_row($sel->fetch()));
+    }
+
+    // PATCH /api/sample-products/:id (Super Admin only: edit single-piece sample SKU & fragrances)
+    if ($method === 'PATCH' && preg_match('#^/sample-products/(\d+)$#', $route, $m)) {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin']);
+
+        $spId = (int)$m[1];
+        $sel = $pdo->prepare('SELECT * FROM sample_products WHERE id = :id LIMIT 1');
+        $sel->execute([':id' => $spId]);
+        $existing = $sel->fetch();
+        if (!$existing) {
+            json_response(404, ['error' => 'Sample SKU not found.']);
+        }
+
+        $body = read_json_body();
+        $name = isset($body['productName']) && is_string($body['productName']) ? trim($body['productName']) : (string)$existing['product_name'];
+        $weightLabel = isset($body['weightLabel']) && is_string($body['weightLabel']) ? (trim($body['weightLabel']) ?: 'Single Piece') : (string)$existing['weight_label'];
+        $fragsRaw = $body['fragrances'] ?? null;
+        if (is_string($fragsRaw)) {
+            $frags = array_values(array_filter(array_map('trim', explode(',', $fragsRaw)), static fn($v) => $v !== ''));
+        } elseif (is_array($fragsRaw)) {
+            $frags = array_values(array_filter(array_map(static fn($v) => trim((string)$v), $fragsRaw), static fn($v) => $v !== ''));
+        } else {
+            $decoded = json_decode((string)$existing['fragrances'], true);
+            $frags = is_array($decoded) ? $decoded : ['Standard'];
+        }
+        if ($name === '') {
+            json_response(400, ['error' => 'Sample product name cannot be empty.']);
+        }
+        if (count($frags) === 0) {
+            $frags = ['Standard'];
+        }
+        $isActive = array_key_exists('isActive', $body) ? ((bool)$body['isActive'] ? 1 : 0) : (int)$existing['is_active'];
+
+        $upd = $pdo->prepare(
+            'UPDATE sample_products SET product_name = :name, weight_label = :weight, fragrances = :frags, is_active = :active WHERE id = :id'
+        );
+        $upd->execute([
+            ':name' => substr($name, 0, 191),
+            ':weight' => substr($weightLabel, 0, 64),
+            ':frags' => json_encode($frags, JSON_UNESCAPED_UNICODE),
+            ':active' => $isActive,
+            ':id' => $spId,
+        ]);
+        $sel->execute([':id' => $spId]);
+        json_response(200, format_sample_product_row($sel->fetch()));
+    }
+
+    // DELETE /api/sample-products/:id (Super Admin only: delete sample SKU cleanly; historical logs keep product_name snapshot)
+    if ($method === 'DELETE' && preg_match('#^/sample-products/(\d+)$#', $route, $m)) {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin']);
+
+        $spId = (int)$m[1];
+        $del = $pdo->prepare('DELETE FROM sample_products WHERE id = :id');
+        $del->execute([':id' => $spId]);
+        if ($del->rowCount() === 0) {
+            json_response(404, ['error' => 'Sample SKU not found.']);
+        }
+        json_response(200, ['deleted' => true, 'id' => $spId]);
     }
 
     // POST /api/shop-samples (Log shop-by-shop single-piece sample drops with live GPS; zero inventory impact)
@@ -2177,21 +2291,21 @@ try {
         }
 
         $rawItems = is_array($body['items'] ?? null) ? $body['items'] : [];
-        if (count($rawItems) === 0 && isset($body['productId'])) {
+        if (count($rawItems) === 0 && (isset($body['sampleProductId']) || isset($body['productId']))) {
             $rawItems = [[
-                'productId' => $body['productId'],
+                'sampleProductId' => $body['sampleProductId'] ?? $body['productId'],
                 'fragrance' => $body['fragrance'] ?? 'Standard',
                 'qtyPieces' => $body['qtyPieces'] ?? 1,
             ]];
         }
         if (count($rawItems) === 0) {
-            json_response(400, ['error' => 'Select at least one single-piece SKU for sample drop.']);
+            json_response(400, ['error' => 'Select at least one single-piece sample SKU for drop logging.']);
         }
 
-        $prodRows = $pdo->query('SELECT * FROM products')->fetchAll();
-        $productMap = [];
-        foreach ($prodRows as $p) {
-            $productMap[(int)$p['id']] = $p;
+        $spRows = $pdo->query('SELECT * FROM sample_products')->fetchAll();
+        $sampleProdMap = [];
+        foreach ($spRows as $sp) {
+            $sampleProdMap[(int)$sp['id']] = $sp;
         }
 
         $validated = [];
@@ -2199,41 +2313,43 @@ try {
             if (!is_array($rawItem)) {
                 continue;
             }
-            $pid = (int)($rawItem['productId'] ?? 0);
-            if ($pid < 1 || !isset($productMap[$pid])) {
-                json_response(400, ['error' => 'Selected single-piece SKU was not found.']);
+            $spId = (int)($rawItem['sampleProductId'] ?? $rawItem['productId'] ?? 0);
+            if ($spId < 1 || !isset($sampleProdMap[$spId])) {
+                json_response(400, ['error' => 'Selected sample SKU was not found in the Sample SKU catalog.']);
             }
-            $prod = $productMap[$pid];
-            if (!is_single_piece_sample_product($prod)) {
-                json_response(400, ['error' => 'Only single-piece SKUs can be logged as samples (outer packs excluded).']);
+            $sp = $sampleProdMap[$spId];
+            if (!(bool)$sp['is_active']) {
+                json_response(400, ['error' => 'Selected sample SKU is currently inactive.']);
             }
-            $frags = json_decode((string)$prod['fragrances'], true);
+            $frags = json_decode((string)$sp['fragrances'], true);
             $defaultFrag = is_array($frags) && isset($frags[0]) ? (string)$frags[0] : 'Standard';
             $fragrance = trim((string)($rawItem['fragrance'] ?? '')) ?: $defaultFrag;
             $qtyPieces = max(1, min(500, (int)($rawItem['qtyPieces'] ?? $rawItem['qty'] ?? 1)));
             $validated[] = [
-                'product_id' => $pid,
+                'sample_product_id' => $spId,
+                'product_name' => (string)$sp['product_name'],
                 'fragrance' => substr($fragrance, 0, 191),
                 'qty_pieces' => $qtyPieces,
             ];
         }
         if (count($validated) === 0) {
-            json_response(400, ['error' => 'Select at least one valid single-piece SKU.']);
+            json_response(400, ['error' => 'Select at least one valid sample SKU.']);
         }
 
         $createdIds = [];
         $pdo->beginTransaction();
         try {
             $ins = $pdo->prepare(
-                'INSERT INTO shop_samples (sample_date, sales_rep_id, account_id, product_id, fragrance, qty_pieces, checkin_lat, checkin_lng, notes, logged_by)
-                 VALUES (:sdate, :rid, :aid, :pid, :frag, :qty, :lat, :lng, :notes, :uid)'
+                'INSERT INTO shop_samples (sample_date, sales_rep_id, account_id, sample_product_id, product_name, fragrance, qty_pieces, checkin_lat, checkin_lng, notes, logged_by)
+                 VALUES (:sdate, :rid, :aid, :spid, :pname, :frag, :qty, :lat, :lng, :notes, :uid)'
             );
             foreach ($validated as $item) {
                 $ins->execute([
                     ':sdate' => $sampleDate,
                     ':rid' => $salesRepId,
                     ':aid' => $accountId,
-                    ':pid' => $item['product_id'],
+                    ':spid' => $item['sample_product_id'],
+                    ':pname' => $item['product_name'],
                     ':frag' => $item['fragrance'],
                     ':qty' => $item['qty_pieces'],
                     ':lat' => $lat,
@@ -2266,7 +2382,7 @@ try {
         $userMap = [(string)$user['id'] => $user, $salesRepId => $repRow];
         json_response(201, [
             'shopSamples' => array_map(
-                static fn(array $ss): array => format_shop_sample_row($ss, $accountMap, $productMap, $userMap),
+                static fn(array $ss): array => format_shop_sample_row($ss, $accountMap, $userMap),
                 $selStmt->fetchAll()
             ),
         ]);

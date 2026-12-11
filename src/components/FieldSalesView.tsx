@@ -132,8 +132,11 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
   );
 
   const singlePieceProducts = useMemo(
-    () => activeProducts.filter(isSinglePieceSampleProduct),
-    [activeProducts]
+    () =>
+      data.sampleProducts !== undefined
+        ? data.sampleProducts.filter((sp) => sp.isActive)
+        : activeProducts.filter(isSinglePieceSampleProduct),
+    [data.sampleProducts, activeProducts]
   );
 
   const [isSampleGiven, setIsSampleGiven] = useState<boolean>(false);
@@ -739,7 +742,7 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
         lng: fresh.lng,
         notes: sampleNotes.trim() || null,
         items: itemsToSubmit.map((it) => ({
-          productId: it.productId,
+          sampleProductId: it.productId,
           fragrance: it.fragrance,
           qtyPieces: it.qtyPieces,
         })),

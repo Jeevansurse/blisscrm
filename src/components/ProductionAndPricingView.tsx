@@ -8,11 +8,19 @@ import {
   Plus,
   Save,
   Search,
+  Trash2,
   UserPlus,
   X,
 } from 'lucide-react';
 import type { Row, Sheet } from 'write-excel-file/browser';
-import { Account, BootstrapPayload, CustomerTier, Product, UserRole } from '../types';
+import {
+  Account,
+  BootstrapPayload,
+  CustomerTier,
+  Product,
+  SampleProduct,
+  UserRole,
+} from '../types';
 import { formatINR } from '../utils/istDate';
 
 interface ProductionAndPricingViewProps {
@@ -51,6 +59,21 @@ interface ProductionAndPricingViewProps {
       isActive?: boolean;
     }
   ) => Promise<void>;
+  onCreateSampleProduct: (payload: {
+    productName: string;
+    weightLabel: string;
+    fragrances: string;
+  }) => Promise<void>;
+  onUpdateSampleProduct: (
+    id: number,
+    payload: {
+      productName: string;
+      weightLabel: string;
+      fragrances: string;
+      isActive: boolean;
+    }
+  ) => Promise<void>;
+  onDeleteSampleProduct: (id: number) => Promise<void>;
 }
 
 export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> = ({
@@ -66,9 +89,12 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
   onSearchAccounts,
   onCreateUser,
   onUpdateUserRole,
+  onCreateSampleProduct,
+  onUpdateSampleProduct,
+  onDeleteSampleProduct,
 }) => {
   const [section, setSection] = useState<
-    'batches' | 'materials' | 'pricing' | 'team' | 'shops'
+    'batches' | 'materials' | 'pricing' | 'samples' | 'team' | 'shops'
   >('batches');
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -212,6 +238,36 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
     (activeRole === 'superadmin' || activeRole === 'marketing_coordinator');
   const canManageTeam = canManageData;
   const isSuperAdmin = actualRole === 'superadmin' && activeRole === 'superadmin';
+
+  // Super Admin Sample SKU Catalog state
+  const sampleProducts = data.sampleProducts || [];
+  const [newSampleSku, setNewSampleSku] = useState({
+    productName: '',
+    weightLabel: 'Single Piece',
+    fragrances: 'Chandan, Rose, Mogra',
+  });
+  const [creatingSampleSku, setCreatingSampleSku] = useState(false);
+  const [editingSampleSku, setEditingSampleSku] = useState<{
+    id: number;
+    productName: string;
+    weightLabel: string;
+    fragrances: string;
+    isActive: boolean;
+  } | null>(null);
+  const [savingSampleSku, setSavingSampleSku] = useState(false);
+  const [confirmDeleteSampleId, setConfirmDeleteSampleId] = useState<number | null>(null);
+  const [deletingSampleId, setDeletingSampleId] = useState<number | null>(null);
+
+  const startEditSampleSku = (sp: SampleProduct) => {
+    setConfirmDeleteSampleId(null);
+    setEditingSampleSku({
+      id: sp.id,
+      productName: sp.productName,
+      weightLabel: sp.weightLabel,
+      fragrances: (sp.fragrances || []).join(', '),
+      isActive: sp.isActive,
+    });
+  };
 
   const roleLabels: Record<UserRole, string> = {
     superadmin: 'Super Admin',
@@ -502,6 +558,19 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
         >
           Products &amp; Pricing ({data.products.length} SKUs)
         </button>
+        {isSuperAdmin && (
+          <button
+            type="button"
+            onClick={() => setSection('samples')}
+            className={`px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap ${
+              section === 'samples'
+                ? 'bg-white text-zinc-900 shadow-xs'
+                : 'text-zinc-600 hover:text-zinc-900'
+            }`}
+          >
+            Sample SKUs ({sampleProducts.length})
+          </button>
+        )}
         <button
           type="button"
           onClick={() => setSection('team')}
@@ -1144,6 +1213,310 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
                     </tr>
                   );
                 })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* SECTION: SAMPLE SKUs (SUPER ADMIN ONLY) */}
+      {section === 'samples' && isSuperAdmin && (
+        <div className="bg-white border border-zinc-200 rounded-2xl p-5 space-y-5">
+          <div>
+            <h3 className="font-display text-base font-semibold text-zinc-900">
+              Sample Product SKUs &amp; Fragrances (Super Admin)
+            </h3>
+            <p className="text-xs text-zinc-500">
+              Add, edit, or delete single-piece sample product names and fragrances shown in Field Sales (&ldquo;Sample given&rdquo;).
+            </p>
+          </div>
+
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!newSampleSku.productName.trim() || creatingSampleSku) return;
+              setCreatingSampleSku(true);
+              setErrorMsg(null);
+              setNotice(null);
+              try {
+                await onCreateSampleProduct({
+                  productName: newSampleSku.productName.trim(),
+                  weightLabel: newSampleSku.weightLabel.trim() || 'Single Piece',
+                  fragrances: newSampleSku.fragrances.trim() || 'Standard',
+                });
+                setNotice(`Added sample SKU "${newSampleSku.productName.trim()}".`);
+                setNewSampleSku({
+                  productName: '',
+                  weightLabel: 'Single Piece',
+                  fragrances: 'Chandan, Rose, Mogra',
+                });
+              } catch (err: any) {
+                setErrorMsg(err?.message || 'Could not add sample SKU.');
+              } finally {
+                setCreatingSampleSku(false);
+              }
+            }}
+            className="grid grid-cols-1 sm:grid-cols-12 gap-3 p-4 rounded-xl bg-emerald-50/40 border border-emerald-200"
+          >
+            <div className="sm:col-span-4">
+              <label className="block text-[11px] font-medium text-zinc-600 mb-1">
+                Sample Product Name *
+              </label>
+              <input
+                required
+                value={newSampleSku.productName}
+                onChange={(e) =>
+                  setNewSampleSku({ ...newSampleSku, productName: e.target.value })
+                }
+                placeholder="e.g. Zipper 115g Sample"
+                className="w-full min-h-[40px] border border-zinc-200 rounded-lg px-3 text-xs bg-white"
+              />
+            </div>
+            <div className="sm:col-span-3">
+              <label className="block text-[11px] font-medium text-zinc-600 mb-1">
+                Pack / Weight Label
+              </label>
+              <input
+                value={newSampleSku.weightLabel}
+                onChange={(e) =>
+                  setNewSampleSku({ ...newSampleSku, weightLabel: e.target.value })
+                }
+                placeholder="Single Piece / 20 Gm"
+                className="w-full min-h-[40px] border border-zinc-200 rounded-lg px-3 text-xs bg-white"
+              />
+            </div>
+            <div className="sm:col-span-3">
+              <label className="block text-[11px] font-medium text-zinc-600 mb-1">
+                Fragrances (comma separated) *
+              </label>
+              <input
+                required
+                value={newSampleSku.fragrances}
+                onChange={(e) =>
+                  setNewSampleSku({ ...newSampleSku, fragrances: e.target.value })
+                }
+                placeholder="Chandan, Rose, Mogra"
+                className="w-full min-h-[40px] border border-zinc-200 rounded-lg px-3 text-xs bg-white"
+              />
+            </div>
+            <div className="sm:col-span-2 flex items-end">
+              <button
+                type="submit"
+                disabled={creatingSampleSku}
+                className="w-full min-h-[40px] px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                {creatingSampleSku ? 'Adding...' : 'Add Sample SKU'}
+              </button>
+            </div>
+          </form>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-zinc-200 text-zinc-500">
+                  <th className="py-2.5 pr-4 font-medium">Sample Product Name</th>
+                  <th className="py-2.5 pr-4 font-medium">Pack Label</th>
+                  <th className="py-2.5 pr-4 font-medium">Fragrances</th>
+                  <th className="py-2.5 pr-4 font-medium">Status</th>
+                  <th className="py-2.5 font-medium text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-100">
+                {sampleProducts.map((sp) => {
+                  const isEditing = editingSampleSku?.id === sp.id;
+                  const isConfirmingDel = confirmDeleteSampleId === sp.id;
+                  return (
+                    <tr key={sp.id} className="hover:bg-zinc-50/70">
+                      <td className="py-3 pr-4 align-top">
+                        {isEditing ? (
+                          <input
+                            value={editingSampleSku.productName}
+                            onChange={(e) =>
+                              setEditingSampleSku({
+                                ...editingSampleSku,
+                                productName: e.target.value,
+                              })
+                            }
+                            className="w-full min-w-[160px] min-h-[34px] border border-amber-400 rounded-lg px-2.5 text-xs bg-white"
+                          />
+                        ) : (
+                          <span className="font-semibold text-zinc-900">{sp.productName}</span>
+                        )}
+                      </td>
+                      <td className="py-3 pr-4 align-top">
+                        {isEditing ? (
+                          <input
+                            value={editingSampleSku.weightLabel}
+                            onChange={(e) =>
+                              setEditingSampleSku({
+                                ...editingSampleSku,
+                                weightLabel: e.target.value,
+                              })
+                            }
+                            className="w-28 min-h-[34px] border border-zinc-200 rounded-lg px-2.5 text-xs bg-white"
+                          />
+                        ) : (
+                          <span className="text-zinc-600">{sp.weightLabel}</span>
+                        )}
+                      </td>
+                      <td className="py-3 pr-4 align-top">
+                        {isEditing ? (
+                          <input
+                            value={editingSampleSku.fragrances}
+                            onChange={(e) =>
+                              setEditingSampleSku({
+                                ...editingSampleSku,
+                                fragrances: e.target.value,
+                              })
+                            }
+                            placeholder="Comma separated"
+                            className="w-full min-w-[200px] min-h-[34px] border border-zinc-200 rounded-lg px-2.5 text-xs bg-white"
+                          />
+                        ) : (
+                          <div className="flex flex-wrap gap-1">
+                            {sp.fragrances.map((f) => (
+                              <span
+                                key={f}
+                                className="px-2 py-0.5 rounded-md bg-zinc-100 text-zinc-700 text-[11px]"
+                              >
+                                {f}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-3 pr-4 align-top">
+                        {isEditing ? (
+                          <label className="inline-flex items-center gap-1.5 text-xs text-zinc-700 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={editingSampleSku.isActive}
+                              onChange={(e) =>
+                                setEditingSampleSku({
+                                  ...editingSampleSku,
+                                  isActive: e.target.checked,
+                                })
+                              }
+                              className="w-3.5 h-3.5 accent-emerald-700"
+                            />
+                            Active
+                          </label>
+                        ) : (
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                              sp.isActive
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-zinc-200 text-zinc-600'
+                            }`}
+                          >
+                            {sp.isActive ? 'Active' : 'Hidden'}
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-3 text-right align-top whitespace-nowrap">
+                        {isEditing ? (
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={savingSampleSku}
+                              onClick={async () => {
+                                if (!editingSampleSku.productName.trim()) return;
+                                setSavingSampleSku(true);
+                                setErrorMsg(null);
+                                try {
+                                  await onUpdateSampleProduct(sp.id, {
+                                    productName: editingSampleSku.productName.trim(),
+                                    weightLabel:
+                                      editingSampleSku.weightLabel.trim() || 'Single Piece',
+                                    fragrances: editingSampleSku.fragrances.trim() || 'Standard',
+                                    isActive: editingSampleSku.isActive,
+                                  });
+                                  setEditingSampleSku(null);
+                                  setNotice(`Updated sample SKU "${editingSampleSku.productName.trim()}".`);
+                                } catch (err: any) {
+                                  setErrorMsg(err?.message || 'Could not update sample SKU.');
+                                } finally {
+                                  setSavingSampleSku(false);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-700 text-white font-semibold cursor-pointer"
+                            >
+                              <Save className="w-3 h-3" />
+                              {savingSampleSku ? 'Saving...' : 'Save'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingSampleSku(null)}
+                              className="px-2 py-1 rounded-lg border border-zinc-200 text-zinc-600 cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : isConfirmingDel ? (
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={deletingSampleId === sp.id}
+                              onClick={async () => {
+                                setDeletingSampleId(sp.id);
+                                setErrorMsg(null);
+                                try {
+                                  await onDeleteSampleProduct(sp.id);
+                                  setConfirmDeleteSampleId(null);
+                                  setNotice(`Deleted sample SKU "${sp.productName}".`);
+                                } catch (err: any) {
+                                  setErrorMsg(err?.message || 'Could not delete sample SKU.');
+                                } finally {
+                                  setDeletingSampleId(null);
+                                }
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white font-semibold cursor-pointer"
+                            >
+                              {deletingSampleId === sp.id ? 'Deleting...' : 'Confirm Delete'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteSampleId(null)}
+                              className="px-2 py-1 rounded-lg border border-zinc-200 text-zinc-600 cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => startEditSampleSku(sp)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700 font-medium cursor-pointer"
+                            >
+                              <Edit3 className="w-3 h-3" />
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingSampleSku(null);
+                                setConfirmDeleteSampleId(sp.id);
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-red-200 bg-red-50/70 hover:bg-red-100 text-red-700 font-medium cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              Delete
+                            </button>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+                {sampleProducts.length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="py-8 text-center text-zinc-500">
+                      No sample SKUs configured yet. Add one above for Field Reps.
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>

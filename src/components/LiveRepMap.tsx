@@ -16,7 +16,7 @@ interface TrailPoint {
   lng: number;
   createdAt: string;
   timestampMs: number;
-  kind: 'heartbeat' | 'checkin' | 'order' | 'shop_added';
+  kind: 'heartbeat' | 'checkin' | 'order' | 'shop_added' | 'sample';
   label: string;
   detail?: string;
   accuracyM?: number | null;
@@ -40,6 +40,22 @@ function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): nu
     Math.sin(dLat / 2) ** 2 +
     Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
   return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function bearingDegrees(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const toDeg = (r: number) => (r * 180) / Math.PI;
+  const dLng = toRad(lng2 - lng1);
+  const y = Math.sin(dLng) * Math.cos(toRad(lat2));
+  const x =
+    Math.cos(toRad(lat1)) * Math.sin(toRad(lat2)) -
+    Math.sin(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.cos(dLng);
+  return (toDeg(Math.atan2(y, x)) + 360) % 360;
+}
+
+function compassLabel(deg: number): string {
+  const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+  return dirs[Math.round(deg / 45) % 8];
 }
 
 function escapeHtml(raw: string): string {
@@ -112,6 +128,8 @@ export const LiveRepMap: React.FC<LiveRepMapProps> = ({ data, onRefresh, refresh
             ? 'shop_added'
             : ping.source === 'first_outlet'
             ? 'checkin'
+            : ping.source === 'sample'
+            ? 'sample'
             : 'heartbeat';
         const label =
           ping.note ||
@@ -119,12 +137,16 @@ export const LiveRepMap: React.FC<LiveRepMapProps> = ({ data, onRefresh, refresh
             ? 'New Shop Added'
             : ping.source === 'first_outlet'
             ? '9:30 AM First Outlet Check-In'
+            : ping.source === 'sample'
+            ? 'Sample Drop'
             : 'Active GPS Ping');
         const detail =
           ping.source === 'shop_added'
             ? 'New Shop Onboarded'
             : ping.source === 'first_outlet'
             ? 'Storefront Photo Verified'
+            : ping.source === 'sample'
+            ? 'Single-Piece Sample Given'
             : undefined;
         points.push({
           lat: ping.lat,
@@ -234,9 +256,31 @@ export const LiveRepMap: React.FC<LiveRepMapProps> = ({ data, onRefresh, refresh
         L.polyline(latLngs, {
           color: trail.color,
           weight: 3.5,
-          opacity: 0.75,
+          opacity: 0.78,
           dashArray: '6 4',
         }).addTo(group);
+
+        // Directional travel arrows along each route leg >= 30m
+        for (let i = 1; i < trail.points.length; i++) {
+          const p1 = trail.points[i - 1];
+          const p2 = trail.points[i];
+          const segKm = haversineKm(p1.lat, p1.lng, p2.lat, p2.lng);
+          if (segKm < 0.03 || segKm >= 80) continue;
+          const deg = bearingDegrees(p1.lat, p1.lng, p2.lat, p2.lng);
+          const midLat = (p1.lat + p2.lat) / 2;
+          const midLng = (p1.lng + p2.lng) / 2;
+          const arrowIcon = L.divIcon({
+            className: 'bliss-route-arrow',
+            html: `<div style="width:18px;height:18px;display:flex;align-items:center;justify-content:center;transform:rotate(${deg.toFixed(1)}deg);filter:drop-shadow(0 1px 2px rgba(255,255,255,0.95));" title="Moving ${compassLabel(deg)}">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="${trail.color}" stroke="#ffffff" stroke-width="2">
+                <path d="M12 2L19 20L12 16L5 20L12 2Z" />
+              </svg>
+            </div>`,
+            iconSize: [18, 18],
+            iconAnchor: [9, 9],
+          });
+          L.marker([midLat, midLng], { icon: arrowIcon, interactive: false }).addTo(group);
+        }
       }
 
       // Check-in & shop visit pins along the trail (skip last point so latest badge renders cleanly on top)
@@ -267,6 +311,8 @@ export const LiveRepMap: React.FC<LiveRepMapProps> = ({ data, onRefresh, refresh
         const badgeColor =
           pt.kind === 'order'
             ? '#15803d'
+            : pt.kind === 'sample'
+            ? '#0d9488'
             : pt.kind === 'shop_added'
             ? '#7c3aed'
             : '#1d4ed8';
@@ -287,9 +333,22 @@ export const LiveRepMap: React.FC<LiveRepMapProps> = ({ data, onRefresh, refresh
           .addTo(group);
       });
 
-      // Latest / Live Rep Position Marker
+      // Latest / Live Rep Position Marker (with live travel-direction arrow)
       if (trail.latestPoint) {
         const lp = trail.latestPoint;
+        let headingDeg: number | null = null;
+        for (let idxBack = trail.points.length - 2; idxBack >= 0; idxBack--) {
+          const prev = trail.points[idxBack];
+          const segKm = haversineKm(prev.lat, prev.lng, lp.lat, lp.lng);
+          if (segKm >= 0.02 && segKm < 80) {
+            headingDeg = bearingDegrees(prev.lat, prev.lng, lp.lat, lp.lng);
+            break;
+          }
+        }
+        const headingArrowHtml =
+          headingDeg !== null
+            ? `<svg width="13" height="13" viewBox="0 0 24 24" fill="#ffffff" style="transform:rotate(${headingDeg.toFixed(1)}deg);flex-shrink:0;" aria-hidden="true"><path d="M12 2L19 20L12 16L5 20L12 2Z"/></svg>`
+            : '';
         const pulseRing = trail.age.isLive
           ? `<span style="position:absolute;inset:-4px;border-radius:9999px;border:2px solid ${trail.color};opacity:0.45;"></span>`
           : '';
@@ -299,18 +358,21 @@ export const LiveRepMap: React.FC<LiveRepMapProps> = ({ data, onRefresh, refresh
             ${pulseRing}
             <span style="width:18px;height:18px;border-radius:9999px;background:rgba(255,255,255,0.22);display:inline-flex;align-items:center;justify-content:center;font-size:10px;">${escapeHtml(trail.initials)}</span>
             <span>${escapeHtml(trail.rep.fullName.split(' ')[0] || 'Rep')}</span>
+            ${headingArrowHtml}
           </div>`,
-          iconSize: [96, 28],
-          iconAnchor: [48, 14],
+          iconSize: [110, 28],
+          iconAnchor: [55, 14],
         });
         L.marker([lp.lat, lp.lng], { icon: repIcon, zIndexOffset: 500 })
           .bindPopup(
-            `<div style="font-size:12px;line-height:1.5;min-width:185px">
+            `<div style="font-size:12px;line-height:1.5;min-width:190px">
               <strong style="font-size:13px;color:#18181b">${escapeHtml(trail.rep.fullName)}</strong><br/>
               <span style="color:#71717a">${escapeHtml(trail.zone)}</span><br/>
               <span style="color:${trail.age.isLive ? '#047857' : '#b45309'};font-weight:600">${escapeHtml(trail.age.text)}</span> · ${escapeHtml(lp.label)}<br/>
               <span>Visits: <strong>${trail.totalVisits}</strong> · Orders: <strong>${trail.bookedCount}</strong> (${escapeHtml(formatINR(trail.bookingValue))})</span><br/>
-              <span>Est. Travel: <strong>${trail.distanceKm.toFixed(1)} km</strong></span>
+              <span>Est. Travel: <strong>${trail.distanceKm.toFixed(1)} km</strong>${
+                headingDeg !== null ? ` · Heading <strong>${compassLabel(headingDeg)}</strong>` : ''
+              }</span>
             </div>`
           )
           .addTo(group);
@@ -519,10 +581,16 @@ export const LiveRepMap: React.FC<LiveRepMapProps> = ({ data, onRefresh, refresh
           <span className="w-2.5 h-2.5 rounded-full bg-emerald-700 inline-block" /> Shop Visit / Booked Order
         </span>
         <span className="inline-flex items-center gap-1.5">
+          <span className="w-2.5 h-2.5 rounded-full bg-teal-600 inline-block" /> Sample Drop
+        </span>
+        <span className="inline-flex items-center gap-1.5">
           <span className="w-2.5 h-2.5 rounded-full bg-violet-600 inline-block" /> New Shop Added
         </span>
         <span className="inline-flex items-center gap-1.5">
           <span className="w-2.5 h-2.5 rounded-full bg-blue-700 inline-block" /> Attendance / First Outlet Check-In
+        </span>
+        <span className="inline-flex items-center gap-1">
+          <span className="font-bold text-amber-800">▲</span> Direction of Travel
         </span>
       </div>
     </section>
