@@ -72,6 +72,7 @@ export interface Account {
   lastDeliveredDate?: string | null;
   daysSinceLastDelivery?: number | null;
   reorderDue?: boolean;
+  createdBy?: string | null;
   createdAt: string;
 }
 

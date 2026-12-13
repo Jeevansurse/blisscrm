@@ -22,6 +22,12 @@ interface TrailPoint {
   accuracyM?: number | null;
 }
 
+interface RoadRouteData {
+  sig: string;
+  path: [number, number][];
+  roadKm: number;
+}
+
 const REP_COLORS = [
   '#b45309', // Amber 700
   '#047857', // Emerald 700
@@ -80,10 +86,81 @@ function formatAgeLabel(isoStr: string | null): { text: string; isLive: boolean 
   return { text: `Last ${formatTimeIST(isoStr)}`, isLive: false };
 }
 
+/**
+ * Downsamples dense heartbeat breadcrumbs cleanly while always keeping real stops (orders, check-ins, new shops, samples)
+ * and collapsing stationary GPS jitter (<30m).
+ */
+function buildRouteWaypoints(points: TrailPoint[]): TrailPoint[] {
+  if (points.length <= 2) return points;
+  const deduped: TrailPoint[] = [];
+  for (const pt of points) {
+    if (pt.kind === 'heartbeat' && pt.accuracyM !== null && pt.accuracyM !== undefined && pt.accuracyM > 150) {
+      continue;
+    }
+    const prev = deduped[deduped.length - 1];
+    if (prev) {
+      const distKm = haversineKm(prev.lat, prev.lng, pt.lat, pt.lng);
+      if (pt.kind === 'heartbeat' && distKm < 0.03) continue;
+      if (pt.kind === 'heartbeat' && distKm > 40) continue; // Ignore stray coarse cell-tower glitch
+    }
+    deduped.push(pt);
+  }
+  if (deduped.length <= 24) return deduped;
+
+  // Keep important events and evenly sample intermediate heartbeats up to 24 waypoints per leg batch
+  const important = deduped.filter((p, idx) => idx === 0 || idx === deduped.length - 1 || p.kind !== 'heartbeat');
+  if (important.length >= 2) return important;
+  const step = Math.ceil(deduped.length / 22);
+  return deduped.filter((_, i) => i === 0 || i === deduped.length - 1 || i % step === 0);
+}
+
+async function fetchOsrmRoadPath(waypoints: TrailPoint[]): Promise<{ path: [number, number][]; roadKm: number } | null> {
+  if (waypoints.length < 2) return null;
+
+  const fullPath: [number, number][] = [];
+  let totalMeters = 0;
+
+  // Query OSRM in batches of <=25 waypoints overlapping at batch boundaries
+  for (let start = 0; start < waypoints.length - 1; start += 24) {
+    const slice = waypoints.slice(start, start + 25);
+    if (slice.length < 2) break;
+    const coordsStr = slice.map((w) => `${w.lng.toFixed(6)},${w.lat.toFixed(6)}`).join(';');
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 7000);
+    try {
+      const res = await fetch(
+        `https://router.project-osrm.org/route/v1/driving/${coordsStr}?overview=full&geometries=geojson`,
+        { signal: controller.signal }
+      );
+      if (!res.ok) return null;
+      const json = await res.json();
+      const route = json?.routes?.[0];
+      const rawCoords: [number, number][] | undefined = route?.geometry?.coordinates;
+      if (!rawCoords || rawCoords.length === 0) return null;
+      totalMeters += Number(route.distance || 0);
+      const latLngs: [number, number][] = rawCoords.map(([lng, lat]) => [lat, lng]);
+      if (fullPath.length > 0) {
+        fullPath.push(...latLngs.slice(1));
+      } else {
+        fullPath.push(...latLngs);
+      }
+    } catch {
+      return null;
+    } finally {
+      window.clearTimeout(timer);
+    }
+  }
+
+  return fullPath.length >= 2 ? { path: fullPath, roadKm: totalMeters / 1000 } : null;
+}
+
 export const LiveRepMap: React.FC<LiveRepMapProps> = ({ data, onRefresh, refreshing }) => {
   const mapHostRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const layerGroupRef = useRef<L.LayerGroup | null>(null);
+  const roadCacheRef = useRef<Map<string, RoadRouteData>>(new Map());
+  const [roadVersion, setRoadVersion] = useState(0);
+  const [routingBusy, setRoutingBusy] = useState(false);
   const [selectedRepId, setSelectedRepId] = useState<string>('ALL');
   const [showRouteLines, setShowRouteLines] = useState<boolean>(true);
 
@@ -120,9 +197,11 @@ export const LiveRepMap: React.FC<LiveRepMapProps> = ({ data, onRefresh, refresh
         });
       }
 
-      // 2. Heartbeat, New Shop & First Outlet GPS breadcrumbs
+      // 2. Heartbeat, New Shop, Sample & First Outlet GPS breadcrumbs
+      let shopAddedPings = 0;
       for (const ping of locations) {
         if (ping.userId !== rep.id) continue;
+        if (ping.source === 'shop_added') shopAddedPings += 1;
         const kind: TrailPoint['kind'] =
           ping.source === 'shop_added'
             ? 'shop_added'
@@ -180,13 +259,29 @@ export const LiveRepMap: React.FC<LiveRepMapProps> = ({ data, onRefresh, refresh
 
       points.sort((a, b) => a.timestampMs - b.timestampMs);
 
-      let distanceKm = 0;
-      for (let i = 1; i < points.length; i++) {
-        const d = haversineKm(points[i - 1].lat, points[i - 1].lng, points[i].lat, points[i].lng);
-        if (d < 80) {
-          distanceKm += d;
-        }
+      const routeWaypoints = buildRouteWaypoints(points);
+      let fallbackKm = 0;
+      for (let i = 1; i < routeWaypoints.length; i++) {
+        const d = haversineKm(
+          routeWaypoints[i - 1].lat,
+          routeWaypoints[i - 1].lng,
+          routeWaypoints[i].lat,
+          routeWaypoints[i].lng
+        );
+        if (d < 80) fallbackKm += d;
       }
+
+      const shopsCreatedToday = data.accounts.filter(
+        (a) => a.createdAt?.startsWith(data.dateIST) && a.createdBy === rep.id
+      ).length;
+      const newShopsCount = Math.max(shopsCreatedToday, shopAddedPings);
+
+      const sig = routeWaypoints
+        .map((p) => `${p.lat.toFixed(4)},${p.lng.toFixed(4)}`)
+        .join('|');
+      const cachedRoad = roadCacheRef.current.get(rep.id);
+      const roadPath = cachedRoad && cachedRoad.sig === sig ? cachedRoad.path : null;
+      const distanceKm = cachedRoad && cachedRoad.sig === sig ? cachedRoad.roadKm : fallbackKm;
 
       const latestPoint = points.length > 0 ? points[points.length - 1] : null;
       const bookedOrders = repOrders.filter((o) => o.visitOutcome === 'Order Booked');
@@ -197,8 +292,12 @@ export const LiveRepMap: React.FC<LiveRepMapProps> = ({ data, onRefresh, refresh
         color,
         initials: initials || 'SR',
         points,
+        routeWaypoints,
+        roadPath,
+        sig,
         latestPoint,
         distanceKm,
+        newShopsCount,
         totalVisits: repOrders.length,
         bookedCount: bookedOrders.length,
         bookingValue: bookedOrders.reduce((s, o) => s + Number(o.totalAmount || 0), 0),
@@ -206,7 +305,43 @@ export const LiveRepMap: React.FC<LiveRepMapProps> = ({ data, onRefresh, refresh
         age,
       };
     });
-  }, [salesReps, data.repLocations, data.dailyBeats, data.orders]);
+  }, [salesReps, data.repLocations, data.dailyBeats, data.orders, data.accounts, data.dateIST, roadVersion]);
+
+  // Fetch road-snapped polylines from OSRM whenever a rep's waypoint signature updates
+  useEffect(() => {
+    if (!showRouteLines) return;
+    const pending = repTrails.filter((t) => {
+      if (t.routeWaypoints.length < 2) return false;
+      const cached = roadCacheRef.current.get(t.rep.id);
+      return !cached || cached.sig !== t.sig;
+    });
+    if (pending.length === 0) return;
+
+    let cancelled = false;
+    setRoutingBusy(true);
+    Promise.all(
+      pending.map(async (t) => {
+        const res = await fetchOsrmRoadPath(t.routeWaypoints);
+        if (res && !cancelled) {
+          roadCacheRef.current.set(t.rep.id, { sig: t.sig, path: res.path, roadKm: res.roadKm });
+          return true;
+        }
+        return false;
+      })
+    )
+      .then((results) => {
+        if (!cancelled && results.some(Boolean)) {
+          setRoadVersion((v) => v + 1);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setRoutingBusy(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [repTrails, showRouteLines]);
 
   const visibleTrails = useMemo(
     () =>
@@ -239,7 +374,7 @@ export const LiveRepMap: React.FC<LiveRepMapProps> = ({ data, onRefresh, refresh
     };
   }, []);
 
-  // Sync markers and route lines when trails or filter change
+  // Sync markers and road-snapped route lines when trails or filter change
   useEffect(() => {
     const map = mapRef.current;
     const group = layerGroupRef.current;
@@ -251,47 +386,58 @@ export const LiveRepMap: React.FC<LiveRepMapProps> = ({ data, onRefresh, refresh
     for (const trail of visibleTrails) {
       if (trail.points.length === 0) continue;
 
-      if (showRouteLines && trail.points.length >= 2) {
-        const latLngs = trail.points.map((p) => [p.lat, p.lng] as [number, number]);
-        L.polyline(latLngs, {
+      if (showRouteLines && trail.routeWaypoints.length >= 2) {
+        const polyCoords =
+          trail.roadPath && trail.roadPath.length >= 2
+            ? trail.roadPath
+            : trail.routeWaypoints.map((p) => [p.lat, p.lng] as [number, number]);
+
+        L.polyline(polyCoords, {
           color: trail.color,
-          weight: 3.5,
-          opacity: 0.78,
-          dashArray: '6 4',
+          weight: 4,
+          opacity: 0.85,
+          lineJoin: 'round',
+          lineCap: 'round',
         }).addTo(group);
 
-        // Directional travel arrows along each route leg >= 30m
-        for (let i = 1; i < trail.points.length; i++) {
-          const p1 = trail.points[i - 1];
-          const p2 = trail.points[i];
-          const segKm = haversineKm(p1.lat, p1.lng, p2.lat, p2.lng);
-          if (segKm < 0.03 || segKm >= 80) continue;
-          const deg = bearingDegrees(p1.lat, p1.lng, p2.lat, p2.lng);
-          const midLat = (p1.lat + p2.lat) / 2;
-          const midLng = (p1.lng + p2.lng) / 2;
-          const arrowIcon = L.divIcon({
-            className: 'bliss-route-arrow',
-            html: `<div style="width:18px;height:18px;display:flex;align-items:center;justify-content:center;transform:rotate(${deg.toFixed(1)}deg);filter:drop-shadow(0 1px 2px rgba(255,255,255,0.95));" title="Moving ${compassLabel(deg)}">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="${trail.color}" stroke="#ffffff" stroke-width="2">
-                <path d="M12 2L19 20L12 16L5 20L12 2Z" />
-              </svg>
-            </div>`,
-            iconSize: [18, 18],
-            iconAnchor: [9, 9],
-          });
-          L.marker([midLat, midLng], { icon: arrowIcon, interactive: false }).addTo(group);
+        // Place clean directional travel chevrons spaced along the actual road path
+        let accumKm = 0;
+        let lastArrowKm = -0.5;
+        for (let i = 1; i < polyCoords.length; i++) {
+          const [lat1, lng1] = polyCoords[i - 1];
+          const [lat2, lng2] = polyCoords[i];
+          const segKm = haversineKm(lat1, lng1, lat2, lng2);
+          accumKm += segKm;
+          if (segKm >= 0.025 && accumKm - lastArrowKm >= 0.45) {
+            lastArrowKm = accumKm;
+            const deg = bearingDegrees(lat1, lng1, lat2, lng2);
+            const arrowIcon = L.divIcon({
+              className: 'bliss-route-arrow',
+              html: `<div style="width:18px;height:18px;display:flex;align-items:center;justify-content:center;transform:rotate(${deg.toFixed(1)}deg);filter:drop-shadow(0 1px 2px rgba(255,255,255,0.95));" title="Moving ${compassLabel(deg)}">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="${trail.color}" stroke="#ffffff" stroke-width="2">
+                  <path d="M12 2L19 20L12 16L5 20L12 2Z" />
+                </svg>
+              </div>`,
+              iconSize: [18, 18],
+              iconAnchor: [9, 9],
+            });
+            L.marker([(lat1 + lat2) / 2, (lng1 + lng2) / 2], {
+              icon: arrowIcon,
+              interactive: false,
+            }).addTo(group);
+          }
         }
       }
 
-      // Check-in & shop visit pins along the trail (skip last point so latest badge renders cleanly on top)
-      trail.points.forEach((pt, i) => {
+      // Check-in, new shop & shop visit pins along the trail (skip last point so latest badge renders cleanly on top)
+      trail.routeWaypoints.forEach((pt, i) => {
         boundsPoints.push([pt.lat, pt.lng]);
-        const isLast = i === trail.points.length - 1;
+        const isLast = i === trail.routeWaypoints.length - 1;
         if (isLast) return;
 
         if (pt.kind === 'heartbeat') {
           L.circleMarker([pt.lat, pt.lng], {
-            radius: 4,
+            radius: 3.5,
             color: trail.color,
             weight: 1.5,
             fillColor: '#ffffff',
@@ -336,9 +482,10 @@ export const LiveRepMap: React.FC<LiveRepMapProps> = ({ data, onRefresh, refresh
       // Latest / Live Rep Position Marker (with live travel-direction arrow)
       if (trail.latestPoint) {
         const lp = trail.latestPoint;
+        boundsPoints.push([lp.lat, lp.lng]);
         let headingDeg: number | null = null;
-        for (let idxBack = trail.points.length - 2; idxBack >= 0; idxBack--) {
-          const prev = trail.points[idxBack];
+        for (let idxBack = trail.routeWaypoints.length - 2; idxBack >= 0; idxBack--) {
+          const prev = trail.routeWaypoints[idxBack];
           const segKm = haversineKm(prev.lat, prev.lng, lp.lat, lp.lng);
           if (segKm >= 0.02 && segKm < 80) {
             headingDeg = bearingDegrees(prev.lat, prev.lng, lp.lat, lp.lng);
@@ -365,13 +512,13 @@ export const LiveRepMap: React.FC<LiveRepMapProps> = ({ data, onRefresh, refresh
         });
         L.marker([lp.lat, lp.lng], { icon: repIcon, zIndexOffset: 500 })
           .bindPopup(
-            `<div style="font-size:12px;line-height:1.5;min-width:190px">
+            `<div style="font-size:12px;line-height:1.5;min-width:205px">
               <strong style="font-size:13px;color:#18181b">${escapeHtml(trail.rep.fullName)}</strong><br/>
               <span style="color:#71717a">${escapeHtml(trail.zone)}</span><br/>
               <span style="color:${trail.age.isLive ? '#047857' : '#b45309'};font-weight:600">${escapeHtml(trail.age.text)}</span> · ${escapeHtml(lp.label)}<br/>
               <span>Visits: <strong>${trail.totalVisits}</strong> · Orders: <strong>${trail.bookedCount}</strong> (${escapeHtml(formatINR(trail.bookingValue))})</span><br/>
-              <span>Est. Travel: <strong>${trail.distanceKm.toFixed(1)} km</strong>${
-                headingDeg !== null ? ` · Heading <strong>${compassLabel(headingDeg)}</strong>` : ''
+              <span>New Shops Added: <strong>${trail.newShopsCount}</strong> · Road Est.: <strong>${trail.distanceKm.toFixed(1)} km</strong>${
+                headingDeg !== null ? ` (${compassLabel(headingDeg)})` : ''
               }</span>
             </div>`
           )
@@ -392,17 +539,22 @@ export const LiveRepMap: React.FC<LiveRepMapProps> = ({ data, onRefresh, refresh
     <section className="bg-white border border-zinc-200 rounded-2xl p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Navigation className="w-4 h-4 text-amber-800" />
             <h3 className="font-display text-base font-semibold text-zinc-900">
-              Live Sales Rep Map &amp; Route Trail ({data.dateIST})
+              Live Sales Rep Map &amp; Road Route Trail ({data.dateIST})
             </h3>
             <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-semibold">
               {activePinsCount} / {repTrails.length} located
             </span>
+            {routingBusy && (
+              <span className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-medium">
+                Snapping to roads...
+              </span>
+            )}
           </div>
           <p className="text-xs text-zinc-500 mt-0.5">
-            Shows live active-app GPS pings alongside 7:45 AM check-ins and every shop visit GPS point
+            Routes follow roads between GPS pins, filtering indoor GPS drift while tracking shops added &amp; visits
           </p>
         </div>
 
@@ -417,7 +569,7 @@ export const LiveRepMap: React.FC<LiveRepMapProps> = ({ data, onRefresh, refresh
             }`}
           >
             <Route className="w-3.5 h-3.5" />
-            {showRouteLines ? 'Route Lines On' : 'Route Lines Off'}
+            {showRouteLines ? 'Road Lines On' : 'Road Lines Off'}
           </button>
           {onRefresh && (
             <button
@@ -534,15 +686,21 @@ export const LiveRepMap: React.FC<LiveRepMapProps> = ({ data, onRefresh, refresh
                   </span>
                 </div>
 
-                <div className="mt-2.5 grid grid-cols-3 gap-2 text-[11px] border-t border-zinc-200/70 pt-2">
+                <div className="mt-2.5 grid grid-cols-4 gap-1.5 text-[11px] border-t border-zinc-200/70 pt-2">
                   <div>
-                    <span className="text-zinc-400 block">Visits / Ord</span>
+                    <span className="text-zinc-400 block">Visits/Ord</span>
                     <span className="font-mono-num font-semibold text-zinc-800">
-                      {t.totalVisits} / {t.bookedCount}
+                      {t.totalVisits}/{t.bookedCount}
                     </span>
                   </div>
                   <div>
-                    <span className="text-zinc-400 block">Distance</span>
+                    <span className="text-zinc-400 block">New Shops</span>
+                    <span className="font-mono-num font-semibold text-violet-700">
+                      {t.newShopsCount}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-zinc-400 block">Road Dist.</span>
                     <span className="font-mono-num font-semibold text-zinc-800">
                       {t.distanceKm.toFixed(1)} km
                     </span>
@@ -590,7 +748,7 @@ export const LiveRepMap: React.FC<LiveRepMapProps> = ({ data, onRefresh, refresh
           <span className="w-2.5 h-2.5 rounded-full bg-blue-700 inline-block" /> Attendance / First Outlet Check-In
         </span>
         <span className="inline-flex items-center gap-1">
-          <span className="font-bold text-amber-800">▲</span> Direction of Travel
+          <span className="font-bold text-amber-800">▲</span> Road Direction of Travel
         </span>
       </div>
     </section>

@@ -28,6 +28,7 @@ import {
   UserRole,
 } from '../types';
 import { calculateInvoiceTotals, InvoiceLineInput } from '../utils/crmLogic';
+import { isValidNumericDraft, NumInput } from './NumInput';
 import { formatINR } from '../utils/istDate';
 
 interface AccountingViewProps {
@@ -1226,17 +1227,16 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
             </div>
             <div>
               <label className="block text-[11px] text-zinc-600 mb-1">Default GST %</label>
-              <input
+              <NumInput
                 disabled={!canEditAccounting}
-                type="number"
-                step="0.5"
+                decimal
                 min={0}
                 max={28}
                 value={settingsDraft.defaultGstPct}
-                onChange={(e) =>
+                onValueChange={(v) =>
                   setSettingsDraft({
                     ...settingsDraft,
-                    defaultGstPct: Number(e.target.value) || 0,
+                    defaultGstPct: v,
                   })
                 }
                 className="w-full min-h-[40px] border border-zinc-200 rounded-lg px-3 bg-zinc-50 font-mono-num"
@@ -1411,13 +1411,12 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                   </div>
                   <div className="sm:col-span-2">
                     <label className="block text-[10px] text-zinc-500">Qty</label>
-                    <input
-                      type="number"
+                    <NumInput
                       min={1}
                       value={it.qty}
-                      onChange={(e) => {
+                      onValueChange={(v) => {
                         const next = [...draftModal.items];
-                        next[idx] = { ...it, qty: Math.max(1, Number(e.target.value) || 1) };
+                        next[idx] = { ...it, qty: v };
                         setDraftModal({ ...draftModal, items: next });
                       }}
                       className="w-full min-h-[34px] border border-zinc-200 rounded-lg px-2 bg-white font-mono-num"
@@ -1425,14 +1424,13 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                   </div>
                   <div className="sm:col-span-2">
                     <label className="block text-[10px] text-zinc-500">Rate (₹)</label>
-                    <input
-                      type="number"
-                      step="0.01"
+                    <NumInput
+                      decimal
                       min={0}
                       value={it.rate}
-                      onChange={(e) => {
+                      onValueChange={(v) => {
                         const next = [...draftModal.items];
-                        next[idx] = { ...it, rate: Math.max(0, Number(e.target.value) || 0) };
+                        next[idx] = { ...it, rate: v };
                         setDraftModal({ ...draftModal, items: next });
                       }}
                       className="w-full min-h-[34px] border border-zinc-200 rounded-lg px-2 bg-white font-mono-num"
@@ -1441,16 +1439,15 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                   <div className="sm:col-span-2 flex items-center gap-1.5">
                     <div className="flex-1">
                       <label className="block text-[10px] text-zinc-500">GST%</label>
-                      <input
-                        type="number"
-                        step="0.5"
+                      <NumInput
+                        decimal
                         min={0}
                         max={28}
                         disabled={draftModal.taxMode === 'NONE'}
                         value={draftModal.taxMode === 'NONE' ? 0 : it.gstPct ?? 5}
-                        onChange={(e) => {
+                        onValueChange={(v) => {
                           const next = [...draftModal.items];
-                          next[idx] = { ...it, gstPct: Number(e.target.value) || 0 };
+                          next[idx] = { ...it, gstPct: v };
                           setDraftModal({ ...draftModal, items: next });
                         }}
                         className="w-full min-h-[34px] border border-zinc-200 rounded-lg px-2 bg-white font-mono-num"
@@ -1508,15 +1505,14 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-zinc-100 text-xs">
               <div>
                 <label className="block text-[11px] text-zinc-600 mb-1">Extra Discount (₹)</label>
-                <input
-                  type="number"
+                <NumInput
+                  decimal
                   min={0}
-                  step="1"
                   value={draftModal.discountAmount}
-                  onChange={(e) =>
+                  onValueChange={(v) =>
                     setDraftModal({
                       ...draftModal,
-                      discountAmount: Math.max(0, Number(e.target.value) || 0),
+                      discountAmount: v,
                     })
                   }
                   className="w-full min-h-[38px] border border-zinc-200 rounded-lg px-2.5 font-mono-num"
@@ -1524,15 +1520,14 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
               </div>
               <div>
                 <label className="block text-[11px] text-zinc-600 mb-1">Freight / Packing (₹)</label>
-                <input
-                  type="number"
+                <NumInput
+                  decimal
                   min={0}
-                  step="1"
                   value={draftModal.freightCharge}
-                  onChange={(e) =>
+                  onValueChange={(v) =>
                     setDraftModal({
                       ...draftModal,
-                      freightCharge: Math.max(0, Number(e.target.value) || 0),
+                      freightCharge: v,
                     })
                   }
                   className="w-full min-h-[38px] border border-zinc-200 rounded-lg px-2.5 font-mono-num"
@@ -1656,11 +1651,14 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                 <label className="block text-[11px] text-zinc-600 mb-1">Amount (₹) *</label>
                 <input
                   required
-                  type="number"
-                  min={1}
-                  step="0.01"
+                  type="text"
+                  inputMode="decimal"
                   value={payModal.amount}
-                  onChange={(e) => setPayModal({ ...payModal, amount: e.target.value })}
+                  onChange={(e) => {
+                    if (isValidNumericDraft(e.target.value, true)) {
+                      setPayModal({ ...payModal, amount: e.target.value });
+                    }
+                  }}
                   className="w-full min-h-[38px] border border-zinc-200 rounded-lg px-3 font-mono-num"
                 />
               </div>
@@ -1751,12 +1749,14 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
               <div>
                 <label className="block text-[11px] text-zinc-600 mb-1">Credit Limit (₹)</label>
                 <input
-                  type="number"
-                  min={0}
+                  type="text"
+                  inputMode="decimal"
                   value={creditModal.creditLimit}
-                  onChange={(e) =>
-                    setCreditModal({ ...creditModal, creditLimit: e.target.value })
-                  }
+                  onChange={(e) => {
+                    if (isValidNumericDraft(e.target.value, true)) {
+                      setCreditModal({ ...creditModal, creditLimit: e.target.value });
+                    }
+                  }}
                   placeholder="No limit"
                   className="w-full min-h-[38px] border border-zinc-200 rounded-lg px-2.5 font-mono-num"
                 />
@@ -1764,11 +1764,14 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
               <div>
                 <label className="block text-[11px] text-zinc-600 mb-1">Credit Days</label>
                 <input
-                  type="number"
-                  min={0}
-                  max={365}
+                  type="text"
+                  inputMode="numeric"
                   value={creditModal.creditDays}
-                  onChange={(e) => setCreditModal({ ...creditModal, creditDays: e.target.value })}
+                  onChange={(e) => {
+                    if (isValidNumericDraft(e.target.value, false)) {
+                      setCreditModal({ ...creditModal, creditDays: e.target.value });
+                    }
+                  }}
                   className="w-full min-h-[38px] border border-zinc-200 rounded-lg px-2.5 font-mono-num"
                 />
               </div>

@@ -24,6 +24,7 @@ import {
   UserRole,
   VisitOutcome,
 } from '../types';
+import { NumInput } from './NumInput';
 import { compressStorefrontPhoto } from '../utils/imageCompress';
 import {
   buildShopkeeperWhatsAppReceipt,
@@ -1214,12 +1215,11 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
                           <label className="block text-[11px] text-zinc-600 mb-1">
                             Qty (Pcs)
                           </label>
-                          <input
-                            type="number"
+                          <NumInput
                             min={1}
                             max={500}
                             value={sampleQty}
-                            onChange={(e) => setSampleQty(Math.max(1, Number(e.target.value) || 1))}
+                            onValueChange={(v) => setSampleQty(v)}
                             className="w-full min-h-[40px] border border-zinc-200 rounded-xl px-2.5 text-xs bg-white font-mono-num"
                           />
                         </div>
@@ -1333,12 +1333,11 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
                 <div className="sm:col-span-3">
                   <label className="block text-xs text-zinc-500 mb-1">Outers</label>
                   <div className="flex gap-2">
-                    <input
-                      type="number"
+                    <NumInput
                       min={1}
                       max={500}
                       value={selQty}
-                      onChange={(e) => setSelQty(Math.max(1, Number(e.target.value) || 1))}
+                      onValueChange={(v) => setSelQty(v)}
                       className="w-16 min-h-[44px] border border-zinc-200 rounded-xl px-2.5 text-sm font-mono-num text-center"
                     />
                     <button

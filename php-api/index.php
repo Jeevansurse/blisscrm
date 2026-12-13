@@ -312,6 +312,7 @@ function format_account_row(array $a, ?array $stats, DateTimeImmutable $refDateO
         'lastDeliveredDate' => $lastDelivered,
         'daysSinceLastDelivery' => $daysSince,
         'reorderDue' => $reorderDue,
+        'createdBy' => isset($a['created_by']) && $a['created_by'] !== null ? (string)$a['created_by'] : null,
         'createdAt' => iso_ist((string)$a['created_at']) ?? '',
     ];
 }
@@ -509,8 +510,9 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
         $deliveryOrdersStmt = $pdo->prepare(
             "SELECT * FROM orders
              WHERE visit_outcome = 'Order Booked'
-               AND (order_date = :d OR dispatch_status IN ('Pending', 'Dispatched'))
-             ORDER BY order_date DESC, created_at DESC"
+               AND (order_date >= DATE_SUB(:d, INTERVAL 14 DAY) OR dispatch_status IN ('Pending', 'Dispatched'))
+             ORDER BY order_date DESC, created_at DESC
+             LIMIT 300"
         );
         $deliveryOrdersStmt->execute([':d' => $dateIST]);
         $deliveryOrdersRows = $deliveryOrdersStmt->fetchAll();
@@ -1644,6 +1646,7 @@ try {
             'latitude' => $a['latitude'] !== null ? (float)$a['latitude'] : null,
             'longitude' => $a['longitude'] !== null ? (float)$a['longitude'] : null,
             'isRepeatCustomer' => (bool)$a['is_repeat_customer'],
+            'createdBy' => isset($a['created_by']) && $a['created_by'] !== null ? (string)$a['created_by'] : null,
             'createdAt' => iso_ist((string)$a['created_at']) ?? '',
         ]);
     }
@@ -1722,6 +1725,7 @@ try {
             'latitude' => $a['latitude'] !== null ? (float)$a['latitude'] : null,
             'longitude' => $a['longitude'] !== null ? (float)$a['longitude'] : null,
             'isRepeatCustomer' => (bool)$a['is_repeat_customer'],
+            'createdBy' => isset($a['created_by']) && $a['created_by'] !== null ? (string)$a['created_by'] : null,
             'createdAt' => iso_ist((string)$a['created_at']) ?? '',
         ]);
     }

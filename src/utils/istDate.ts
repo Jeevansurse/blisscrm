@@ -1,4 +1,4 @@
-import { CartItem, OrderRecord } from '../types';
+import { Account, CartItem, OrderRecord, UserProfile } from '../types';
 
 export function getTodayIST(): string {
   return new Date().toLocaleDateString('en-CA', {
@@ -36,13 +36,28 @@ export function buildEODWhatsAppReport(params: {
   activeLeads: number;
   lowStockCount: number;
   orders: OrderRecord[];
+  accounts?: Account[];
+  users?: UserProfile[];
 }): string {
   const tv = params.targetVisits || 45;
   const tc = params.targetConversions || 25;
   const tn = params.targetNewShops || 10;
-  const repBreakdown = new Map<string, { visits: number; booked: number; revenue: number }>();
+  const userNameById = new Map<string, string>();
+  for (const u of params.users || []) {
+    userNameById.set(u.id, u.fullName);
+  }
+
+  const repBreakdown = new Map<
+    string,
+    { visits: number; booked: number; newShops: number; revenue: number }
+  >();
   for (const o of params.orders) {
-    const cur = repBreakdown.get(o.repName) || { visits: 0, booked: 0, revenue: 0 };
+    const cur = repBreakdown.get(o.repName) || {
+      visits: 0,
+      booked: 0,
+      newShops: 0,
+      revenue: 0,
+    };
     cur.visits += 1;
     if (o.visitOutcome === 'Order Booked') {
       cur.booked += 1;
@@ -51,10 +66,24 @@ export function buildEODWhatsAppReport(params: {
     repBreakdown.set(o.repName, cur);
   }
 
+  for (const acc of params.accounts || []) {
+    if (!acc.createdAt?.startsWith(params.dateIST)) continue;
+    const creatorName = acc.createdBy ? userNameById.get(acc.createdBy) : undefined;
+    if (!creatorName) continue;
+    const cur = repBreakdown.get(creatorName) || {
+      visits: 0,
+      booked: 0,
+      newShops: 0,
+      revenue: 0,
+    };
+    cur.newShops += 1;
+    repBreakdown.set(creatorName, cur);
+  }
+
   const repLines = Array.from(repBreakdown.entries())
     .map(
       ([name, s]) =>
-        `  - ${name}: ${s.visits} visits, ${s.booked} orders (₹${s.revenue.toLocaleString('en-IN')})`
+        `  - ${name}: ${s.visits} visits, ${s.booked} orders, ${s.newShops} new shops (₹${s.revenue.toLocaleString('en-IN')})`
     )
     .join('\n');
 

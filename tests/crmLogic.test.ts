@@ -12,7 +12,12 @@ import {
   normalizeIndianPhone,
   parseCSVText,
 } from '../src/utils/crmLogic';
-import { buildShopkeeperWhatsAppReceipt, formatINR } from '../src/utils/istDate';
+import {
+  buildEODWhatsAppReport,
+  buildShopkeeperWhatsAppReceipt,
+  formatINR,
+} from '../src/utils/istDate';
+import { isValidNumericDraft } from '../src/components/NumInput';
 
 describe('Bliss CRM Core Business Logic', () => {
   it('computes dynamic 30+1 alternate scheme pricing without hardcoded IDs', () => {
@@ -157,5 +162,112 @@ describe('Bliss CRM Core Business Logic', () => {
     );
     expect(est.cgstAmount).toBe(0);
     expect(est.grandTotal).toBe(380);
+  });
+
+  it('includes per-rep new shops added in EOD summary and validates numeric drafts', () => {
+    const report = buildEODWhatsAppReport({
+      dateIST: '2026-12-13',
+      totalVisits: 1,
+      totalConversions: 1,
+      newShopsToday: 2,
+      targetVisits: 45,
+      targetConversions: 25,
+      targetNewShops: 10,
+      repeatPct: 100,
+      totalRevenue: 2400,
+      activeLeads: 3,
+      lowStockCount: 0,
+      orders: [
+        {
+          id: 'o1',
+          orderDate: '2026-12-13',
+          accountId: 'a1',
+          accountName: 'Swastik Kirana',
+          accountContactPerson: 'Owner',
+          accountAddress: 'Sillod',
+          accountType: 'retailer',
+          accountZone: 'Sillod',
+          accountPhone: '9999999999',
+          accountLat: null,
+          accountLng: null,
+          salesRepId: 'u1',
+          repName: 'Kartik Pimprikar',
+          visitOutcome: 'Order Booked',
+          isRepeatOrder: true,
+          paymentMode: 'Cash',
+          checkinLat: null,
+          checkinLng: null,
+          photoUrl: null,
+          remarks: null,
+          items: [],
+          totalAmount: '2400',
+          dispatchStatus: 'Pending',
+          createdAt: '2026-12-13T11:00:00+05:30',
+        },
+      ],
+      users: [
+        {
+          id: 'u1',
+          uid: null,
+          email: null,
+          fullName: 'Kartik Pimprikar',
+          role: 'sales_rep',
+          phone: '9999999999',
+          assignedZone: null,
+          isActive: true,
+        },
+        {
+          id: 'u2',
+          uid: null,
+          email: null,
+          fullName: 'Mr. Nagori Saiffuddin',
+          role: 'sales_rep',
+          phone: '8888888888',
+          assignedZone: null,
+          isActive: true,
+        },
+      ],
+      accounts: [
+        {
+          id: 'a2',
+          businessName: 'Warad Kirana',
+          contactPerson: 'Owner',
+          phone: '7777777777',
+          accountType: 'retailer',
+          zone: 'Phulambri',
+          address: 'Phulambri',
+          potentialTier: null,
+          latitude: null,
+          longitude: null,
+          isRepeatCustomer: false,
+          createdBy: 'u2',
+          createdAt: '2026-12-13T14:12:00+05:30',
+        },
+        {
+          id: 'a3',
+          businessName: 'Swastik Kirana',
+          contactPerson: 'Owner',
+          phone: '9999999999',
+          accountType: 'retailer',
+          zone: 'Sillod',
+          address: 'Sillod',
+          potentialTier: null,
+          latitude: null,
+          longitude: null,
+          isRepeatCustomer: false,
+          createdBy: 'u1',
+          createdAt: '2026-12-13T15:33:00+05:30',
+        },
+      ],
+    });
+    expect(report).toContain('New Shops Added:* 2 / 10 Target');
+    expect(report).toContain('Kartik Pimprikar: 1 visits, 1 orders, 1 new shops');
+    expect(report).toContain('Mr. Nagori Saiffuddin: 0 visits, 0 orders, 1 new shops');
+
+    expect(isValidNumericDraft('', true)).toBe(true);
+    expect(isValidNumericDraft('125.50', true)).toBe(true);
+    expect(isValidNumericDraft('12.5.1', true)).toBe(false);
+    expect(isValidNumericDraft('abc', false)).toBe(false);
+    expect(isValidNumericDraft('24', false)).toBe(true);
   });
 });

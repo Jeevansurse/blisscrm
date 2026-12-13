@@ -28,6 +28,7 @@ import {
   formatINR,
   formatTimeIST,
 } from '../utils/istDate';
+import { NumInput } from './NumInput';
 const LiveRepMap = lazy(() =>
   import('./LiveRepMap').then((m) => ({ default: m.LiveRepMap }))
 );
@@ -155,29 +156,49 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
     return salesReps.map((rep) => {
       const repOrders = data.orders.filter((o) => o.salesRepId === rep.id);
       const booked = repOrders.filter((o) => o.visitOutcome === 'Order Booked');
+      const newShops = data.accounts.filter(
+        (a) => a.createdAt?.startsWith(data.dateIST) && a.createdBy === rep.id
+      ).length;
       return {
         name: rep.fullName.split(' ').slice(0, 2).join(' '),
         visits: repOrders.length,
         orders: booked.length,
+        newShops,
         revenue: booked.reduce((s, o) => s + Number(o.totalAmount || 0), 0),
       };
     });
-  }, [salesReps, data.orders]);
+  }, [salesReps, data.orders, data.accounts, data.dateIST]);
 
   const zonePerformance = useMemo(() => {
     const map = new Map<
       string,
-      { zone: string; totalVisits: number; bookedOrders: number; repeatOrders: number; bookingValue: number }
+      {
+        zone: string;
+        totalVisits: number;
+        bookedOrders: number;
+        newShops: number;
+        repeatOrders: number;
+        bookingValue: number;
+      }
     >();
-    for (const o of data.orders) {
-      const zone = (o.accountZone || 'Unassigned').trim() || 'Unassigned';
-      const entry = map.get(zone) || {
+    const getOrCreateZone = (rawZone?: string | null) => {
+      const zone = (rawZone || 'Unassigned').trim() || 'Unassigned';
+      const existing = map.get(zone);
+      if (existing) return existing;
+      const created = {
         zone,
         totalVisits: 0,
         bookedOrders: 0,
+        newShops: 0,
         repeatOrders: 0,
         bookingValue: 0,
       };
+      map.set(zone, created);
+      return created;
+    };
+
+    for (const o of data.orders) {
+      const entry = getOrCreateZone(o.accountZone);
       entry.totalVisits += 1;
       if (o.visitOutcome === 'Order Booked') {
         entry.bookedOrders += 1;
@@ -186,12 +207,21 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
           entry.repeatOrders += 1;
         }
       }
-      map.set(zone, entry);
     }
+
+    for (const acc of data.accounts) {
+      if (!acc.createdAt?.startsWith(data.dateIST)) continue;
+      const entry = getOrCreateZone(acc.zone);
+      entry.newShops += 1;
+    }
+
     return Array.from(map.values()).sort(
-      (a, b) => b.bookingValue - a.bookingValue || b.totalVisits - a.totalVisits
+      (a, b) =>
+        b.bookingValue - a.bookingValue ||
+        b.totalVisits - a.totalVisits ||
+        b.newShops - a.newShops
     );
-  }, [data.orders]);
+  }, [data.orders, data.accounts, data.dateIST]);
 
   const eodReportText = useMemo(
     () =>
@@ -208,6 +238,8 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
         activeLeads: data.leads.filter((l) => l.stage !== 'Lost' && l.stage !== 'Converted').length,
         lowStockCount: lowStockSkus.length,
         orders: data.orders,
+        accounts: data.accounts,
+        users: data.users,
       }),
     [
       data.dateIST,
@@ -222,6 +254,8 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
       data.leads,
       lowStockSkus.length,
       data.orders,
+      data.accounts,
+      data.users,
     ]
   );
 
@@ -246,6 +280,7 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
       'GPS Lat',
       'GPS Lng',
     ];
+    const userById = new Map(data.users.map((u) => [u.id, u.fullName]));
     const rows = data.orders.map((o) => [
       o.orderDate,
       formatTimeIST(o.createdAt),
@@ -260,7 +295,23 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
       o.checkinLat ?? '',
       o.checkinLng ?? '',
     ]);
-    const csv = [header, ...rows]
+    const newShopRows = data.accounts
+      .filter((a) => a.createdAt?.startsWith(data.dateIST))
+      .map((a) => [
+        data.dateIST,
+        formatTimeIST(a.createdAt),
+        (a.createdBy && userById.get(a.createdBy)) || 'Sales Team',
+        a.businessName,
+        a.zone,
+        a.accountType,
+        'New Shop Added',
+        'No',
+        0,
+        '—',
+        a.latitude ?? '',
+        a.longitude ?? '',
+      ]);
+    const csv = [header, ...rows, ...newShopRows]
       .map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','))
       .join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -467,8 +518,8 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Executive 4-Column Vitals Strip */}
-      <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      {/* Executive 5-Column Vitals Strip */}
+      <section className="grid grid-cols-2 lg:grid-cols-5 gap-4">
         <div className="bg-white border border-zinc-200 rounded-2xl p-5">
           <p className="text-xs font-medium text-zinc-500">Today&apos;s Booking Value</p>
           <p className="mt-2 font-mono-num text-2xl sm:text-3xl font-bold text-zinc-900">
@@ -500,6 +551,16 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
         </div>
 
         <div className="bg-white border border-zinc-200 rounded-2xl p-5">
+          <p className="text-xs font-medium text-zinc-500">New Shops Added</p>
+          <p className="mt-2 font-mono-num text-2xl sm:text-3xl font-bold text-violet-700">
+            {newShopsToday} <span className="text-base font-normal text-zinc-400">/ {targetNewShops}</span>
+          </p>
+          <p className="mt-1 text-xs text-zinc-500">
+            {targetNewShops > 0 ? Math.round((newShopsToday / targetNewShops) * 100) : 0}% of daily target
+          </p>
+        </div>
+
+        <div className="col-span-2 lg:col-span-1 bg-white border border-zinc-200 rounded-2xl p-5">
           <p className="text-xs font-medium text-zinc-500">Repeat Order Rule</p>
           <p
             className={`mt-2 font-mono-num text-2xl sm:text-3xl font-bold ${
@@ -566,7 +627,9 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
               <h3 className="font-display text-base font-semibold text-zinc-900">
                 Field Rep Activity Comparison
               </h3>
-              <p className="text-xs text-zinc-500">Visits vs. booked orders logged today (IST)</p>
+              <p className="text-xs text-zinc-500">
+                Visits, booked orders &amp; new shops added today (IST)
+              </p>
             </div>
             <button
               type="button"
@@ -590,8 +653,9 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
                     fontSize: '12px',
                   }}
                 />
-                <Bar dataKey="visits" name="Shop Visits" fill="#d97706" radius={[6, 6, 0, 0]} maxBarSize={36} />
-                <Bar dataKey="orders" name="Orders Booked" fill="#15803d" radius={[6, 6, 0, 0]} maxBarSize={36} />
+                <Bar dataKey="visits" name="Shop Visits" fill="#d97706" radius={[6, 6, 0, 0]} maxBarSize={32} />
+                <Bar dataKey="orders" name="Orders Booked" fill="#15803d" radius={[6, 6, 0, 0]} maxBarSize={32} />
+                <Bar dataKey="newShops" name="New Shops" fill="#7c3aed" radius={[6, 6, 0, 0]} maxBarSize={32} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -654,6 +718,7 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
                 <th className="py-2.5 pr-4 font-medium">Zone</th>
                 <th className="py-2.5 pr-4 font-medium text-right">Total Visits</th>
                 <th className="py-2.5 pr-4 font-medium text-right">Booked Orders</th>
+                <th className="py-2.5 pr-4 font-medium text-right">New Shops</th>
                 <th className="py-2.5 pr-4 font-medium text-right">Conversion %</th>
                 <th className="py-2.5 pr-4 font-medium text-right">Repeat Orders</th>
                 <th className="py-2.5 font-medium text-right">Booking Value</th>
@@ -672,6 +737,9 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
                     <td className="py-2.5 pr-4 text-right font-mono-num font-semibold text-emerald-700">
                       {z.bookedOrders}
                     </td>
+                    <td className="py-2.5 pr-4 text-right font-mono-num font-semibold text-violet-700">
+                      {z.newShops}
+                    </td>
                     <td className="py-2.5 pr-4 text-right font-mono-num text-zinc-600">{convPct}%</td>
                     <td className="py-2.5 pr-4 text-right font-mono-num text-zinc-600">
                       {z.repeatOrders}
@@ -684,8 +752,8 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
               })}
               {zonePerformance.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="py-6 text-center text-zinc-500">
-                    No shop visits or booked orders logged for {data.dateIST} yet.
+                  <td colSpan={7} className="py-6 text-center text-zinc-500">
+                    No shop visits, new shops, or booked orders logged for {data.dateIST} yet.
                   </td>
                 </tr>
               )}
@@ -697,6 +765,9 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
                   <td className="py-2.5 pr-4 text-right font-mono-num">{totalVisits}</td>
                   <td className="py-2.5 pr-4 text-right font-mono-num text-emerald-700">
                     {totalConversions}
+                  </td>
+                  <td className="py-2.5 pr-4 text-right font-mono-num text-violet-700">
+                    {newShopsToday}
                   </td>
                   <td className="py-2.5 pr-4 text-right font-mono-num">
                     {totalVisits > 0 ? Math.round((totalConversions / totalVisits) * 100) : 0}%
@@ -786,35 +857,28 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
             </div>
             <div className="sm:col-span-1">
               <label className="block text-[11px] font-medium text-zinc-500 mb-1">Visits</label>
-              <input
-                type="number"
+              <NumInput
                 min={1}
                 value={beatForm.targetVisits}
-                onChange={(e) => setBeatForm({ ...beatForm, targetVisits: Number(e.target.value) })}
+                onValueChange={(v) => setBeatForm({ ...beatForm, targetVisits: v })}
                 className="w-full min-h-[40px] border border-zinc-200 rounded-lg px-2 text-xs font-mono-num bg-white"
               />
             </div>
             <div className="sm:col-span-1">
               <label className="block text-[11px] font-medium text-zinc-500 mb-1">Orders</label>
-              <input
-                type="number"
+              <NumInput
                 min={1}
                 value={beatForm.targetConversions}
-                onChange={(e) =>
-                  setBeatForm({ ...beatForm, targetConversions: Number(e.target.value) })
-                }
+                onValueChange={(v) => setBeatForm({ ...beatForm, targetConversions: v })}
                 className="w-full min-h-[40px] border border-zinc-200 rounded-lg px-2 text-xs font-mono-num bg-white"
               />
             </div>
             <div className="sm:col-span-1">
               <label className="block text-[11px] font-medium text-zinc-500 mb-1">New</label>
-              <input
-                type="number"
+              <NumInput
                 min={0}
                 value={beatForm.targetNewShops}
-                onChange={(e) =>
-                  setBeatForm({ ...beatForm, targetNewShops: Number(e.target.value) })
-                }
+                onValueChange={(v) => setBeatForm({ ...beatForm, targetNewShops: v })}
                 className="w-full min-h-[40px] border border-zinc-200 rounded-lg px-2 text-xs font-mono-num bg-white"
               />
             </div>

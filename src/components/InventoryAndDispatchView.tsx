@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Edit3, PackageCheck, Plus, Trash2, Truck, X } from 'lucide-react';
 import { BootstrapPayload, OrderRecord, UserRole } from '../types';
 import { formatINR, formatTimeIST } from '../utils/istDate';
+import { NumInput } from './NumInput';
 
 interface InventoryAndDispatchViewProps {
   data: BootstrapPayload;
@@ -391,13 +392,10 @@ export const InventoryAndDispatchView: React.FC<InventoryAndDispatchViewProps> =
                     </option>
                   ))}
                 </select>
-                <input
-                  type="number"
+                <NumInput
                   min={1}
                   value={sampleForm.qtyOuters}
-                  onChange={(e) =>
-                    setSampleForm({ ...sampleForm, qtyOuters: Math.max(1, Number(e.target.value)) })
-                  }
+                  onValueChange={(v) => setSampleForm({ ...sampleForm, qtyOuters: v })}
                   className="min-h-[42px] border border-zinc-200 rounded-xl px-3 text-sm font-mono-num"
                   placeholder="Outers"
                 />
@@ -570,20 +568,17 @@ export const InventoryAndDispatchView: React.FC<InventoryAndDispatchViewProps> =
                         </option>
                       ))}
                     </select>
-                    <input
-                      type="number"
+                    <NumInput
                       min={1}
                       required
                       value={item.qtyOuters}
-                      onChange={(e) =>
+                      onValueChange={(v) =>
                         setEditingOrder((prev) =>
                           prev
                             ? {
                                 ...prev,
                                 items: prev.items.map((it, i) =>
-                                  i === idx
-                                    ? { ...it, qtyOuters: Math.max(1, Number(e.target.value)) }
-                                    : it
+                                  i === idx ? { ...it, qtyOuters: v } : it
                                 ),
                               }
                             : prev

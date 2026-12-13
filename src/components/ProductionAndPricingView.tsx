@@ -22,6 +22,7 @@ import {
   UserRole,
 } from '../types';
 import { formatINR } from '../utils/istDate';
+import { isValidNumericDraft, NumInput } from './NumInput';
 
 interface ProductionAndPricingViewProps {
   data: BootstrapPayload;
@@ -641,17 +642,11 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
                   </div>
                   <div>
                     <label className="block text-xs text-zinc-500 mb-1">Outers Produced</label>
-                    <input
-                      type="number"
+                    <NumInput
                       min={1}
                       required
                       value={batchForm.outersProduced}
-                      onChange={(e) =>
-                        setBatchForm({
-                          ...batchForm,
-                          outersProduced: Math.max(1, Number(e.target.value) || 1),
-                        })
-                      }
+                      onValueChange={(v) => setBatchForm({ ...batchForm, outersProduced: v })}
                       className="w-full min-h-[42px] border border-zinc-200 rounded-xl px-3 text-sm font-mono-num"
                     />
                   </div>
@@ -699,11 +694,14 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
                   <div>
                     <label className="block text-xs text-zinc-500 mb-1">Wastage (kg)</label>
                     <input
-                      type="number"
-                      step="0.1"
-                      min={0}
+                      type="text"
+                      inputMode="decimal"
                       value={batchForm.wastageQty}
-                      onChange={(e) => setBatchForm({ ...batchForm, wastageQty: e.target.value })}
+                      onChange={(e) => {
+                        if (isValidNumericDraft(e.target.value, true)) {
+                          setBatchForm({ ...batchForm, wastageQty: e.target.value });
+                        }
+                      }}
                       className="w-full min-h-[42px] border border-zinc-200 rounded-xl px-3 text-sm font-mono-num"
                     />
                   </div>
@@ -840,15 +838,16 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
                       <td className="py-3 pr-4 text-right">
                         {canLogProduction ? (
                           <input
-                            type="number"
-                            step="0.5"
+                            type="text"
+                            inputMode="decimal"
                             value={draft.stock}
-                            onChange={(e) =>
+                            onChange={(e) => {
+                              if (!isValidNumericDraft(e.target.value, true)) return;
                               setRmDrafts((prev) => ({
                                 ...prev,
                                 [rm.id]: { ...draft, stock: e.target.value },
-                              }))
-                            }
+                              }));
+                            }}
                             className="w-24 border border-zinc-200 rounded-lg px-2 py-1.5 text-right font-mono-num"
                           />
                         ) : (
@@ -994,44 +993,50 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
               />
               <input
                 required
-                type="number"
-                step="0.5"
-                min={0}
+                type="text"
+                inputMode="decimal"
                 value={newProductForm.mrp}
-                onChange={(e) => setNewProductForm({ ...newProductForm, mrp: e.target.value })}
+                onChange={(e) => {
+                  if (isValidNumericDraft(e.target.value, true)) {
+                    setNewProductForm({ ...newProductForm, mrp: e.target.value });
+                  }
+                }}
                 placeholder="MRP (₹) *"
                 className="min-h-[40px] border border-zinc-200 rounded-lg px-3 text-xs font-mono-num bg-white"
               />
               <input
-                type="number"
-                step="0.5"
-                min={0}
+                type="text"
+                inputMode="decimal"
                 value={newProductForm.retailerRate}
-                onChange={(e) =>
-                  setNewProductForm({ ...newProductForm, retailerRate: e.target.value })
-                }
+                onChange={(e) => {
+                  if (isValidNumericDraft(e.target.value, true)) {
+                    setNewProductForm({ ...newProductForm, retailerRate: e.target.value });
+                  }
+                }}
                 placeholder="Retailer Rate (defaults MRP)"
                 className="min-h-[40px] border border-zinc-200 rounded-lg px-3 text-xs font-mono-num bg-white"
               />
               <input
-                type="number"
-                step="0.5"
-                min={0}
+                type="text"
+                inputMode="decimal"
                 value={newProductForm.wholesalerRate}
-                onChange={(e) =>
-                  setNewProductForm({ ...newProductForm, wholesalerRate: e.target.value })
-                }
+                onChange={(e) => {
+                  if (isValidNumericDraft(e.target.value, true)) {
+                    setNewProductForm({ ...newProductForm, wholesalerRate: e.target.value });
+                  }
+                }}
                 placeholder="Wholesaler Rate (defaults Retailer)"
                 className="min-h-[40px] border border-zinc-200 rounded-lg px-3 text-xs font-mono-num bg-white"
               />
               <input
-                type="number"
-                step="0.5"
-                min={0}
+                type="text"
+                inputMode="decimal"
                 value={newProductForm.distributorRate}
-                onChange={(e) =>
-                  setNewProductForm({ ...newProductForm, distributorRate: e.target.value })
-                }
+                onChange={(e) => {
+                  if (isValidNumericDraft(e.target.value, true)) {
+                    setNewProductForm({ ...newProductForm, distributorRate: e.target.value });
+                  }
+                }}
                 placeholder="Distributor Rate (defaults Wholesaler)"
                 className="min-h-[40px] border border-zinc-200 rounded-lg px-3 text-xs font-mono-num bg-white"
               />
@@ -1110,29 +1115,31 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
                               <div className="inline-flex flex-col items-end gap-1">
                                 <div className="inline-flex items-center gap-1 justify-end">
                                   <input
-                                    type="number"
-                                    step="0.5"
+                                    type="text"
+                                    inputMode="decimal"
                                     value={draft.rate}
-                                    onChange={(e) =>
+                                    onChange={(e) => {
+                                      if (!isValidNumericDraft(e.target.value, true)) return;
                                       setPriceDrafts((prev) => ({
                                         ...prev,
                                         [pr.id]: { ...draft, rate: e.target.value },
-                                      }))
-                                    }
+                                      }));
+                                    }}
                                     title="With-scheme outer rate"
                                     className="w-20 border border-zinc-200 rounded-lg px-2 py-1 text-right font-mono-num"
                                   />
                                   <input
-                                    type="number"
-                                    step="0.5"
+                                    type="text"
+                                    inputMode="decimal"
                                     value={draft.without}
                                     placeholder="w/o"
-                                    onChange={(e) =>
+                                    onChange={(e) => {
+                                      if (!isValidNumericDraft(e.target.value, true)) return;
                                       setPriceDrafts((prev) => ({
                                         ...prev,
                                         [pr.id]: { ...draft, without: e.target.value },
-                                      }))
-                                    }
+                                      }));
+                                    }}
                                     title="Without-scheme unit rate (optional)"
                                     className="w-16 border border-zinc-200 rounded-lg px-2 py-1 text-right font-mono-num text-[11px]"
                                   />
@@ -2019,21 +2026,26 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
                 />
                 <input
                   required
-                  type="number"
-                  step="0.5"
-                  min={0}
+                  type="text"
+                  inputMode="decimal"
                   value={editingProduct.mrp}
-                  onChange={(e) => setEditingProduct({ ...editingProduct, mrp: e.target.value })}
+                  onChange={(e) => {
+                    if (isValidNumericDraft(e.target.value, true)) {
+                      setEditingProduct({ ...editingProduct, mrp: e.target.value });
+                    }
+                  }}
                   placeholder="MRP (₹) *"
                   className="min-h-[40px] border border-zinc-200 rounded-xl px-3 text-sm font-mono-num"
                 />
                 <input
-                  type="number"
-                  min={0}
+                  type="text"
+                  inputMode="numeric"
                   value={editingProduct.minStockOuters}
-                  onChange={(e) =>
-                    setEditingProduct({ ...editingProduct, minStockOuters: e.target.value })
-                  }
+                  onChange={(e) => {
+                    if (isValidNumericDraft(e.target.value, false)) {
+                      setEditingProduct({ ...editingProduct, minStockOuters: e.target.value });
+                    }
+                  }}
                   placeholder="Min Stock"
                   className="min-h-[40px] border border-zinc-200 rounded-xl px-3 text-sm font-mono-num"
                 />

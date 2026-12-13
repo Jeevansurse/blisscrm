@@ -17,6 +17,7 @@ import {
 import { BootstrapPayload, Lead, LeadStage, UserRole } from '../types';
 import { formatINR } from '../utils/istDate';
 import { mapSpreadsheetRows, parseCSVText, type ParsedImportRow } from '../utils/crmLogic';
+import { isValidNumericDraft, NumInput } from './NumInput';
 
 interface LeadsAndSurveysViewProps {
   data: BootstrapPayload;
@@ -1233,11 +1234,14 @@ export const LeadsAndSurveysView: React.FC<LeadsAndSurveysViewProps> = ({
                 />
                 <input
                   required
-                  type="number"
-                  step="0.5"
-                  min={0}
+                  type="text"
+                  inputMode="decimal"
                   value={surveyForm.price}
-                  onChange={(e) => setSurveyForm({ ...surveyForm, price: e.target.value })}
+                  onChange={(e) => {
+                    if (isValidNumericDraft(e.target.value, true)) {
+                      setSurveyForm({ ...surveyForm, price: e.target.value });
+                    }
+                  }}
                   placeholder="Retail / MRP Price (₹) *"
                   className="min-h-[42px] border border-zinc-200 rounded-xl px-3 text-sm font-mono-num"
                 />
@@ -1480,17 +1484,11 @@ export const LeadsAndSurveysView: React.FC<LeadsAndSurveysViewProps> = ({
               <div className="grid grid-cols-3 gap-2">
                 <div>
                   <label className="block text-zinc-500 mb-1">Qty *</label>
-                  <input
-                    type="number"
+                  <NumInput
                     min={1}
                     required
                     value={sampleForm.sampleQty}
-                    onChange={(e) =>
-                      setSampleForm({
-                        ...sampleForm,
-                        sampleQty: Math.max(1, Number(e.target.value)),
-                      })
-                    }
+                    onValueChange={(v) => setSampleForm({ ...sampleForm, sampleQty: v })}
                     className="w-full min-h-[40px] border border-zinc-200 rounded-xl px-3 text-sm font-mono-num"
                   />
                 </div>

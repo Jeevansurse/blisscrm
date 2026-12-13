@@ -17,6 +17,7 @@ import {
 import type { Row, Sheet } from 'write-excel-file/browser';
 import { BootstrapPayload, OrderRecord, UserRole } from '../types';
 import { formatINR, formatTimeIST } from '../utils/istDate';
+import { isValidNumericDraft } from './NumInput';
 
 interface DeliveryViewProps {
   data: BootstrapPayload;
@@ -430,6 +431,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
               type="button"
               disabled={filteredOrders.length === 0 || exporting}
               onClick={() => handleDownloadExcel('shop')}
+              title={filteredOrders.length === 0 ? 'No booked orders match current filters' : 'Download Shop-Wise Excel route sheet'}
               className="min-h-[40px] px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
               <FileSpreadsheet className="w-4 h-4" />
@@ -439,6 +441,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
               type="button"
               disabled={filteredOrders.length === 0 || exporting}
               onClick={() => handleDownloadExcel('address')}
+              title={filteredOrders.length === 0 ? 'No booked orders match current filters' : 'Download Address-Wise Excel route sheet'}
               className="min-h-[40px] px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
               <FileSpreadsheet className="w-4 h-4" />
@@ -465,7 +468,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
             className="lg:col-span-2 min-h-[40px] border border-zinc-200 rounded-xl px-3 text-xs bg-white font-mono-num"
             aria-label="Filter by order date"
           >
-            <option value="All">All Active &amp; Today</option>
+            <option value="All">Recent 14 Days &amp; Active</option>
             {dates.map((d) => (
               <option key={d} value={d}>
                 {d}
@@ -902,11 +905,14 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                     Amount Collected (₹)
                   </label>
                   <input
-                    type="number"
-                    min={0}
-                    step="1"
+                    type="text"
+                    inputMode="decimal"
                     value={collectedAmount}
-                    onChange={(e) => setCollectedAmount(e.target.value)}
+                    onChange={(e) => {
+                      if (isValidNumericDraft(e.target.value, true)) {
+                        setCollectedAmount(e.target.value);
+                      }
+                    }}
                     placeholder="0 (Credit / Udhar)"
                     className="w-full min-h-[40px] border border-zinc-200 rounded-lg px-3 bg-white font-mono-num text-xs"
                   />
