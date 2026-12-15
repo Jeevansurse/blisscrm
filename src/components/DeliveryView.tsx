@@ -112,8 +112,10 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
   const canMarkDelivered =
     !isReadOnlyMonitor && ['delivery', 'superadmin', 'marketing_coordinator'].includes(activeRole);
   const canReviewRates =
-    !isReadOnlyMonitor &&
-    ['superadmin', 'marketing_coordinator', 'sales_manager', 'accountant'].includes(activeRole);
+    (activeRole === 'owner' || !isReadOnlyMonitor) &&
+    ['superadmin', 'marketing_coordinator', 'sales_manager', 'accountant', 'owner'].includes(
+      activeRole
+    );
   const showActionColumn = canMarkDispatched || canMarkDelivered || canReviewRates;
 
   const baseOrders = useMemo(() => {
@@ -203,6 +205,138 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
     (o) => o.dispatchStatus === 'Pending' || o.dispatchStatus === 'Dispatched'
   ).length;
   const deliveredCount = filteredOrders.filter((o) => o.dispatchStatus === 'Delivered').length;
+
+  const packingSummary = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        skuName: string;
+        fragrance: string;
+        pendingOuters: number;
+        dispatchedOuters: number;
+        deliveredOuters: number;
+        totalOuters: number;
+        totalAmount: number;
+      }
+    >();
+    for (const o of filteredOrders) {
+      if (o.dispatchStatus === 'Cancelled') continue;
+      for (const it of o.items) {
+        const skuName = it.productName || `SKU #${it.productId}`;
+        const frag = it.fragrance || 'Standard';
+        const qty = Number(it.qtyOuters || 0);
+        const amt = Number(it.lineTotal || 0);
+        const key = `${skuName}|||${frag}`;
+        const row = map.get(key) || {
+          skuName,
+          fragrance: frag,
+          pendingOuters: 0,
+          dispatchedOuters: 0,
+          deliveredOuters: 0,
+          totalOuters: 0,
+          totalAmount: 0,
+        };
+        if (o.dispatchStatus === 'Pending') row.pendingOuters += qty;
+        else if (o.dispatchStatus === 'Dispatched') row.dispatchedOuters += qty;
+        else if (o.dispatchStatus === 'Delivered') row.deliveredOuters += qty;
+        row.totalOuters += qty;
+        row.totalAmount += amt;
+        map.set(key, row);
+      }
+    }
+    return Array.from(map.values()).sort(
+      (a, b) => a.skuName.localeCompare(b.skuName) || a.fragrance.localeCompare(b.fragrance)
+    );
+  }, [filteredOrders]);
+
+  const packingTotals = useMemo(
+    () =>
+      packingSummary.reduce(
+        (acc, p) => ({
+          pending: acc.pending + p.pendingOuters,
+          dispatched: acc.dispatched + p.dispatchedOuters,
+          delivered: acc.delivered + p.deliveredOuters,
+          totalOuters: acc.totalOuters + p.totalOuters,
+          totalAmount: acc.totalAmount + p.totalAmount,
+        }),
+        { pending: 0, dispatched: 0, delivered: 0, totalOuters: 0, totalAmount: 0 }
+      ),
+    [packingSummary]
+  );
+
+  const handleDownloadPackingExcel = async () => {
+    if (packingSummary.length === 0 || exporting) return;
+    setExporting(true);
+    setErrorMsg(null);
+    try {
+      const headerStyle = {
+        fontWeight: 'bold' as const,
+        backgroundColor: '#f4f4f5',
+        textColor: '#18181b',
+      };
+      const totalStyle = {
+        fontWeight: 'bold' as const,
+        backgroundColor: '#fef3c7',
+        textColor: '#18181b',
+      };
+      const headers: Row = [
+        { value: 'Date (IST)', type: String, ...headerStyle },
+        { value: 'Product / SKU Name', type: String, ...headerStyle },
+        { value: 'Fragrance', type: String, ...headerStyle },
+        { value: 'Pending to Load (Outers)', type: String, ...headerStyle },
+        { value: 'Dispatched (Outers)', type: String, ...headerStyle },
+        { value: 'Delivered (Outers)', type: String, ...headerStyle },
+        { value: 'Total Outers', type: String, ...headerStyle },
+        { value: 'Total Value (INR)', type: String, ...headerStyle },
+      ];
+      const rows: Row[] = packingSummary.map((p) => [
+        { value: selectedDate, type: String },
+        { value: p.skuName, type: String, fontWeight: 'bold' as const },
+        { value: p.fragrance, type: String },
+        { value: p.pendingOuters, type: Number },
+        { value: p.dispatchedOuters, type: Number },
+        { value: p.deliveredOuters, type: Number },
+        { value: p.totalOuters, type: Number, fontWeight: 'bold' as const },
+        { value: p.totalAmount, type: Number, format: '#,##0.00' },
+      ]);
+      const grandRow: Row = [
+        { value: 'GRAND TOTAL', type: String, ...totalStyle },
+        { value: `${packingSummary.length} Item Variants`, type: String, ...totalStyle },
+        { value: '', type: String, ...totalStyle },
+        { value: packingTotals.pending, type: Number, ...totalStyle },
+        { value: packingTotals.dispatched, type: Number, ...totalStyle },
+        { value: packingTotals.delivered, type: Number, ...totalStyle },
+        { value: packingTotals.totalOuters, type: Number, ...totalStyle },
+        { value: packingTotals.totalAmount, type: Number, format: '#,##0.00', ...totalStyle },
+      ];
+      const sheets: Sheet<File>[] = [
+        {
+          sheet: 'Total Items to Dispatch',
+          data: [headers, ...rows, grandRow],
+          stickyRowsCount: 1,
+          columns: [
+            { width: 14 },
+            { width: 28 },
+            { width: 22 },
+            { width: 22 },
+            { width: 18 },
+            { width: 18 },
+            { width: 14 },
+            { width: 18 },
+          ],
+        },
+      ];
+      const { default: writeXlsxFile } = await import('write-excel-file/browser');
+      await writeXlsxFile(sheets).toFile(`bliss-total-items-to-dispatch-${selectedDate}.xlsx`);
+      setNotice(
+        `Downloaded Total Items to Dispatch Excel for ${selectedDate} (${packingSummary.length} variants, ${packingTotals.totalOuters} total outers).`
+      );
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Could not generate Packing Summary Excel.');
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const getMapUrl = (o: OrderRecord): string | null => {
     const lat = o.accountLat ?? o.checkinLat;
@@ -581,6 +715,20 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
+              disabled={packingSummary.length === 0 || exporting}
+              onClick={handleDownloadPackingExcel}
+              title={
+                packingSummary.length === 0
+                  ? 'No items to dispatch for current selection'
+                  : 'Download SKU + Fragrance total outers packing sheet'
+              }
+              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-amber-800 hover:bg-amber-900 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <Package className="w-4 h-4" />
+              Excel (Total Items)
+            </button>
+            <button
+              type="button"
               disabled={filteredOrders.length === 0 || exporting}
               onClick={() => handleDownloadExcel('shop')}
               title={filteredOrders.length === 0 ? 'No booked orders match current filters' : 'Download Shop-Wise Excel route sheet'}
@@ -601,6 +749,85 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
             </button>
           </div>
         </div>
+
+        {packingSummary.length > 0 && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-4 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xs font-bold uppercase tracking-wide text-amber-950 flex items-center gap-1.5">
+                  <Package className="w-4 h-4 text-amber-800" />
+                  Total Items to Be Dispatched ({packingTotals.totalOuters} Outers · {packingSummary.length} Variants)
+                </h3>
+                <p className="text-[11px] text-amber-900/80">
+                  Combined product-wise totals across filtered shops so Dispatch can pull exact stock at once.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={exporting}
+                onClick={handleDownloadPackingExcel}
+                className="px-3 py-1.5 rounded-lg bg-white border border-amber-300 hover:bg-amber-100 text-amber-950 text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                Download Items Excel
+              </button>
+            </div>
+
+            <div className="overflow-x-auto bg-white rounded-lg border border-amber-200/80 px-3">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-zinc-200 text-zinc-500">
+                    <th className="py-2 pr-3 font-medium">Product / SKU</th>
+                    <th className="py-2 pr-3 font-medium">Fragrance</th>
+                    <th className="py-2 pr-3 font-medium text-right">Pending to Load</th>
+                    <th className="py-2 pr-3 font-medium text-right">Dispatched</th>
+                    <th className="py-2 pr-3 font-medium text-right">Delivered</th>
+                    <th className="py-2 font-medium text-right">Total Outers</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-100">
+                  {packingSummary.map((p) => (
+                    <tr key={`${p.skuName}-${p.fragrance}`} className="hover:bg-zinc-50/60">
+                      <td className="py-2 pr-3 font-semibold text-zinc-900">{p.skuName}</td>
+                      <td className="py-2 pr-3 text-zinc-700">{p.fragrance}</td>
+                      <td className="py-2 pr-3 text-right font-mono-num font-bold text-amber-800">
+                        {p.pendingOuters}
+                      </td>
+                      <td className="py-2 pr-3 text-right font-mono-num text-blue-700">
+                        {p.dispatchedOuters}
+                      </td>
+                      <td className="py-2 pr-3 text-right font-mono-num text-emerald-700">
+                        {p.deliveredOuters}
+                      </td>
+                      <td className="py-2 text-right font-mono-num font-bold text-zinc-900">
+                        {p.totalOuters} outers
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr className="border-t border-zinc-200 bg-zinc-50 font-bold text-zinc-900">
+                    <td colSpan={2} className="py-2 pr-3">
+                      Grand Total ({packingSummary.length} Items)
+                    </td>
+                    <td className="py-2 pr-3 text-right font-mono-num text-amber-900">
+                      {packingTotals.pending}
+                    </td>
+                    <td className="py-2 pr-3 text-right font-mono-num text-blue-800">
+                      {packingTotals.dispatched}
+                    </td>
+                    <td className="py-2 pr-3 text-right font-mono-num text-emerald-800">
+                      {packingTotals.delivered}
+                    </td>
+                    <td className="py-2 text-right font-mono-num">
+                      {packingTotals.totalOuters} outers
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3">
           <div className="relative lg:col-span-4">

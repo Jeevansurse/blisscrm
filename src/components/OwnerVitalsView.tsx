@@ -94,11 +94,11 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
     activityPage * 10
   );
   const canEditOrderRates =
-    activeRole !== 'owner' &&
-    activeRole !== 'admin' &&
-    actualRole !== 'owner' &&
-    actualRole !== 'admin' &&
-    ['superadmin', 'marketing_coordinator', 'sales_manager', 'accountant'].includes(activeRole);
+    (activeRole === 'owner' ||
+      (activeRole !== 'admin' && actualRole !== 'owner' && actualRole !== 'admin')) &&
+    ['superadmin', 'marketing_coordinator', 'sales_manager', 'accountant', 'owner'].includes(
+      activeRole
+    );
   const canViewGovernance =
     activeRole === 'owner' ||
     activeRole === 'admin' ||

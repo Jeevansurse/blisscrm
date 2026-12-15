@@ -360,8 +360,10 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
     [billableOrders]
   );
   const canEditOrderRates =
-    !isReadOnlyMonitor &&
-    ['superadmin', 'accountant', 'sales_manager', 'marketing_coordinator'].includes(activeRole);
+    (activeRole === 'owner' || !isReadOnlyMonitor) &&
+    ['superadmin', 'accountant', 'sales_manager', 'marketing_coordinator', 'owner'].includes(
+      activeRole
+    );
   const overduePartiesCount = useMemo(
     () => partyLedgers.filter((r) => r.isOverdue || r.overCreditLimit).length,
     [partyLedgers]

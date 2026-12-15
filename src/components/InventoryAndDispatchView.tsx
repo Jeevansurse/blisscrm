@@ -75,10 +75,8 @@ export const InventoryAndDispatchView: React.FC<InventoryAndDispatchViewProps> =
       activeRole === 'marketing_coordinator' ||
       activeRole === 'production');
   const canEditPendingOrder =
-    !isReadOnlyMonitor &&
-    (activeRole === 'superadmin' ||
-      activeRole === 'marketing_coordinator' ||
-      activeRole === 'sales_manager');
+    (activeRole === 'owner' || !isReadOnlyMonitor) &&
+    ['superadmin', 'marketing_coordinator', 'sales_manager', 'owner'].includes(activeRole);
 
   const selectedSampleProduct = data.products.find((p) => p.id === sampleForm.productId);
 

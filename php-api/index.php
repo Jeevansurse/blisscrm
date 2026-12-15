@@ -1407,10 +1407,10 @@ try {
         json_response(201, ['order' => $fetchStmt->fetch(), 'deduplicated' => false]);
     }
 
-    // PATCH /api/orders/:id (Order rate/item edit & optional approval for Super Admin / Coordinator / Sales Manager / Accountant)
+    // PATCH /api/orders/:id (Order rate/item edit & optional approval for Super Admin / Coordinator / Sales Manager / Accountant / Chairman)
     if ($method === 'PATCH' && preg_match('#^/orders/([^/]+)$#', $route, $m)) {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'marketing_coordinator', 'sales_manager', 'accountant']);
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'sales_manager', 'accountant', 'owner']);
 
         $orderId = $m[1];
         $body = read_json_body();
@@ -1579,7 +1579,7 @@ try {
     // PATCH /api/orders/:id/approve (1-click approval without altering line items)
     if ($method === 'PATCH' && preg_match('#^/orders/([^/]+)/approve$#', $route, $m)) {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'marketing_coordinator', 'sales_manager', 'accountant']);
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'sales_manager', 'accountant', 'owner']);
         $orderId = $m[1];
         if (!preg_match(UUID_RE, $orderId)) {
             json_response(400, ['error' => 'Invalid order ID.']);
