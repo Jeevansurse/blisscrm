@@ -38,7 +38,7 @@ async function main() {
   });
 
   // Unauthenticated GET guards
-  for (const guarded of ['/api/bootstrap', '/api/accounts', '/api/tracking/live', '/api/shop-samples', '/api/accounting/overview']) {
+  for (const guarded of ['/api/bootstrap', '/api/accounts', '/api/delivery/orders', '/api/tracking/live', '/api/shop-samples', '/api/accounting/overview']) {
     await checkEndpoint(guarded, [401], null, 'GET');
   }
 

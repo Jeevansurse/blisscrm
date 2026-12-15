@@ -29,6 +29,8 @@ import {
   formatTimeIST,
 } from '../utils/istDate';
 import { NumInput } from './NumInput';
+import { PaginationBar } from './PaginationBar';
+import { EditableOrderTarget, OrderRateApprovalModal } from './OrderRateApprovalModal';
 const LiveRepMap = lazy(() =>
   import('./LiveRepMap').then((m) => ({ default: m.LiveRepMap }))
 );
@@ -38,6 +40,8 @@ interface OwnerVitalsViewProps {
   activeRole: UserRole;
   actualRole: UserRole;
   onSaveBeat: (payload: any) => Promise<void>;
+  onApproveOrder?: (orderId: string) => Promise<void>;
+  onEditOrder?: (orderId: string, payload: any) => Promise<void>;
   onRefresh?: () => void;
   refreshing?: boolean;
 }
@@ -47,12 +51,17 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
   activeRole,
   actualRole,
   onSaveBeat,
+  onApproveOrder,
+  onEditOrder,
   onRefresh,
   refreshing,
 }) => {
   const [copiedEOD, setCopiedEOD] = useState(false);
   const [inspectPhoto, setInspectPhoto] = useState<string | null>(null);
   const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
+  const [activityPage, setActivityPage] = useState(1);
+  const [editingOrderTarget, setEditingOrderTarget] = useState<EditableOrderTarget | null>(null);
+  const [approvingOrderId, setApprovingOrderId] = useState<string | null>(null);
   const [sampleDateFilter, setSampleDateFilter] = useState<'today' | 'all'>('today');
   const [sampleRepFilter, setSampleRepFilter] = useState<string>('All');
   const [exportingSamples, setExportingSamples] = useState(false);
@@ -74,6 +83,25 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
     };
   });
   const [savingBeat, setSavingBeat] = useState(false);
+
+  const sortedActivityOrders = useMemo(
+    () => [...data.orders].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    [data.orders]
+  );
+  const paginatedActivityOrders = sortedActivityOrders.slice(
+    (activityPage - 1) * 10,
+    activityPage * 10
+  );
+  const canEditOrderRates =
+    activeRole !== 'owner' &&
+    activeRole !== 'admin' &&
+    actualRole !== 'owner' &&
+    actualRole !== 'admin' &&
+    ['superadmin', 'marketing_coordinator', 'sales_manager', 'accountant'].includes(activeRole);
+
+  useEffect(() => {
+    setActivityPage(1);
+  }, [data.dateIST]);
 
   const loadRepIntoBeatForm = (repId: string, targetDate = data.dateIST) => {
     const rep = data.users.find((u) => u.id === repId);
@@ -1008,9 +1036,17 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-100">
-                {data.orders.map((o) => {
+                {paginatedActivityOrders.map((o) => {
                   const isExpanded = expandedOrderId === o.id;
                   const hasDetails = o.items.length > 0 || Boolean(o.remarks);
+                  const isPendingAppr =
+                    o.visitOutcome === 'Order Booked' &&
+                    o.approvalStatus === 'Pending Approval' &&
+                    o.dispatchStatus !== 'Cancelled';
+                  const canAdjust =
+                    canEditOrderRates &&
+                    o.visitOutcome === 'Order Booked' &&
+                    (o.dispatchStatus === 'Pending' || o.dispatchStatus === 'Dispatched');
                   return (
                     <React.Fragment key={o.id}>
                       <tr className="hover:bg-zinc-50/80">
@@ -1039,6 +1075,17 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
                           </span>
                           <p className="text-zinc-500">
                             {o.dispatchStatus}
+                            {o.visitOutcome === 'Order Booked' && o.dispatchStatus !== 'Cancelled' && (
+                              <span
+                                className={`ml-1.5 inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                                  isPendingAppr
+                                    ? 'bg-amber-100 text-amber-900'
+                                    : 'bg-emerald-100 text-emerald-800'
+                                }`}
+                              >
+                                {isPendingAppr ? 'Pending Rate Approval' : 'Approved'}
+                              </span>
+                            )}
                           </p>
                         </td>
                         <td className="py-3 pr-3">
@@ -1074,6 +1121,52 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
                         <td className="py-3 text-right font-mono-num font-bold text-zinc-900 whitespace-nowrap">
                           <div className="inline-flex items-center gap-2 justify-end">
                             <span>{formatINR(o.totalAmount)}</span>
+                            {canAdjust && onEditOrder && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditingOrderTarget({
+                                    orderId: o.id,
+                                    orderDate: o.orderDate,
+                                    accountName: o.accountName,
+                                    accountZone: o.accountZone,
+                                    accountType: o.accountType,
+                                    repName: o.repName,
+                                    dispatchStatus: o.dispatchStatus,
+                                    approvalStatus: o.approvalStatus,
+                                    remarks: o.remarks || '',
+                                    items: o.items.map((it) => ({
+                                      productId: it.productId,
+                                      productName: it.productName,
+                                      fragrance: it.fragrance,
+                                      qtyOuters: it.qtyOuters,
+                                      appliedRate: Number(it.appliedRate),
+                                      schemeApplied: it.schemeApplied,
+                                    })),
+                                  })
+                                }
+                                className="px-2 py-1 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-[11px] font-semibold text-amber-900 cursor-pointer"
+                              >
+                                {isPendingAppr ? 'Rates / Approve' : 'Edit Rates'}
+                              </button>
+                            )}
+                            {isPendingAppr && canAdjust && onApproveOrder && (
+                              <button
+                                type="button"
+                                disabled={approvingOrderId === o.id}
+                                onClick={async () => {
+                                  setApprovingOrderId(o.id);
+                                  try {
+                                    await onApproveOrder(o.id);
+                                  } finally {
+                                    setApprovingOrderId(null);
+                                  }
+                                }}
+                                className="px-2 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-[11px] font-semibold text-white cursor-pointer disabled:opacity-50"
+                              >
+                                Approve
+                              </button>
+                            )}
                             {hasDetails && (
                               <button
                                 type="button"
@@ -1130,6 +1223,13 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
             </table>
           </div>
         )}
+        <PaginationBar
+          page={activityPage}
+          pageSize={10}
+          totalItems={sortedActivityOrders.length}
+          onPageChange={setActivityPage}
+          label="activities"
+        />
       </section>
 
       {/* Shop-by-Shop Single-Piece Sample Logs (Chairman & Sales Manager Visibility + Export) */}
@@ -1275,7 +1375,25 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
             </table>
           </div>
         )}
+        <PaginationBar
+          page={activityPage}
+          pageSize={10}
+          totalItems={sortedActivityOrders.length}
+          onPageChange={setActivityPage}
+          label="activities"
+        />
       </section>
+
+      {editingOrderTarget && onEditOrder && (
+        <OrderRateApprovalModal
+          order={editingOrderTarget}
+          products={data.products}
+          onClose={() => setEditingOrderTarget(null)}
+          onSave={async ({ orderId, items, remarks, approve }) => {
+            await onEditOrder(orderId, { items, remarks, approve });
+          }}
+        />
+      )}
 
       {inspectPhoto && (
         <div

@@ -6,6 +6,7 @@ export type UserRole =
   | 'sales_manager'
   | 'sales_rep'
   | 'production'
+  | 'dispatch'
   | 'delivery'
   | 'accountant';
 
@@ -98,6 +99,10 @@ export interface OrderRecord {
   totalAmount: string;
   paymentMode: string;
   dispatchStatus: 'Pending' | 'Dispatched' | 'Delivered' | 'Cancelled';
+  approvalStatus?: 'Pending Approval' | 'Approved';
+  approvedBy?: string | null;
+  approvedByName?: string | null;
+  approvedAt?: string | null;
   checkinLat: number | null;
   checkinLng: number | null;
   geoDistanceMeters?: number | null;
@@ -383,6 +388,7 @@ export interface PartyPaymentRecord {
   paymentMode: 'Cash' | 'UPI' | 'NEFT/IMPS' | 'Cheque' | 'Credit Note' | 'Adjustment';
   amount: number;
   referenceNo: string | null;
+  proofUrl?: string | null;
   notes: string | null;
   verificationStatus: 'Verified' | 'Pending Verification' | 'Rejected';
   collectedByName: string;
@@ -419,6 +425,10 @@ export interface BillableOrderSummary {
   accountType: CustomerTier;
   repName: string;
   dispatchStatus: string;
+  approvalStatus?: 'Pending Approval' | 'Approved';
+  approvedByName?: string | null;
+  approvedAt?: string | null;
+  remarks?: string | null;
   totalAmount: number;
   hasTaxInvoice: boolean;
   items: Array<{

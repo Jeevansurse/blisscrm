@@ -278,6 +278,7 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
     sales_manager: 'Sales Manager',
     sales_rep: 'Field Sales Representative',
     production: 'Factory Supervisor',
+    dispatch: 'Dispatch Person',
     delivery: 'Delivery Person',
     accountant: 'Accountant (Billing)',
   };
@@ -1539,7 +1540,7 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
               Team Directory &amp; Role Assignments
             </h3>
             <p className="text-xs text-zinc-500">
-              9-role hierarchy: Super Admin · Admin · Owner · Marketing Coordinator · Sales Manager · Accountant · Field Sales Representative · Factory Supervisor · Delivery Person
+              10-role hierarchy: Super Admin · Admin · Owner · Marketing Coordinator · Sales Manager · Accountant · Field Sales Representative · Factory Supervisor · Dispatch Person · Delivery Person
             </p>
           </div>
 
@@ -1604,6 +1605,7 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
                 className="sm:col-span-4 min-h-[40px] border border-zinc-200 rounded-lg px-3 text-xs bg-white"
               >
                 <option value="sales_rep">Field Sales Representative</option>
+                <option value="dispatch">Dispatch Person</option>
                 <option value="delivery">Delivery Person</option>
                 <option value="accountant">Accountant (Billing)</option>
                 <option value="sales_manager">Sales Manager</option>
@@ -1748,6 +1750,7 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
                             <option value="marketing_coordinator">Marketing Coordinator</option>
                             <option value="sales_manager">Sales Manager</option>
                             <option value="sales_rep">Field Sales Representative</option>
+                            <option value="dispatch">Dispatch Person</option>
                             <option value="delivery">Delivery Person</option>
                             <option value="accountant">Accountant (Billing)</option>
                             <option value="production">Factory Supervisor</option>

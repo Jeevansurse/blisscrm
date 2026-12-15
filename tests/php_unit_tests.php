@@ -58,8 +58,9 @@ assert_same(false, is_single_piece_sample_product(['product_name' => 'MIX 20g OU
 assert_same(false, is_single_piece_sample_product(['product_name' => 'Mixed 115 gm Zipper', 'scheme_label' => 'Standard Outer', 'is_active' => 1]), 'mixed outer excluded');
 assert_same(false, is_single_piece_sample_product(['product_name' => 'Latkan 20g (Regular)', 'scheme_label' => 'Standard', 'is_active' => 0]), 'inactive SKU excluded');
 
-// 8. Accountant role & GST / Estimate invoice calculation
+// 8. Accountant & Dispatch roles & GST / Estimate invoice calculation
 assert_same(true, in_array('accountant', VALID_ROLES, true), 'accountant role registered');
+assert_same(true, in_array('dispatch', VALID_ROLES, true), 'dispatch role registered');
 $gstInv = calculate_invoice_totals([
     ['itemName' => 'Zipper 115g', 'fragrance' => 'Chandan', 'qty' => 10, 'rate' => 100, 'gstPct' => 5],
 ], 100.0, 50.0, 'CGST_SGST');

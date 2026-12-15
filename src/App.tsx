@@ -15,7 +15,14 @@ import {
 } from 'lucide-react';
 import { useAuth } from './context/AuthContext';
 import { ApiError, apiRequest } from './lib/api';
-import { Account, BootstrapPayload, LeadStage, RepLocationPing, UserRole } from './types';
+import {
+  Account,
+  BootstrapPayload,
+  LeadStage,
+  OrderRecord,
+  RepLocationPing,
+  UserRole,
+} from './types';
 import { getTodayIST } from './utils/istDate';
 import { SignInScreen } from './components/SignInScreen';
 import { OfflineBanner, PWAInstallButton } from './components/PWAControls';
@@ -74,6 +81,7 @@ const ROLE_LABELS: Record<UserRole, string> = {
   sales_manager: 'Sales Manager',
   sales_rep: 'Field Sales Representative',
   production: 'Factory Supervisor',
+  dispatch: 'Dispatch Person',
   delivery: 'Delivery Person',
   accountant: 'Accountant (Billing)',
 };
@@ -118,7 +126,7 @@ const NAV_ITEMS: {
     label: 'Delivery & Route Sheet',
     shortLabel: 'Delivery',
     icon: Truck,
-    roles: ['delivery', 'accountant', 'superadmin', 'admin', 'owner', 'marketing_coordinator', 'sales_manager'],
+    roles: ['delivery', 'dispatch', 'accountant', 'superadmin', 'admin', 'owner', 'marketing_coordinator', 'sales_manager'],
   },
   {
     id: 'accounting',
@@ -139,7 +147,7 @@ const NAV_ITEMS: {
 function getDefaultTabForRole(role: UserRole): ModuleTab {
   if (role === 'admin' || role === 'owner') return 'vitals';
   if (role === 'accountant') return 'accounting';
-  if (role === 'delivery') return 'delivery';
+  if (role === 'delivery' || role === 'dispatch') return 'delivery';
   if (role === 'production') return 'inventory';
   return 'field';
 }
@@ -321,6 +329,19 @@ export default function App() {
         token
       );
       return res.accounts || [];
+    },
+    [getToken]
+  );
+
+  const fetchDeliveryOrdersByDate = useCallback(
+    async (targetDate: string) => {
+      const token = getToken();
+      if (!token) return [];
+      const res = await apiRequest<{ dateIST: string; orders: OrderRecord[] }>(
+        `/api/delivery/orders?date=${encodeURIComponent(targetDate)}`,
+        token
+      );
+      return res.orders || [];
     },
     [getToken]
   );
@@ -748,6 +769,10 @@ export default function App() {
                   activeRole={effectiveRole}
                   actualRole={actualRole}
                   onSaveBeat={(payload) => authedCall('/api/beats', 'POST', payload)}
+                  onApproveOrder={(orderId) => authedCall(`/api/orders/${orderId}/approve`, 'PATCH', {})}
+                  onEditOrder={(orderId, payload) =>
+                    authedCall(`/api/orders/${orderId}`, 'PATCH', payload)
+                  }
                   onRefresh={() => fetchCRMData(dateIST)}
                   refreshing={loading}
                 />
@@ -799,6 +824,13 @@ export default function App() {
                   data={data}
                   activeRole={effectiveRole}
                   actualRole={actualRole}
+                  onFetchOrdersByDate={fetchDeliveryOrdersByDate}
+                  onEditOrder={(orderId, payload) =>
+                    authedCall(`/api/orders/${orderId}`, 'PATCH', payload)
+                  }
+                  onApproveOrder={(orderId) =>
+                    authedCall(`/api/orders/${orderId}/approve`, 'PATCH', {})
+                  }
                   onUpdateDeliveryStatus={(orderId, dispatchStatus, collection) =>
                     authedCall(`/api/orders/${orderId}/dispatch`, 'PATCH', {
                       dispatchStatus,
@@ -814,6 +846,7 @@ export default function App() {
                   activeRole={effectiveRole}
                   actualRole={actualRole}
                   getToken={getToken}
+                  onRefreshBootstrap={() => fetchCRMData(dateIST)}
                 />
               )}
 

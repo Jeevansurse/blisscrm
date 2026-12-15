@@ -1,8 +1,9 @@
 import React, { useMemo, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Edit3, PackageCheck, Plus, Trash2, Truck, X } from 'lucide-react';
-import { BootstrapPayload, OrderRecord, UserRole } from '../types';
+import { AlertTriangle, CheckCircle2, Edit3, PackageCheck, Truck } from 'lucide-react';
+import { BootstrapPayload, UserRole } from '../types';
 import { formatINR, formatTimeIST } from '../utils/istDate';
 import { NumInput } from './NumInput';
+import { EditableOrderTarget, OrderRateApprovalModal } from './OrderRateApprovalModal';
 
 interface InventoryAndDispatchViewProps {
   data: BootstrapPayload;
@@ -16,9 +17,11 @@ interface InventoryAndDispatchViewProps {
         productId: number;
         fragrance: string;
         qtyOuters: number;
+        appliedRate?: number;
         schemeApplied?: string | null;
       }>;
       remarks?: string;
+      approve?: boolean;
     }
   ) => Promise<void>;
   onLogMovement: (payload: any) => Promise<void>;
@@ -33,12 +36,7 @@ export const InventoryAndDispatchView: React.FC<InventoryAndDispatchViewProps> =
   onLogMovement,
 }) => {
   const [dispatchBusyId, setDispatchBusyId] = useState<string | null>(null);
-  const [editingOrder, setEditingOrder] = useState<{
-    order: OrderRecord;
-    items: Array<{ productId: number; fragrance: string; qtyOuters: number; schemeApplied?: string | null }>;
-    remarks: string;
-  } | null>(null);
-  const [savingOrderEdit, setSavingOrderEdit] = useState(false);
+  const [editingOrderTarget, setEditingOrderTarget] = useState<EditableOrderTarget | null>(null);
   const [sampleForm, setSampleForm] = useState({
     productId: data.products[0]?.id || 1,
     fragrance: data.products[0]?.fragrances?.[0] || 'Lavender',
@@ -232,21 +230,30 @@ export const InventoryAndDispatchView: React.FC<InventoryAndDispatchViewProps> =
                         type="button"
                         disabled={dispatchBusyId === order.id}
                         onClick={() =>
-                          setEditingOrder({
-                            order,
+                          setEditingOrderTarget({
+                            orderId: order.id,
+                            orderDate: order.orderDate,
+                            accountName: order.accountName,
+                            accountZone: order.accountZone,
+                            accountType: order.accountType,
+                            repName: order.repName,
+                            dispatchStatus: order.dispatchStatus,
+                            approvalStatus: order.approvalStatus,
+                            remarks: order.remarks || '',
                             items: order.items.map((it) => ({
                               productId: it.productId,
+                              productName: it.productName,
                               fragrance: it.fragrance,
                               qtyOuters: it.qtyOuters,
+                              appliedRate: Number(it.appliedRate),
                               schemeApplied: it.schemeApplied,
                             })),
-                            remarks: order.remarks || '',
                           })
                         }
                         className="min-h-[40px] px-3 py-2 rounded-xl border border-zinc-200 hover:bg-zinc-50 text-xs font-semibold text-zinc-700 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                       >
                         <Edit3 className="w-3.5 h-3.5" />
-                        Edit Items
+                        Edit Items / Rates
                       </button>
                     )}
                     <button
@@ -462,208 +469,21 @@ export const InventoryAndDispatchView: React.FC<InventoryAndDispatchViewProps> =
         </div>
       </div>
 
-      {/* Modal: Pre-Dispatch Edit Order Quantities */}
-      {editingOrder && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              if (editingOrder.items.length === 0 || savingOrderEdit) return;
-              setSavingOrderEdit(true);
-              setNotice(null);
-              setErrorMsg(null);
-              try {
-                await onEditOrder(editingOrder.order.id, {
-                  items: editingOrder.items,
-                  remarks: editingOrder.remarks,
-                });
-                setNotice(
-                  `Updated pending order for ${editingOrder.order.accountName} & adjusted RESERVED_ORDER stock.`
-                );
-                setEditingOrder(null);
-              } catch (err: any) {
-                setErrorMsg(err?.message || 'Could not update pending order.');
-              } finally {
-                setSavingOrderEdit(false);
-              }
-            }}
-            className="w-full max-w-lg bg-white rounded-2xl border border-zinc-200 p-6 space-y-4 shadow-xl max-h-[90vh] overflow-y-auto"
-          >
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="font-display text-base font-bold text-zinc-900">
-                  Edit Pending Order Before Dispatch
-                </h3>
-                <p className="text-xs text-zinc-500">
-                  {editingOrder.order.accountName} · Tier: {editingOrder.order.accountType} (server recalculates tier rates &amp; stock reservation)
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setEditingOrder(null)}
-                className="p-1.5 text-zinc-500 hover:bg-zinc-100 rounded-lg cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="space-y-2.5 text-xs">
-              {editingOrder.items.map((item, idx) => {
-                const prod = data.products.find((p) => p.id === item.productId);
-                return (
-                  <div
-                    key={idx}
-                    className="grid grid-cols-12 gap-2 items-center p-2.5 rounded-xl bg-zinc-50 border border-zinc-200/80"
-                  >
-                    <select
-                      value={item.productId}
-                      onChange={(e) => {
-                        const pid = Number(e.target.value);
-                        const nextProd = data.products.find((p) => p.id === pid);
-                        setEditingOrder((prev) =>
-                          prev
-                            ? {
-                                ...prev,
-                                items: prev.items.map((it, i) =>
-                                  i === idx
-                                    ? {
-                                        ...it,
-                                        productId: pid,
-                                        fragrance: nextProd?.fragrances?.[0] || 'Standard',
-                                        schemeApplied: nextProd?.schemeLabel || 'Standard',
-                                      }
-                                    : it
-                                ),
-                              }
-                            : prev
-                        );
-                      }}
-                      className="col-span-5 min-h-[36px] border border-zinc-200 rounded-lg px-2 bg-white"
-                    >
-                      {data.products.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.productName}
-                        </option>
-                      ))}
-                    </select>
-                    <select
-                      value={item.fragrance}
-                      onChange={(e) =>
-                        setEditingOrder((prev) =>
-                          prev
-                            ? {
-                                ...prev,
-                                items: prev.items.map((it, i) =>
-                                  i === idx ? { ...it, fragrance: e.target.value } : it
-                                ),
-                              }
-                            : prev
-                        )
-                      }
-                      className="col-span-4 min-h-[36px] border border-zinc-200 rounded-lg px-2 bg-white"
-                    >
-                      {(prod?.fragrances?.length ? prod.fragrances : [item.fragrance]).map((f) => (
-                        <option key={f} value={f}>
-                          {f}
-                        </option>
-                      ))}
-                    </select>
-                    <NumInput
-                      min={1}
-                      required
-                      value={item.qtyOuters}
-                      onValueChange={(v) =>
-                        setEditingOrder((prev) =>
-                          prev
-                            ? {
-                                ...prev,
-                                items: prev.items.map((it, i) =>
-                                  i === idx ? { ...it, qtyOuters: v } : it
-                                ),
-                              }
-                            : prev
-                        )
-                      }
-                      className="col-span-2 min-h-[36px] border border-zinc-200 rounded-lg px-2 text-center font-mono-num bg-white"
-                    />
-                    <button
-                      type="button"
-                      disabled={editingOrder.items.length <= 1}
-                      onClick={() =>
-                        setEditingOrder((prev) =>
-                          prev
-                            ? { ...prev, items: prev.items.filter((_, i) => i !== idx) }
-                            : prev
-                        )
-                      }
-                      className="col-span-1 p-1.5 text-zinc-400 hover:text-red-600 disabled:opacity-30 cursor-pointer"
-                      aria-label="Remove item"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                );
-              })}
-
-              {data.products[0] && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setEditingOrder((prev) =>
-                      prev
-                        ? {
-                            ...prev,
-                            items: [
-                              ...prev.items,
-                              {
-                                productId: data.products[0].id,
-                                fragrance: data.products[0].fragrances?.[0] || 'Standard',
-                                qtyOuters: 1,
-                                schemeApplied: data.products[0].schemeLabel || 'Standard',
-                              },
-                            ],
-                          }
-                        : prev
-                    )
-                  }
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-amber-800 hover:underline cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  Add Another SKU
-                </button>
-              )}
-
-              <div>
-                <label className="block text-zinc-500 mb-1">Remarks</label>
-                <input
-                  value={editingOrder.remarks}
-                  onChange={(e) =>
-                    setEditingOrder((prev) => (prev ? { ...prev, remarks: e.target.value } : prev))
-                  }
-                  placeholder="Dispatch notes / adjusted qty reason"
-                  className="w-full min-h-[38px] border border-zinc-200 rounded-xl px-3 bg-white"
-                />
-              </div>
-            </div>
-
-            <div className="flex gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => setEditingOrder(null)}
-                className="flex-1 min-h-[40px] rounded-xl border border-zinc-200 text-xs font-semibold text-zinc-700 cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={savingOrderEdit || editingOrder.items.length === 0}
-                className="flex-1 min-h-[40px] rounded-xl bg-amber-800 hover:bg-amber-900 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
-              >
-                {savingOrderEdit ? 'Saving Order...' : 'Save Order Changes'}
-              </button>
-            </div>
-          </form>
-        </div>
+      {/* Modal: Pre-Dispatch Edit Order Rates, Items & Approval */}
+      {editingOrderTarget && (
+        <OrderRateApprovalModal
+          order={editingOrderTarget}
+          products={data.products}
+          onClose={() => setEditingOrderTarget(null)}
+          onSave={async ({ orderId, items, remarks, approve }) => {
+            await onEditOrder(orderId, { items, remarks, approve });
+            setNotice(
+              approve
+                ? `Updated & approved rates for ${editingOrderTarget.accountName}.`
+                : `Updated pending order for ${editingOrderTarget.accountName}.`
+            );
+          }}
+        />
       )}
     </div>
   );

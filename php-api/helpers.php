@@ -5,7 +5,7 @@
  */
 declare(strict_types=1);
 
-const VALID_ROLES = ['superadmin', 'admin', 'owner', 'marketing_coordinator', 'sales_manager', 'sales_rep', 'production', 'delivery', 'accountant'];
+const VALID_ROLES = ['superadmin', 'admin', 'owner', 'marketing_coordinator', 'sales_manager', 'sales_rep', 'production', 'dispatch', 'delivery', 'accountant'];
 const VALID_DOC_TYPES = ['TAX_INVOICE', 'ESTIMATE', 'CHALLAN'];
 const VALID_TAX_MODES = ['CGST_SGST', 'IGST', 'NONE'];
 const VALID_PAYMENT_ENTRY_TYPES = ['PAYMENT', 'CREDIT_NOTE', 'OPENING_DUE'];

@@ -25,6 +25,7 @@ import {
   VisitOutcome,
 } from '../types';
 import { NumInput } from './NumInput';
+import { PaginationBar } from './PaginationBar';
 import { compressStorefrontPhoto } from '../utils/imageCompress';
 import {
   buildShopkeeperWhatsAppReceipt,
@@ -80,6 +81,8 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
     return data.users.find((u) => u.role === 'sales_rep' && u.isActive)?.id || '';
   });
   const [logRepFilter, setLogRepFilter] = useState<string>('All');
+  const [checkinPage, setCheckinPage] = useState(1);
+  const [visitLogPage, setVisitLogPage] = useState(1);
   const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
   const [inspectPhoto, setInspectPhoto] = useState<string | null>(null);
   const [zoneFilter, setZoneFilter] = useState<string>('All');
@@ -784,6 +787,7 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
   const totalVisits = repOrders.length;
   const bookedOrders = repOrders.filter((o) => o.visitOutcome === 'Order Booked');
   const totalBooked = bookedOrders.length;
+  const totalBookingValue = bookedOrders.reduce((s, o) => s + Number(o.totalAmount || 0), 0);
   const repeatBooked = bookedOrders.filter((o) => o.isRepeatOrder).length;
   const repeatPct = totalBooked > 0 ? Math.round((repeatBooked / totalBooked) * 100) : 0;
   const newShopsToday = data.accounts.filter((a) =>
@@ -802,14 +806,27 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
     : data.dailyBeats.reduce((s, b) => s + b.targetNewShops, 0) || 10;
 
   const visibleLoggedOrders = useMemo(() => {
-    if (isRepLocked) {
-      return data.orders.filter((o) => o.salesRepId === selectedRepId);
-    }
-    if (logRepFilter !== 'All') {
-      return data.orders.filter((o) => o.salesRepId === logRepFilter);
-    }
-    return data.orders;
+    const filtered = isRepLocked
+      ? data.orders.filter((o) => o.salesRepId === selectedRepId)
+      : logRepFilter !== 'All'
+      ? data.orders.filter((o) => o.salesRepId === logRepFilter)
+      : data.orders;
+    return [...filtered].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }, [data.orders, isRepLocked, selectedRepId, logRepFilter]);
+
+  const checkinReps = useMemo(
+    () => (isRepLocked ? salesReps.filter((r) => r.id === selectedRepId) : salesReps),
+    [isRepLocked, salesReps, selectedRepId]
+  );
+  const paginatedCheckinReps = checkinReps.slice((checkinPage - 1) * 10, checkinPage * 10);
+  const paginatedLoggedOrders = visibleLoggedOrders.slice(
+    (visitLogPage - 1) * 10,
+    visitLogPage * 10
+  );
+
+  useEffect(() => {
+    setVisitLogPage(1);
+  }, [logRepFilter, data.dateIST]);
 
   return (
     <div className="space-y-6">
@@ -836,7 +853,7 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
           </button>
         </div>
 
-        <div className="mt-4 grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="mt-4 grid grid-cols-2 lg:grid-cols-5 gap-4">
           <div>
             <div className="flex items-baseline justify-between">
               <span className="text-xs text-zinc-500">Shop Visits</span>
@@ -865,6 +882,18 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
                 style={{ width: `${Math.min(100, (totalBooked / targetConversions) * 100)}%` }}
               />
             </div>
+          </div>
+
+          <div>
+            <div className="flex items-baseline justify-between">
+              <span className="text-xs text-zinc-500">Booking Value</span>
+              <span className="font-mono-num text-sm font-bold text-amber-900">
+                {formatINR(totalBookingValue)}
+              </span>
+            </div>
+            <p className="mt-1.5 text-[11px] text-zinc-400">
+              {totalBooked} booked order{totalBooked === 1 ? '' : 's'} today
+            </p>
           </div>
 
           <div>
@@ -1716,10 +1745,7 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-100">
-              {(isRepLocked
-                ? salesReps.filter((r) => r.id === selectedRepId)
-                : salesReps
-              ).map((rep) => {
+              {paginatedCheckinReps.map((rep) => {
                 const beat = data.dailyBeats.find((b) => b.salesRepId === rep.id);
                 const rOrders = data.orders.filter((o) => o.salesRepId === rep.id);
                 const rBooked = rOrders.filter((o) => o.visitOutcome === 'Order Booked');
@@ -1792,6 +1818,13 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
             </tbody>
           </table>
         </div>
+        <PaginationBar
+          page={checkinPage}
+          pageSize={10}
+          totalItems={checkinReps.length}
+          onPageChange={setCheckinPage}
+          label="reps"
+        />
 
         {/* Detailed Visit & Order Logs */}
         <div className="pt-3 border-t border-zinc-100 space-y-2.5">
@@ -1816,7 +1849,7 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
             </p>
           ) : (
             <div className="divide-y divide-zinc-100">
-              {visibleLoggedOrders.map((o) => {
+              {paginatedLoggedOrders.map((o) => {
                 const isExpanded = expandedOrderId === o.id;
                 const hasDetails = o.items.length > 0 || Boolean(o.remarks);
                 return (
@@ -1963,6 +1996,13 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
               })}
             </div>
           )}
+          <PaginationBar
+            page={visitLogPage}
+            pageSize={10}
+            totalItems={visibleLoggedOrders.length}
+            onPageChange={setVisitLogPage}
+            label="visits"
+          />
         </div>
 
         {/* Today's Shop Sample Drops */}

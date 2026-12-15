@@ -1,12 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Camera,
   Check,
   CheckCircle2,
   Copy,
+  Edit3,
   FileSpreadsheet,
   FileText,
   IndianRupee,
+  Lock,
   Plus,
   Printer,
   RefreshCw,
@@ -28,14 +31,17 @@ import {
   UserRole,
 } from '../types';
 import { calculateInvoiceTotals, InvoiceLineInput } from '../utils/crmLogic';
+import { compressStorefrontPhoto } from '../utils/imageCompress';
 import { isValidNumericDraft, NumInput } from './NumInput';
 import { formatINR } from '../utils/istDate';
+import { EditableOrderTarget, OrderRateApprovalModal } from './OrderRateApprovalModal';
 
 interface AccountingViewProps {
   bootstrapData: BootstrapPayload;
   activeRole: UserRole;
   actualRole: UserRole;
   getToken: () => string | null;
+  onRefreshBootstrap?: () => Promise<void>;
 }
 
 const DOC_TYPE_LABELS: Record<DocType, string> = {
@@ -49,12 +55,16 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
   activeRole,
   actualRole,
   getToken,
+  onRefreshBootstrap,
 }) => {
   const [subTab, setSubTab] = useState<'bills' | 'ledger' | 'settings'>('bills');
   const [overview, setOverview] = useState<AccountingOverviewPayload | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [inspectProofUrl, setInspectProofUrl] = useState<string | null>(null);
+  const [editingOrderTarget, setEditingOrderTarget] = useState<EditableOrderTarget | null>(null);
+  const [approvingOrderId, setApprovingOrderId] = useState<string | null>(null);
 
   const [docTypeFilter, setDocTypeFilter] = useState<'ALL' | DocType>('ALL');
   const [docSearch, setDocSearch] = useState('');
@@ -90,7 +100,10 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
     paymentDate: string;
     referenceNo: string;
     notes: string;
+    proofDataUrl?: string;
+    proofKB?: number;
   } | null>(null);
+  const [compressingPayProof, setCompressingPayProof] = useState(false);
   const [savingPay, setSavingPay] = useState(false);
 
   // Credit Limit / GSTIN Modal
@@ -263,26 +276,89 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
     () => partyLedgers.reduce((s, r) => s + (r.balanceDue > 0 ? r.balanceDue : 0), 0),
     [partyLedgers]
   );
+  const todayDateStr = overview?.dateIST || bootstrapData.dateIST;
+  const todayCashVerified = useMemo(
+    () =>
+      payments
+        .filter(
+          (p) =>
+            p.paymentDate === todayDateStr &&
+            p.entryType === 'PAYMENT' &&
+            p.verificationStatus === 'Verified' &&
+            p.paymentMode === 'Cash'
+        )
+        .reduce((s, p) => s + p.amount, 0),
+    [payments, todayDateStr]
+  );
+  const todayUpiVerified = useMemo(
+    () =>
+      payments
+        .filter(
+          (p) =>
+            p.paymentDate === todayDateStr &&
+            p.entryType === 'PAYMENT' &&
+            p.verificationStatus === 'Verified' &&
+            p.paymentMode === 'UPI'
+        )
+        .reduce((s, p) => s + p.amount, 0),
+    [payments, todayDateStr]
+  );
   const todayCollections = useMemo(
     () =>
       payments
         .filter(
           (p) =>
-            p.paymentDate === (overview?.dateIST || bootstrapData.dateIST) &&
+            p.paymentDate === todayDateStr &&
             p.entryType === 'PAYMENT' &&
             p.verificationStatus === 'Verified'
         )
         .reduce((s, p) => s + p.amount, 0),
-    [payments, overview?.dateIST, bootstrapData.dateIST]
+    [payments, todayDateStr]
   );
   const pendingVerificationPayments = useMemo(
     () => payments.filter((p) => p.verificationStatus === 'Pending Verification'),
     [payments]
   );
+  const pendingCashPayments = useMemo(
+    () => pendingVerificationPayments.filter((p) => p.paymentMode === 'Cash'),
+    [pendingVerificationPayments]
+  );
+  const pendingUpiPayments = useMemo(
+    () => pendingVerificationPayments.filter((p) => p.paymentMode === 'UPI'),
+    [pendingVerificationPayments]
+  );
+  const pendingCashTotal = useMemo(
+    () => pendingCashPayments.reduce((s, p) => s + p.amount, 0),
+    [pendingCashPayments]
+  );
+  const pendingUpiTotal = useMemo(
+    () => pendingUpiPayments.reduce((s, p) => s + p.amount, 0),
+    [pendingUpiPayments]
+  );
+  const cashByCollector = useMemo(() => {
+    const map = new Map<string, { name: string; verified: number; pending: number }>();
+    for (const p of payments) {
+      if (p.entryType !== 'PAYMENT' || p.paymentMode !== 'Cash') continue;
+      if (p.paymentDate !== todayDateStr && p.verificationStatus !== 'Pending Verification') continue;
+      const name = p.collectedByName || 'Staff';
+      const row = map.get(name) || { name, verified: 0, pending: 0 };
+      if (p.verificationStatus === 'Verified') row.verified += p.amount;
+      if (p.verificationStatus === 'Pending Verification') row.pending += p.amount;
+      map.set(name, row);
+    }
+    return Array.from(map.values()).sort((a, b) => b.pending - a.pending || b.verified - a.verified);
+  }, [payments, todayDateStr]);
   const pendingVerificationTotal = useMemo(
     () => pendingVerificationPayments.reduce((s, p) => s + p.amount, 0),
     [pendingVerificationPayments]
   );
+  const pendingApprovalOrders = useMemo(
+    () => billableOrders.filter((o) => o.approvalStatus === 'Pending Approval'),
+    [billableOrders]
+  );
+  const canEditOrderRates =
+    !isReadOnlyMonitor &&
+    ['superadmin', 'accountant', 'sales_manager', 'marketing_coordinator'].includes(activeRole);
   const overduePartiesCount = useMemo(
     () => partyLedgers.filter((r) => r.isOverdue || r.overCreditLimit).length,
     [partyLedgers]
@@ -489,16 +565,18 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
           <p className="mt-1.5 font-mono-num text-xl sm:text-2xl font-bold text-emerald-700">
             {formatINR(todayCollections)}
           </p>
-          <p className="text-[11px] text-zinc-400 mt-1">Cash / UPI / Bank ({overview?.dateIST})</p>
+          <p className="text-[11px] text-zinc-500 mt-1 font-mono-num">
+            Cash {formatINR(todayCashVerified)} · UPI {formatINR(todayUpiVerified)}
+          </p>
         </div>
 
         <div className="bg-white border border-zinc-200 rounded-2xl p-4 sm:p-5">
-          <p className="text-xs font-medium text-zinc-500">Delivery Cash Pending Check</p>
+          <p className="text-xs font-medium text-zinc-500">Delivery Collections Pending Check</p>
           <p className="mt-1.5 font-mono-num text-xl sm:text-2xl font-bold text-zinc-900">
             {formatINR(pendingVerificationTotal)}
           </p>
-          <p className="text-[11px] text-amber-700 mt-1 font-medium">
-            {pendingVerificationPayments.length} receipt{pendingVerificationPayments.length === 1 ? '' : 's'} to verify
+          <p className="text-[11px] text-amber-700 mt-1 font-medium font-mono-num">
+            Cash {formatINR(pendingCashTotal)} · UPI {formatINR(pendingUpiTotal)} ({pendingVerificationPayments.length})
           </p>
         </div>
 
@@ -594,6 +672,125 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
       {/* SUBTAB 1: INVOICES, ESTIMATES & CHALLANS */}
       {subTab === 'bills' && (
         <div className="space-y-5">
+          {pendingApprovalOrders.length > 0 && (
+            <section className="bg-amber-50/80 border border-amber-300 rounded-2xl p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-display text-sm font-semibold text-amber-950 flex items-center gap-2">
+                    <Lock className="w-4 h-4 text-amber-800" />
+                    Orders Pending Rate Approval Before Delivery ({pendingApprovalOrders.length})
+                  </h3>
+                  <p className="text-xs text-amber-900/80 mt-0.5">
+                    Review old-counter special rate remarks below, update line rates if needed, and approve so Delivery sees the exact cash collection amount.
+                  </p>
+                </div>
+              </div>
+              <div className="overflow-x-auto bg-white rounded-xl border border-amber-200/80 px-3">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-zinc-200 text-zinc-500">
+                      <th className="py-2 pr-3 font-medium">Date</th>
+                      <th className="py-2 pr-3 font-medium">Party &amp; Rep</th>
+                      <th className="py-2 pr-3 font-medium">Items &amp; Remarks</th>
+                      <th className="py-2 pr-3 font-medium text-right">Amount</th>
+                      {canEditOrderRates && <th className="py-2 font-medium text-right">Approve</th>}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-100">
+                    {pendingApprovalOrders.map((o) => (
+                      <tr key={o.orderId} className="hover:bg-zinc-50/70 align-top">
+                        <td className="py-2.5 pr-3 font-mono-num text-zinc-600 whitespace-nowrap">
+                          {o.orderDate}
+                        </td>
+                        <td className="py-2.5 pr-3">
+                          <p className="font-semibold text-zinc-900">{o.accountName}</p>
+                          <p className="text-zinc-500 capitalize">
+                            {o.accountZone} · {o.accountType} · Rep: {o.repName}
+                          </p>
+                        </td>
+                        <td className="py-2.5 pr-3">
+                          <p className="text-zinc-700 font-mono-num">
+                            {o.items
+                              .map(
+                                (it) =>
+                                  `${it.productName} (${it.fragrance}) ${it.qtyOuters} × ₹${it.appliedRate}`
+                              )
+                              .join(', ')}
+                          </p>
+                          {o.remarks && (
+                            <p className="mt-0.5 text-amber-900 font-medium">
+                              Remarks: {o.remarks}
+                            </p>
+                          )}
+                        </td>
+                        <td className="py-2.5 pr-3 text-right font-mono-num font-bold text-zinc-900 whitespace-nowrap">
+                          {formatINR(o.totalAmount)}
+                        </td>
+                        {canEditOrderRates && (
+                          <td className="py-2.5 text-right whitespace-nowrap">
+                            <div className="inline-flex gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditingOrderTarget({
+                                    orderId: o.orderId,
+                                    orderDate: o.orderDate,
+                                    accountName: o.accountName,
+                                    accountZone: o.accountZone,
+                                    accountType: o.accountType,
+                                    repName: o.repName,
+                                    dispatchStatus: o.dispatchStatus,
+                                    approvalStatus: o.approvalStatus,
+                                    remarks: o.remarks || '',
+                                    items: o.items.map((it) => ({
+                                      productId: it.productId,
+                                      productName: it.productName,
+                                      fragrance: it.fragrance,
+                                      qtyOuters: it.qtyOuters,
+                                      appliedRate: Number(it.appliedRate),
+                                      schemeApplied: it.schemeApplied,
+                                    })),
+                                  })
+                                }
+                                className="px-2.5 py-1 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-950 font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Edit3 className="w-3 h-3" />
+                                Edit Rates
+                              </button>
+                              <button
+                                type="button"
+                                disabled={approvingOrderId === o.orderId}
+                                onClick={async () => {
+                                  setApprovingOrderId(o.orderId);
+                                  try {
+                                    await callAccounting(
+                                      `/api/orders/${o.orderId}/approve`,
+                                      'PATCH',
+                                      {}
+                                    );
+                                    await onRefreshBootstrap?.();
+                                    setNotice(`Approved order rates for ${o.accountName}.`);
+                                  } catch (err: any) {
+                                    setErrorMsg(err?.message || 'Could not approve order.');
+                                  } finally {
+                                    setApprovingOrderId(null);
+                                  }
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white font-semibold cursor-pointer"
+                              >
+                                Approve
+                              </button>
+                            </div>
+                          </td>
+                        )}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+
           {canEditAccounting && (
             <section className="bg-white border border-zinc-200 rounded-2xl p-5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -650,12 +847,48 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                             </td>
                             <td className="py-2.5 pr-3 text-zinc-600">
                               {o.repName} · <strong>{o.dispatchStatus}</strong>
+                              {o.approvalStatus === 'Pending Approval' && (
+                                <span className="ml-1.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-semibold">
+                                  Pending Rate
+                                </span>
+                              )}
                             </td>
                             <td className="py-2.5 pr-3 text-right font-mono-num font-semibold text-zinc-900">
                               {formatINR(o.totalAmount)}
                             </td>
                             <td className="py-2.5 text-right whitespace-nowrap">
                               <div className="inline-flex gap-1.5">
+                                {canEditOrderRates &&
+                                  (o.dispatchStatus === 'Pending' ||
+                                    o.dispatchStatus === 'Dispatched') && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setEditingOrderTarget({
+                                          orderId: o.orderId,
+                                          orderDate: o.orderDate,
+                                          accountName: o.accountName,
+                                          accountZone: o.accountZone,
+                                          accountType: o.accountType,
+                                          repName: o.repName,
+                                          dispatchStatus: o.dispatchStatus,
+                                          approvalStatus: o.approvalStatus,
+                                          remarks: o.remarks || '',
+                                          items: o.items.map((it) => ({
+                                            productId: it.productId,
+                                            productName: it.productName,
+                                            fragrance: it.fragrance,
+                                            qtyOuters: it.qtyOuters,
+                                            appliedRate: Number(it.appliedRate),
+                                            schemeApplied: it.schemeApplied,
+                                          })),
+                                        })
+                                      }
+                                      className="px-2.5 py-1 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 font-semibold cursor-pointer"
+                                    >
+                                      Rates
+                                    </button>
+                                  )}
                                 <button
                                   type="button"
                                   onClick={() => openOrderToDocument(o, 'ESTIMATE')}
@@ -844,6 +1077,59 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
       {/* SUBTAB 2: PARTY CREDIT & COLLECTIONS */}
       {subTab === 'ledger' && (
         <div className="space-y-5">
+          {/* Real-Time Cash & UPI Tally Strip */}
+          <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="bg-white border border-zinc-200 rounded-2xl p-4 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h3 className="font-display text-sm font-semibold text-zinc-900">
+                  Cash Collection Tally ({todayDateStr})
+                </h3>
+                <span className="font-mono-num text-xs text-emerald-700 font-bold">
+                  Verified: {formatINR(todayCashVerified)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-xs text-amber-800 bg-amber-50/70 rounded-lg px-3 py-2">
+                <span>Cash Pending Handover Approval</span>
+                <span className="font-mono-num font-bold">{formatINR(pendingCashTotal)}</span>
+              </div>
+              {cashByCollector.length > 0 && (
+                <div className="divide-y divide-zinc-100 text-xs">
+                  {cashByCollector.map((c) => (
+                    <div key={c.name} className="py-1.5 flex items-center justify-between gap-2">
+                      <span className="font-medium text-zinc-800">{c.name}</span>
+                      <span className="font-mono-num text-zinc-600">
+                        Verified <strong className="text-emerald-700">{formatINR(c.verified)}</strong>
+                        {c.pending > 0 && (
+                          <>
+                            {' · '}Pending <strong className="text-amber-800">{formatINR(c.pending)}</strong>
+                          </>
+                        )}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="bg-white border border-zinc-200 rounded-2xl p-4 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h3 className="font-display text-sm font-semibold text-zinc-900">
+                  UPI Reconciliation Tally ({todayDateStr})
+                </h3>
+                <span className="font-mono-num text-xs text-emerald-700 font-bold">
+                  Verified: {formatINR(todayUpiVerified)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-xs text-blue-900 bg-blue-50/70 rounded-lg px-3 py-2">
+                <span>UPI Pending Bank Check ({pendingUpiPayments.length} receipts)</span>
+                <span className="font-mono-num font-bold">{formatINR(pendingUpiTotal)}</span>
+              </div>
+              <p className="text-[11px] text-zinc-500">
+                Match UPI screenshot / UTR against your bank statement below, then tap <strong>Verify UPI</strong> to credit the party ledger live.
+              </p>
+            </div>
+          </section>
+
           {pendingVerificationPayments.length > 0 && (
             <section className="bg-amber-50/70 border border-amber-200 rounded-2xl p-5 space-y-3">
               <h3 className="font-display text-sm font-semibold text-amber-950 flex items-center gap-2">
@@ -858,40 +1144,61 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                   >
                     <div>
                       <span className="font-semibold text-zinc-900">{p.partyName}</span>{' '}
-                      <span className="text-zinc-600">
-                        · {p.paymentMode} <strong>{formatINR(p.amount)}</strong> logged by {p.collectedByName} on {p.paymentDate}
+                      <span
+                        className={`inline-block ml-1 px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                          p.paymentMode === 'UPI'
+                            ? 'bg-blue-100 text-blue-900'
+                            : 'bg-emerald-100 text-emerald-900'
+                        }`}
+                      >
+                        {p.paymentMode}
+                      </span>{' '}
+                      <span className="text-zinc-700">
+                        <strong className="font-mono-num">{formatINR(p.amount)}</strong> logged by{' '}
+                        {p.collectedByName} on {p.paymentDate}
                       </span>
-                      {p.notes && <p className="text-zinc-500 text-[11px]">{p.notes}</p>}
+                      {p.notes && <p className="text-zinc-500 text-[11px] mt-0.5">{p.notes}</p>}
                     </div>
-                    {canEditAccounting && (
-                      <div className="flex gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {p.proofUrl && (
                         <button
                           type="button"
-                          onClick={async () => {
-                            await callAccounting(`/api/accounting/payments/${p.id}/verify`, 'PATCH', {
-                              action: 'verify',
-                            });
-                            setNotice(`Verified ${p.paymentMode} receipt of ${formatINR(p.amount)} from ${p.partyName}.`);
-                          }}
-                          className="px-3 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          onClick={() => setInspectProofUrl(p.proofUrl || null)}
+                          className="px-2.5 py-1 rounded-lg border border-blue-300 bg-white text-blue-800 hover:bg-blue-50 font-semibold cursor-pointer"
                         >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          Verify Cash/UPI
+                          View UPI Screenshot
                         </button>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await callAccounting(`/api/accounting/payments/${p.id}/verify`, 'PATCH', {
-                              action: 'reject',
-                            });
-                            setNotice(`Marked pending collection from ${p.partyName} as Rejected.`);
-                          }}
-                          className="px-2.5 py-1 rounded-lg border border-red-200 bg-white text-red-700 font-semibold cursor-pointer"
-                        >
-                          Reject
-                        </button>
-                      </div>
-                    )}
+                      )}
+                      {canEditAccounting && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await callAccounting(`/api/accounting/payments/${p.id}/verify`, 'PATCH', {
+                                action: 'verify',
+                              });
+                              setNotice(`Verified ${p.paymentMode} receipt of ${formatINR(p.amount)} from ${p.partyName}.`);
+                            }}
+                            className="px-3 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            {p.paymentMode === 'UPI' ? 'Verify UPI' : p.paymentMode === 'Cash' ? 'Verify Cash' : 'Verify Receipt'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await callAccounting(`/api/accounting/payments/${p.id}/verify`, 'PATCH', {
+                                action: 'reject',
+                              });
+                              setNotice(`Marked pending collection from ${p.partyName} as Rejected.`);
+                            }}
+                            className="px-2.5 py-1 rounded-lg border border-red-200 bg-white text-red-700 font-semibold cursor-pointer"
+                          >
+                            Reject
+                          </button>
+                        </>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -1082,7 +1389,18 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                         </span>
                       </td>
                       <td className="py-2.5 text-zinc-500">
-                        {[p.referenceNo, p.notes].filter(Boolean).join(' · ') || '—'}
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span>{[p.referenceNo, p.notes].filter(Boolean).join(' · ') || '—'}</span>
+                          {p.proofUrl && (
+                            <button
+                              type="button"
+                              onClick={() => setInspectProofUrl(p.proofUrl || null)}
+                              className="text-blue-800 underline font-medium cursor-pointer"
+                            >
+                              Screenshot
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -1591,6 +1909,8 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                 await callAccounting('/api/accounting/payments', 'POST', {
                   ...payModal,
                   amount: Number(payModal.amount) || 0,
+                  proofDataUrl:
+                    payModal.paymentMode === 'UPI' ? payModal.proofDataUrl || undefined : undefined,
                 });
                 setNotice(`Recorded ${payModal.entryType} of ${formatINR(payModal.amount || 0)} for ${payModal.partyName}.`);
                 setPayModal(null);
@@ -1684,6 +2004,40 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
               placeholder="Notes / Return reason (optional)"
               className="w-full min-h-[38px] border border-zinc-200 rounded-lg px-3 text-xs"
             />
+            {payModal.paymentMode === 'UPI' && (
+              <div className="space-y-1.5">
+                <label className="w-full min-h-[38px] px-3 rounded-lg border border-dashed border-amber-300 bg-zinc-50 hover:bg-amber-50/40 text-xs font-medium text-zinc-700 flex items-center justify-center gap-2 cursor-pointer">
+                  <Camera className="w-4 h-4 text-amber-800" />
+                  <span>
+                    {compressingPayProof
+                      ? 'Compressing UPI screenshot...'
+                      : payModal.proofDataUrl
+                      ? `UPI Screenshot Ready (${payModal.proofKB} KB)`
+                      : 'Attach UPI Payment Screenshot (Optional)'}
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0];
+                      if (!f) return;
+                      setCompressingPayProof(true);
+                      try {
+                        const res = await compressStorefrontPhoto(f);
+                        setPayModal((prev) =>
+                          prev ? { ...prev, proofDataUrl: res.dataUrl, proofKB: res.compressedKB } : prev
+                        );
+                      } catch (err: any) {
+                        setErrorMsg(err?.message || 'Could not process screenshot.');
+                      } finally {
+                        setCompressingPayProof(false);
+                      }
+                    }}
+                  />
+                </label>
+              </div>
+            )}
             <button
               type="submit"
               disabled={savingPay}
@@ -1962,6 +2316,55 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                 </div>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {editingOrderTarget && (
+        <OrderRateApprovalModal
+          order={editingOrderTarget}
+          products={bootstrapData.products}
+          onClose={() => setEditingOrderTarget(null)}
+          onSave={async ({ orderId, items, remarks, approve }) => {
+            await callAccounting(`/api/orders/${orderId}`, 'PATCH', {
+              items,
+              remarks,
+              approve,
+            });
+            await onRefreshBootstrap?.();
+            setNotice(
+              approve
+                ? `Updated & approved rates for ${editingOrderTarget.accountName}.`
+                : `Updated line rates for ${editingOrderTarget.accountName}.`
+            );
+          }}
+        />
+      )}
+
+      {inspectProofUrl && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+          onClick={() => setInspectProofUrl(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-2xl p-3 max-w-md w-full space-y-2"
+          >
+            <div className="flex items-center justify-between px-1">
+              <span className="text-xs font-semibold text-zinc-700">UPI Payment Receipt Screenshot</span>
+              <button
+                type="button"
+                onClick={() => setInspectProofUrl(null)}
+                className="p-1 text-zinc-500 hover:text-zinc-900 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <img
+              src={inspectProofUrl}
+              alt="UPI payment receipt"
+              className="w-full max-h-[70vh] object-contain rounded-xl"
+            />
           </div>
         </div>
       )}

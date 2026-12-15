@@ -1,11 +1,14 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Camera,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Edit3,
   ExternalLink,
   FileSpreadsheet,
   LayoutList,
+  Lock,
   MapPin,
   Package,
   Phone,
@@ -16,13 +19,18 @@ import {
 } from 'lucide-react';
 import type { Row, Sheet } from 'write-excel-file/browser';
 import { BootstrapPayload, OrderRecord, UserRole } from '../types';
+import { compressStorefrontPhoto } from '../utils/imageCompress';
 import { formatINR, formatTimeIST } from '../utils/istDate';
 import { isValidNumericDraft } from './NumInput';
+import { EditableOrderTarget, OrderRateApprovalModal } from './OrderRateApprovalModal';
 
 interface DeliveryViewProps {
   data: BootstrapPayload;
   activeRole: UserRole;
   actualRole: UserRole;
+  onFetchOrdersByDate?: (dateIST: string) => Promise<OrderRecord[]>;
+  onEditOrder?: (orderId: string, payload: any) => Promise<void>;
+  onApproveOrder?: (orderId: string) => Promise<void>;
   onUpdateDeliveryStatus: (
     orderId: string,
     status: 'Dispatched' | 'Delivered',
@@ -30,6 +38,7 @@ interface DeliveryViewProps {
       collectedAmount?: number;
       collectedMode?: 'Cash' | 'UPI' | 'Cheque';
       collectionNote?: string;
+      proofDataUrl?: string;
     }
   ) => Promise<void>;
 }
@@ -40,13 +49,18 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
   data,
   activeRole,
   actualRole,
+  onFetchOrdersByDate,
+  onEditOrder,
+  onApproveOrder,
   onUpdateDeliveryStatus,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [zoneFilter, setZoneFilter] = useState('All');
   const [statusFilter, setStatusFilter] = useState('All');
   const [repFilter, setRepFilter] = useState('All');
-  const [dateFilter, setDateFilter] = useState('All');
+  const [selectedDate, setSelectedDate] = useState<string>(() => data.dateIST);
+  const [dateOrders, setDateOrders] = useState<OrderRecord[] | null>(null);
+  const [loadingDate, setLoadingDate] = useState(false);
   const [sortBy, setSortBy] = useState<SortMode>('shop');
   const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
   const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
@@ -55,27 +69,67 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
   const [collectedAmount, setCollectedAmount] = useState<string>('');
   const [collectedMode, setCollectedMode] = useState<'Cash' | 'UPI' | 'Cheque'>('Cash');
   const [collectionNote, setCollectionNote] = useState<string>('');
+  const [upiProof, setUpiProof] = useState<{ dataUrl: string; compressedKB: number } | null>(null);
+  const [compressingProof, setCompressingProof] = useState(false);
+  const [editingOrderTarget, setEditingOrderTarget] = useState<EditableOrderTarget | null>(null);
   const [exporting, setExporting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSelectedDate(data.dateIST);
+    setDateOrders(null);
+  }, [data.dateIST]);
+
+  const reloadSelectedDate = async (targetDate: string) => {
+    if (!targetDate) return;
+    setSelectedDate(targetDate);
+    if (targetDate === data.dateIST) {
+      setDateOrders(null);
+      return;
+    }
+    if (!onFetchOrdersByDate) return;
+    setLoadingDate(true);
+    setErrorMsg(null);
+    try {
+      const list = await onFetchOrdersByDate(targetDate);
+      setDateOrders(list);
+    } catch (err: any) {
+      setErrorMsg(err?.message || `Could not load orders for ${targetDate}.`);
+    } finally {
+      setLoadingDate(false);
+    }
+  };
 
   const isReadOnlyMonitor =
     activeRole === 'owner' ||
     activeRole === 'admin' ||
     actualRole === 'owner' ||
     actualRole === 'admin';
-  const canUpdateStatus =
+  const canMarkDispatched =
     !isReadOnlyMonitor &&
-    ['delivery', 'superadmin', 'marketing_coordinator', 'sales_manager'].includes(
+    ['delivery', 'dispatch', 'superadmin', 'marketing_coordinator', 'sales_manager'].includes(
       activeRole
     );
+  const canMarkDelivered =
+    !isReadOnlyMonitor &&
+    ['delivery', 'superadmin', 'marketing_coordinator', 'sales_manager'].includes(activeRole);
+  const canReviewRates =
+    !isReadOnlyMonitor &&
+    ['superadmin', 'marketing_coordinator', 'sales_manager', 'accountant'].includes(activeRole);
+  const showActionColumn = canMarkDispatched || canMarkDelivered || canReviewRates;
 
   const baseOrders = useMemo(() => {
-    if (data.deliveryOrders && data.deliveryOrders.length > 0) {
-      return data.deliveryOrders;
+    if (selectedDate !== data.dateIST && dateOrders !== null) {
+      return dateOrders.filter((o) => o.orderDate === selectedDate);
     }
-    return data.orders.filter((o) => o.visitOutcome === 'Order Booked');
-  }, [data.deliveryOrders, data.orders]);
+    if (data.deliveryOrders && data.deliveryOrders.length > 0) {
+      return data.deliveryOrders.filter((o) => o.orderDate === selectedDate);
+    }
+    return data.orders.filter(
+      (o) => o.visitOutcome === 'Order Booked' && o.orderDate === selectedDate
+    );
+  }, [selectedDate, data.dateIST, data.deliveryOrders, data.orders, dateOrders]);
 
   const zones = useMemo(() => {
     const s = new Set<string>(['All']);
@@ -83,14 +137,6 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
       if (o.accountZone) s.add(o.accountZone);
     });
     return Array.from(s);
-  }, [baseOrders]);
-
-  const dates = useMemo(() => {
-    const s = new Set<string>();
-    baseOrders.forEach((o) => {
-      if (o.orderDate) s.add(o.orderDate);
-    });
-    return Array.from(s).sort((a, b) => b.localeCompare(a));
   }, [baseOrders]);
 
   const repsInOrders = useMemo(() => {
@@ -107,7 +153,6 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
       if (zoneFilter !== 'All' && o.accountZone !== zoneFilter) return false;
       if (statusFilter !== 'All' && o.dispatchStatus !== statusFilter) return false;
       if (repFilter !== 'All' && o.salesRepId !== repFilter) return false;
-      if (dateFilter !== 'All' && o.orderDate !== dateFilter) return false;
       if (q) {
         const itemsText = o.items
           .map((i) => `${i.productName || ''} ${i.fragrance}`)
@@ -141,7 +186,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
       }
       return b.createdAt.localeCompare(a.createdAt);
     });
-  }, [baseOrders, zoneFilter, statusFilter, repFilter, dateFilter, searchQuery, sortBy]);
+  }, [baseOrders, zoneFilter, statusFilter, repFilter, searchQuery, sortBy]);
 
   const totalOuters = useMemo(
     () =>
@@ -178,6 +223,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
       collectedAmount?: number;
       collectedMode?: 'Cash' | 'UPI' | 'Cheque';
       collectionNote?: string;
+      proofDataUrl?: string;
     }
   ) => {
     setBusyId(order.id);
@@ -185,6 +231,9 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
     setErrorMsg(null);
     try {
       await onUpdateDeliveryStatus(order.id, status, collection);
+      if (selectedDate !== data.dateIST) {
+        await reloadSelectedDate(selectedDate);
+      }
       setNotice(
         collection?.collectedAmount && collection.collectedAmount > 0
           ? `Order for "${order.accountName}" marked Delivered (${collection.collectedMode} ${formatINR(collection.collectedAmount)} logged for Accountant verification).`
@@ -194,6 +243,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
       setCollectedAmount('');
       setCollectedMode('Cash');
       setCollectionNote('');
+      setUpiProof(null);
     } catch (err: any) {
       setErrorMsg(err?.message || 'Could not update delivery status.');
     } finally {
@@ -206,6 +256,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
     setCollectedAmount('');
     setCollectedMode('Cash');
     setCollectionNote('');
+    setUpiProof(null);
   };
 
   const handleDownloadExcel = async (mode: 'shop' | 'address') => {
@@ -275,6 +326,36 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
         ];
       });
 
+      const totalOrderOutersAll = sortedForExport.reduce(
+        (sum, o) => sum + o.items.reduce((s, it) => s + Number(it.qtyOuters || 0), 0),
+        0
+      );
+      const totalOrderAmountAll = sortedForExport.reduce(
+        (sum, o) => sum + Number(o.totalAmount || 0),
+        0
+      );
+      const orderTotalStyle = {
+        fontWeight: 'bold' as const,
+        backgroundColor: '#fef3c7',
+        textColor: '#18181b',
+      };
+      const orderTotalRow: Row = [
+        { value: `TOTAL (${sortedForExport.length} Orders)`, type: String, ...orderTotalStyle },
+        { value: '', type: String, ...orderTotalStyle },
+        { value: '', type: String, ...orderTotalStyle },
+        { value: '', type: String, ...orderTotalStyle },
+        { value: '', type: String, ...orderTotalStyle },
+        { value: '', type: String, ...orderTotalStyle },
+        { value: '', type: String, ...orderTotalStyle },
+        { value: '', type: String, ...orderTotalStyle },
+        { value: '', type: String, ...orderTotalStyle },
+        { value: '', type: String, ...orderTotalStyle },
+        { value: totalOrderOutersAll, type: Number, ...orderTotalStyle },
+        { value: 'ALL ITEMS TOTAL', type: String, ...orderTotalStyle },
+        { value: totalOrderAmountAll, type: Number, format: '#,##0.00', ...orderTotalStyle },
+        { value: '', type: String, ...orderTotalStyle },
+      ];
+
       const itemHeaders: Row = [
         { value: 'Order Date (IST)', type: String, ...headerStyle },
         { value: 'Shop / Outlet Name', type: String, ...headerStyle },
@@ -291,29 +372,103 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
       ];
 
       const itemRows: Row[] = [];
+      const packingSummary = new Map<
+        string,
+        { skuName: string; fragrance: string; totalOuters: number; totalValue: number }
+      >();
       for (const o of sortedForExport) {
         for (const it of o.items) {
+          const skuName = it.productName || `SKU #${it.productId}`;
+          const qty = Number(it.qtyOuters || 0);
+          const lineTot = Number(it.lineTotal || 0);
           itemRows.push([
             { value: o.orderDate, type: String },
             { value: o.accountName, type: String },
             { value: o.accountZone, type: String },
             { value: o.accountAddress || '', type: String, wrap: true },
             { value: o.accountPhone, type: String },
-            { value: it.productName || `SKU #${it.productId}`, type: String },
+            { value: skuName, type: String },
             { value: it.fragrance, type: String },
-            { value: Number(it.qtyOuters || 0), type: Number },
+            { value: qty, type: Number },
             { value: Number(it.appliedRate || 0), type: Number, format: '#,##0.00' },
             { value: it.schemeApplied || 'Standard', type: String },
-            { value: Number(it.lineTotal || 0), type: Number, format: '#,##0.00' },
+            { value: lineTot, type: Number, format: '#,##0.00' },
             { value: o.dispatchStatus, type: String },
           ]);
+
+          const key = `${skuName}|||${it.fragrance}`;
+          const cur = packingSummary.get(key) || {
+            skuName,
+            fragrance: it.fragrance,
+            totalOuters: 0,
+            totalValue: 0,
+          };
+          cur.totalOuters += qty;
+          cur.totalValue += lineTot;
+          packingSummary.set(key, cur);
         }
+      }
+
+      const packingRows: Row[] = [];
+      if (packingSummary.size > 0) {
+        packingRows.push([{ value: '', type: String }]);
+        packingRows.push([
+          { value: 'DISPATCH PACKING TOTALS (PRODUCT-WISE OUTERS)', type: String, ...orderTotalStyle },
+          { value: '', type: String, ...orderTotalStyle },
+          { value: '', type: String, ...orderTotalStyle },
+          { value: '', type: String, ...orderTotalStyle },
+          { value: '', type: String, ...orderTotalStyle },
+          { value: 'SKU Name', type: String, ...orderTotalStyle },
+          { value: 'Fragrance', type: String, ...orderTotalStyle },
+          { value: 'Total Outers', type: String, ...orderTotalStyle },
+          { value: '', type: String, ...orderTotalStyle },
+          { value: '', type: String, ...orderTotalStyle },
+          { value: 'Total Amount (INR)', type: String, ...orderTotalStyle },
+          { value: '', type: String, ...orderTotalStyle },
+        ]);
+        const sortedSummary = Array.from(packingSummary.values()).sort(
+          (a, b) => a.skuName.localeCompare(b.skuName) || a.fragrance.localeCompare(b.fragrance)
+        );
+        let grandPackOuters = 0;
+        let grandPackAmount = 0;
+        for (const p of sortedSummary) {
+          grandPackOuters += p.totalOuters;
+          grandPackAmount += p.totalValue;
+          packingRows.push([
+            { value: selectedDate, type: String },
+            { value: '', type: String },
+            { value: '', type: String },
+            { value: '', type: String },
+            { value: '', type: String },
+            { value: p.skuName, type: String, fontWeight: 'bold' as const },
+            { value: p.fragrance, type: String },
+            { value: p.totalOuters, type: Number, fontWeight: 'bold' as const },
+            { value: '', type: String },
+            { value: '', type: String },
+            { value: p.totalValue, type: Number, format: '#,##0.00' },
+            { value: 'Pack Total', type: String },
+          ]);
+        }
+        packingRows.push([
+          { value: 'GRAND TOTAL TO DISPATCH', type: String, ...orderTotalStyle },
+          { value: '', type: String, ...orderTotalStyle },
+          { value: '', type: String, ...orderTotalStyle },
+          { value: '', type: String, ...orderTotalStyle },
+          { value: '', type: String, ...orderTotalStyle },
+          { value: `${sortedSummary.length} Product Variants`, type: String, ...orderTotalStyle },
+          { value: '', type: String, ...orderTotalStyle },
+          { value: grandPackOuters, type: Number, ...orderTotalStyle },
+          { value: '', type: String, ...orderTotalStyle },
+          { value: '', type: String, ...orderTotalStyle },
+          { value: grandPackAmount, type: Number, format: '#,##0.00', ...orderTotalStyle },
+          { value: '', type: String, ...orderTotalStyle },
+        ]);
       }
 
       const sheets: Sheet<File>[] = [
         {
           sheet: mode === 'address' ? 'Address-Wise Orders' : 'Shop-Wise Orders',
-          data: [orderHeaders, ...orderRows],
+          data: [orderHeaders, ...orderRows, orderTotalRow],
           stickyRowsCount: 1,
           columns: [
             { width: 14 },
@@ -334,7 +489,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
         },
         {
           sheet: 'SKU Item Breakdown',
-          data: [itemHeaders, ...itemRows],
+          data: [itemHeaders, ...itemRows, ...packingRows],
           stickyRowsCount: 1,
           columns: [
             { width: 14 },
@@ -355,8 +510,8 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
 
       const { default: writeXlsxFile } = await import('write-excel-file/browser');
       const suffix = mode === 'address' ? 'address-wise' : 'shop-wise';
-      await writeXlsxFile(sheets).toFile(`bliss-delivery-orders-${data.dateIST}-${suffix}.xlsx`);
-      setNotice(`Downloaded ${suffix} Excel sheet (${sortedForExport.length} orders).`);
+      await writeXlsxFile(sheets).toFile(`bliss-delivery-orders-${selectedDate}-${suffix}.xlsx`);
+      setNotice(`Downloaded ${suffix} Excel sheet for ${selectedDate} (${sortedForExport.length} orders, ${totalOrderOutersAll} outers).`);
     } catch (err: any) {
       setErrorMsg(err?.message || 'Could not generate Excel file.');
     } finally {
@@ -423,7 +578,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
               Shop-Wise &amp; Address-Wise Delivery Orders
             </h2>
             <p className="text-xs text-zinc-500">
-              Orders booked by field representatives · Includes full address, phone, GPS &amp; SKU items
+              Showing bookings for <strong>{selectedDate}</strong> · Includes full address, phone, GPS &amp; SKU totals
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -462,19 +617,25 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
             />
           </div>
 
-          <select
-            value={dateFilter}
-            onChange={(e) => setDateFilter(e.target.value)}
-            className="lg:col-span-2 min-h-[40px] border border-zinc-200 rounded-xl px-3 text-xs bg-white font-mono-num"
-            aria-label="Filter by order date"
-          >
-            <option value="All">Recent 14 Days &amp; Active</option>
-            {dates.map((d) => (
-              <option key={d} value={d}>
-                {d}
-              </option>
-            ))}
-          </select>
+          <div className="lg:col-span-2 flex items-center gap-1.5">
+            <input
+              type="date"
+              value={selectedDate}
+              onChange={(e) => reloadSelectedDate(e.target.value || data.dateIST)}
+              aria-label="Select order date"
+              className="w-full min-h-[40px] border border-zinc-200 rounded-xl px-2.5 text-xs bg-white font-mono-num"
+            />
+            {selectedDate !== data.dateIST && (
+              <button
+                type="button"
+                onClick={() => reloadSelectedDate(data.dateIST)}
+                className="px-2 py-2 rounded-lg border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 text-[11px] font-semibold text-zinc-700 cursor-pointer whitespace-nowrap"
+                title="Jump back to today IST"
+              >
+                Today
+              </button>
+            )}
+          </div>
 
           <select
             value={repFilter}
@@ -578,14 +739,25 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                   <th className="py-2.5 pr-4 font-medium">Items &amp; Rep</th>
                   <th className="py-2.5 pr-4 font-medium text-right">Amount</th>
                   <th className="py-2.5 pr-4 font-medium">Status</th>
-                  {canUpdateStatus && <th className="py-2.5 font-medium text-right">Action</th>}
+                  {showActionColumn && <th className="py-2.5 font-medium text-right">Action</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-100">
-                {filteredOrders.map((o) => {
+                {loadingDate ? (
+                  <tr>
+                    <td colSpan={showActionColumn ? 6 : 5} className="py-8 text-center text-zinc-500">
+                      Loading route orders for {selectedDate}...
+                    </td>
+                  </tr>
+                ) : filteredOrders.map((o) => {
                   const mapUrl = getMapUrl(o);
                   const outers = o.items.reduce((s, it) => s + Number(it.qtyOuters || 0), 0);
                   const isExpanded = expandedOrderId === o.id;
+                  const isPendingApproval =
+                    o.approvalStatus === 'Pending Approval' && o.dispatchStatus !== 'Cancelled';
+                  const canAdjustThisOrder =
+                    canReviewRates &&
+                    (o.dispatchStatus === 'Pending' || o.dispatchStatus === 'Dispatched');
                   return (
                     <React.Fragment key={o.id}>
                       <tr className="hover:bg-zinc-50/70 align-top">
@@ -651,7 +823,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                         <td className="py-3 pr-4 text-right font-mono-num font-bold text-zinc-900 whitespace-nowrap">
                           {formatINR(o.totalAmount)}
                         </td>
-                        <td className="py-3 pr-4 whitespace-nowrap">
+                        <td className="py-3 pr-4 whitespace-nowrap space-y-1">
                           <span
                             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold ${
                               o.dispatchStatus === 'Delivered'
@@ -665,11 +837,76 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                           >
                             {o.dispatchStatus}
                           </span>
+                          {o.dispatchStatus !== 'Cancelled' && (
+                            <div>
+                              <span
+                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                                  isPendingApproval
+                                    ? 'bg-amber-100 text-amber-950 border border-amber-300'
+                                    : 'bg-emerald-50 text-emerald-800'
+                                }`}
+                              >
+                                {isPendingApproval && <Lock className="w-2.5 h-2.5" />}
+                                {isPendingApproval ? 'Pending Rate Approval' : 'Rate Approved'}
+                              </span>
+                            </div>
+                          )}
                         </td>
-                        {canUpdateStatus && (
+                        {showActionColumn && (
                           <td className="py-3 text-right whitespace-nowrap">
-                            <div className="inline-flex items-center gap-1.5">
-                              {o.dispatchStatus === 'Pending' && (
+                            <div className="inline-flex flex-wrap justify-end items-center gap-1.5">
+                              {canAdjustThisOrder && onEditOrder && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setEditingOrderTarget({
+                                      orderId: o.id,
+                                      orderDate: o.orderDate,
+                                      accountName: o.accountName,
+                                      accountZone: o.accountZone,
+                                      accountType: o.accountType,
+                                      repName: o.repName,
+                                      dispatchStatus: o.dispatchStatus,
+                                      approvalStatus: o.approvalStatus,
+                                      remarks: o.remarks || '',
+                                      items: o.items.map((it) => ({
+                                        productId: it.productId,
+                                        productName: it.productName,
+                                        fragrance: it.fragrance,
+                                        qtyOuters: it.qtyOuters,
+                                        appliedRate: Number(it.appliedRate),
+                                        schemeApplied: it.schemeApplied,
+                                      })),
+                                    })
+                                  }
+                                  className="px-2 py-1.5 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-950 font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Edit3 className="w-3 h-3" />
+                                  {isPendingApproval ? 'Rates / Approve' : 'Edit Rates'}
+                                </button>
+                              )}
+                              {isPendingApproval && canAdjustThisOrder && onApproveOrder && (
+                                <button
+                                  type="button"
+                                  disabled={busyId === o.id}
+                                  onClick={async () => {
+                                    setBusyId(o.id);
+                                    try {
+                                      await onApproveOrder(o.id);
+                                      if (selectedDate !== data.dateIST) {
+                                        await reloadSelectedDate(selectedDate);
+                                      }
+                                      setNotice(`Approved order rates for ${o.accountName}.`);
+                                    } finally {
+                                      setBusyId(null);
+                                    }
+                                  }}
+                                  className="px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white font-semibold cursor-pointer"
+                                >
+                                  Approve
+                                </button>
+                              )}
+                              {canMarkDispatched && o.dispatchStatus === 'Pending' && (
                                 <button
                                   type="button"
                                   disabled={busyId === o.id}
@@ -679,25 +916,40 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                                   Dispatch
                                 </button>
                               )}
-                              {(o.dispatchStatus === 'Pending' ||
-                                o.dispatchStatus === 'Dispatched') && (
-                                <button
-                                  type="button"
-                                  disabled={busyId === o.id}
-                                  onClick={() => openDeliverPrompt(o)}
-                                  className="px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white font-semibold inline-flex items-center gap-1 cursor-pointer"
-                                >
-                                  <CheckCircle2 className="w-3.5 h-3.5" />
-                                  Delivered
-                                </button>
-                              )}
+                              {canMarkDelivered &&
+                                (o.dispatchStatus === 'Pending' ||
+                                  o.dispatchStatus === 'Dispatched') && (
+                                  <button
+                                    type="button"
+                                    disabled={busyId === o.id || isPendingApproval}
+                                    onClick={() => openDeliverPrompt(o)}
+                                    title={
+                                      isPendingApproval
+                                        ? 'Locked until Sales Manager / Accountant / Super Admin approves order rates'
+                                        : 'Mark order Delivered & record collection'
+                                    }
+                                    className="px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:bg-zinc-300 disabled:text-zinc-600 text-white font-semibold inline-flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed"
+                                  >
+                                    {isPendingApproval ? (
+                                      <>
+                                        <Lock className="w-3.5 h-3.5" />
+                                        Approval Locked
+                                      </>
+                                    ) : (
+                                      <>
+                                        <CheckCircle2 className="w-3.5 h-3.5" />
+                                        Delivered
+                                      </>
+                                    )}
+                                  </button>
+                                )}
                             </div>
                           </td>
                         )}
                       </tr>
                       {isExpanded && (
                         <tr className="bg-zinc-50/80">
-                          <td colSpan={canUpdateStatus ? 6 : 5} className="px-4 py-3 space-y-1.5">
+                          <td colSpan={showActionColumn ? 6 : 5} className="px-4 py-3 space-y-1.5">
                             {o.items.map((it) => (
                               <div
                                 key={it.id}
@@ -817,9 +1069,41 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                     <span className="font-mono-num text-base font-bold text-zinc-900">
                       {formatINR(o.totalAmount)}
                     </span>
-                    {canUpdateStatus && (
-                      <div className="flex items-center gap-2">
-                        {o.dispatchStatus === 'Pending' && (
+                    {showActionColumn && (
+                      <div className="flex flex-wrap items-center justify-end gap-2">
+                        {canReviewRates &&
+                          onEditOrder &&
+                          (o.dispatchStatus === 'Pending' || o.dispatchStatus === 'Dispatched') && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditingOrderTarget({
+                                  orderId: o.id,
+                                  orderDate: o.orderDate,
+                                  accountName: o.accountName,
+                                  accountZone: o.accountZone,
+                                  accountType: o.accountType,
+                                  repName: o.repName,
+                                  dispatchStatus: o.dispatchStatus,
+                                  approvalStatus: o.approvalStatus,
+                                  remarks: o.remarks || '',
+                                  items: o.items.map((it) => ({
+                                    productId: it.productId,
+                                    productName: it.productName,
+                                    fragrance: it.fragrance,
+                                    qtyOuters: it.qtyOuters,
+                                    appliedRate: Number(it.appliedRate),
+                                    schemeApplied: it.schemeApplied,
+                                  })),
+                                })
+                              }
+                              className="px-2.5 py-1.5 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-950 font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                              Rates
+                            </button>
+                          )}
+                        {canMarkDispatched && o.dispatchStatus === 'Pending' && (
                           <button
                             type="button"
                             disabled={busyId === o.id}
@@ -830,18 +1114,30 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                             Dispatch
                           </button>
                         )}
-                        {(o.dispatchStatus === 'Pending' ||
-                          o.dispatchStatus === 'Dispatched') && (
-                          <button
-                            type="button"
-                            disabled={busyId === o.id}
-                            onClick={() => openDeliverPrompt(o)}
-                            className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-semibold inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            Mark Delivered
-                          </button>
-                        )}
+                        {canMarkDelivered &&
+                          (o.dispatchStatus === 'Pending' ||
+                            o.dispatchStatus === 'Dispatched') && (
+                            <button
+                              type="button"
+                              disabled={
+                                busyId === o.id || o.approvalStatus === 'Pending Approval'
+                              }
+                              onClick={() => openDeliverPrompt(o)}
+                              className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:bg-zinc-300 disabled:text-zinc-600 text-white font-semibold inline-flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed"
+                            >
+                              {o.approvalStatus === 'Pending Approval' ? (
+                                <>
+                                  <Lock className="w-3.5 h-3.5" />
+                                  Approval Locked
+                                </>
+                              ) : (
+                                <>
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  Mark Delivered
+                                </>
+                              )}
+                            </button>
+                          )}
                       </div>
                     )}
                   </div>
@@ -870,6 +1166,8 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                       collectedAmount: amt,
                       collectedMode,
                       collectionNote: collectionNote.trim() || undefined,
+                      proofDataUrl:
+                        collectedMode === 'UPI' ? upiProof?.dataUrl || undefined : undefined,
                     }
                   : undefined
               );
@@ -938,6 +1236,58 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                 placeholder="Receipt / UPI ref / note (optional)"
                 className="w-full min-h-[38px] border border-zinc-200 rounded-lg px-3 bg-white text-xs"
               />
+              {collectedMode === 'UPI' && (
+                <div className="space-y-2 pt-1">
+                  <label className="w-full min-h-[38px] px-3 rounded-lg border border-dashed border-amber-300 bg-white hover:bg-amber-50/40 text-xs font-medium text-zinc-700 flex items-center justify-center gap-2 cursor-pointer">
+                    <Camera className="w-4 h-4 text-amber-800" />
+                    <span>
+                      {compressingProof
+                        ? 'Compressing UPI screenshot...'
+                        : upiProof
+                        ? `UPI Screenshot Attached (${upiProof.compressedKB} KB)`
+                        : 'Upload UPI Payment Screenshot (Optional)'}
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        setCompressingProof(true);
+                        setErrorMsg(null);
+                        try {
+                          const res = await compressStorefrontPhoto(f);
+                          setUpiProof({ dataUrl: res.dataUrl, compressedKB: res.compressedKB });
+                        } catch (err: any) {
+                          setErrorMsg(err?.message || 'Could not process screenshot.');
+                        } finally {
+                          setCompressingProof(false);
+                        }
+                      }}
+                    />
+                  </label>
+                  {upiProof && (
+                    <div className="flex items-center justify-between gap-2 bg-white border border-zinc-200 rounded-lg p-2">
+                      <img
+                        src={upiProof.dataUrl}
+                        alt="UPI Receipt Preview"
+                        className="h-12 w-12 object-cover rounded border border-zinc-200"
+                      />
+                      <span className="text-[11px] text-emerald-800 font-medium flex-1">
+                        Ready to send to Accountant
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setUpiProof(null)}
+                        className="text-[11px] text-red-700 underline cursor-pointer"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="flex gap-2">
@@ -959,6 +1309,24 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
             </div>
           </form>
         </div>
+      )}
+      {editingOrderTarget && onEditOrder && (
+        <OrderRateApprovalModal
+          order={editingOrderTarget}
+          products={data.products}
+          onClose={() => setEditingOrderTarget(null)}
+          onSave={async ({ orderId, items, remarks, approve }) => {
+            await onEditOrder(orderId, { items, remarks, approve });
+            if (selectedDate !== data.dateIST) {
+              await reloadSelectedDate(selectedDate);
+            }
+            setNotice(
+              approve
+                ? `Updated & approved rates for ${editingOrderTarget.accountName}.`
+                : `Saved updated rates for ${editingOrderTarget.accountName}.`
+            );
+          }}
+        />
       )}
     </div>
   );

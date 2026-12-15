@@ -143,6 +143,7 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
                 'paymentMode' => (string)$p['payment_mode'],
                 'amount' => (float)$p['amount'],
                 'referenceNo' => $p['reference_no'] !== null ? (string)$p['reference_no'] : null,
+                'proofUrl' => isset($p['proof_url']) && $p['proof_url'] !== null ? (string)$p['proof_url'] : null,
                 'notes' => $p['notes'] !== null ? (string)$p['notes'] : null,
                 'verificationStatus' => (string)$p['verification_status'],
                 'collectedByName' => $p['collected_by'] ? ($userMap[(string)$p['collected_by']] ?? 'Staff') : 'Accounts',
@@ -256,6 +257,12 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
                 'accountType' => $acc ? (string)$acc['account_type'] : 'retailer',
                 'repName' => $userMap[(string)$o['sales_rep_id']] ?? 'Field Rep',
                 'dispatchStatus' => (string)$o['dispatch_status'],
+                'approvalStatus' => (string)($o['approval_status'] ?? 'Approved'),
+                'approvedByName' => (!empty($o['approved_by']) && isset($userMap[(string)$o['approved_by']]))
+                    ? $userMap[(string)$o['approved_by']]
+                    : null,
+                'approvedAt' => iso_ist($o['approved_at'] ?? null),
+                'remarks' => isset($o['remarks']) && $o['remarks'] !== null ? (string)$o['remarks'] : null,
                 'totalAmount' => (float)$o['total_amount'],
                 'hasTaxInvoice' => isset($linkedOrderIds[$oid]),
                 'items' => $ordItemsByOrder[$oid] ?? [],
@@ -528,6 +535,7 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
             : null;
         $referenceNo = isset($body['referenceNo']) && is_string($body['referenceNo']) ? substr(trim($body['referenceNo']), 0, 128) : null;
         $notes = isset($body['notes']) && is_string($body['notes']) ? substr(trim($body['notes']), 0, 500) : null;
+        $proofUrl = validate_photo_url($body['proofDataUrl'] ?? null, 'upi_proof');
 
         if (!preg_match(UUID_RE, $accountId) || $amount <= 0) {
             json_response(400, ['error' => 'Valid customer and positive amount are required.']);
@@ -538,8 +546,8 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
 
         $ins = $pdo->prepare(
             'INSERT INTO party_payments
-             (payment_date, account_id, invoice_id, entry_type, payment_mode, amount, reference_no, notes, verification_status, collected_by, verified_by)
-             VALUES (:pdate, :aid, :iid, :etype, :pmode, :amt, :ref, :notes, "Verified", :uid, :vid)'
+             (payment_date, account_id, invoice_id, entry_type, payment_mode, amount, reference_no, proof_url, notes, verification_status, collected_by, verified_by)
+             VALUES (:pdate, :aid, :iid, :etype, :pmode, :amt, :ref, :proof, :notes, "Verified", :uid, :vid)'
         );
         $ins->execute([
             ':pdate' => $payDate,
@@ -549,6 +557,7 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
             ':pmode' => $paymentMode,
             ':amt' => number_format($amount, 2, '.', ''),
             ':ref' => $referenceNo !== '' ? $referenceNo : null,
+            ':proof' => $proofUrl,
             ':notes' => $notes !== '' ? $notes : null,
             ':uid' => $user['id'],
             ':vid' => $user['id'],

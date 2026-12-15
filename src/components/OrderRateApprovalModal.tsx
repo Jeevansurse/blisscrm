@@ -1,0 +1,338 @@
+import React, { useState } from 'react';
+import { CheckCircle2, Plus, Trash2, X } from 'lucide-react';
+import { Product } from '../types';
+import { formatINR } from '../utils/istDate';
+import { NumInput } from './NumInput';
+
+export interface EditableOrderLine {
+  productId: number;
+  productName?: string;
+  fragrance: string;
+  qtyOuters: number;
+  appliedRate: number;
+  schemeApplied?: string | null;
+}
+
+export interface EditableOrderTarget {
+  orderId: string;
+  orderDate: string;
+  accountName: string;
+  accountZone: string;
+  accountType: string;
+  repName: string;
+  dispatchStatus: string;
+  approvalStatus?: string;
+  remarks: string;
+  items: EditableOrderLine[];
+}
+
+interface OrderRateApprovalModalProps {
+  order: EditableOrderTarget;
+  products: Product[];
+  onClose: () => void;
+  onSave: (payload: {
+    orderId: string;
+    items: Array<{
+      productId: number;
+      fragrance: string;
+      qtyOuters: number;
+      appliedRate: number;
+      schemeApplied?: string | null;
+    }>;
+    remarks: string;
+    approve: boolean;
+  }) => Promise<void>;
+}
+
+export const OrderRateApprovalModal: React.FC<OrderRateApprovalModalProps> = ({
+  order,
+  products,
+  onClose,
+  onSave,
+}) => {
+  const [items, setItems] = useState<EditableOrderLine[]>(() =>
+    order.items.map((it) => ({ ...it }))
+  );
+  const [remarks, setRemarks] = useState<string>(order.remarks || '');
+  const [saving, setSaving] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const isDispatchedAlready = order.dispatchStatus === 'Dispatched';
+  const liveTotal = items.reduce(
+    (sum, it) => sum + Math.max(1, it.qtyOuters) * Math.max(0, it.appliedRate),
+    0
+  );
+
+  const submitWithApproval = async (approve: boolean) => {
+    if (saving || items.length === 0) return;
+    setSaving(true);
+    setErrorMsg(null);
+    try {
+      await onSave({
+        orderId: order.orderId,
+        items: items.map((it) => ({
+          productId: it.productId,
+          fragrance: it.fragrance,
+          qtyOuters: Math.max(1, it.qtyOuters),
+          appliedRate: Math.max(0, Number(it.appliedRate) || 0),
+          schemeApplied: it.schemeApplied,
+        })),
+        remarks,
+        approve,
+      });
+      onClose();
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Could not update order rates or approve.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
+      onClick={onClose}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-2xl bg-white rounded-2xl border border-zinc-200 p-5 space-y-4 shadow-xl max-h-[92vh] overflow-y-auto"
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h3 className="font-display text-base font-semibold text-zinc-900">
+              Review Rates &amp; Approve — {order.accountName}
+            </h3>
+            <p className="text-xs text-zinc-500 capitalize">
+              {order.orderDate} · {order.accountZone} · {order.accountType} · Rep: {order.repName} ·{' '}
+              <strong>{order.dispatchStatus}</strong>
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-zinc-500 hover:bg-zinc-100 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {order.remarks && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-xs text-amber-950">
+            <strong className="font-semibold">Rep / Old-Counter Remarks:</strong> {order.remarks}
+          </div>
+        )}
+
+        {isDispatchedAlready && (
+          <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2 text-[11px] text-zinc-700">
+            Order is already marked <strong>Dispatched</strong> — you can still adjust item rates &amp; approve before Delivery marks Delivered / collects cash.
+          </div>
+        )}
+
+        {errorMsg && (
+          <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs text-red-800">
+            {errorMsg}
+          </div>
+        )}
+
+        <div className="space-y-2.5">
+          {items.map((item, idx) => {
+            const prod = products.find((p) => p.id === item.productId);
+            const productOptions =
+              products.length > 0
+                ? products
+                : [
+                    {
+                      id: item.productId,
+                      productName: item.productName || `SKU #${item.productId}`,
+                      fragrances: [item.fragrance],
+                      schemeLabel: item.schemeApplied || 'Standard',
+                    },
+                  ];
+            const fragList = prod?.fragrances?.length
+              ? prod.fragrances
+              : [item.fragrance || 'Standard'];
+            const lineTotal = Math.max(1, item.qtyOuters) * Math.max(0, item.appliedRate);
+
+            return (
+              <div
+                key={`${item.productId}-${idx}`}
+                className="grid grid-cols-12 gap-2 items-end bg-zinc-50 border border-zinc-200 rounded-xl p-2.5 text-xs"
+              >
+                <div className="col-span-12 sm:col-span-4">
+                  <label className="block text-[10px] text-zinc-500 mb-0.5">SKU</label>
+                  <select
+                    disabled={isDispatchedAlready}
+                    value={item.productId}
+                    onChange={(e) => {
+                      const pid = Number(e.target.value);
+                      const nextProd = products.find((p) => p.id === pid);
+                      setItems((prev) =>
+                        prev.map((it, i) =>
+                          i === idx
+                            ? {
+                                ...it,
+                                productId: pid,
+                                productName: nextProd?.productName || it.productName,
+                                fragrance: nextProd?.fragrances?.[0] || 'Standard',
+                                schemeApplied: nextProd?.schemeLabel || 'Standard',
+                              }
+                            : it
+                        )
+                      );
+                    }}
+                    className="w-full min-h-[36px] border border-zinc-200 rounded-lg px-2 bg-white disabled:opacity-60"
+                  >
+                    {productOptions.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.productName}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="col-span-5 sm:col-span-3">
+                  <label className="block text-[10px] text-zinc-500 mb-0.5">Fragrance</label>
+                  <select
+                    disabled={isDispatchedAlready}
+                    value={item.fragrance}
+                    onChange={(e) =>
+                      setItems((prev) =>
+                        prev.map((it, i) =>
+                          i === idx ? { ...it, fragrance: e.target.value } : it
+                        )
+                      )
+                    }
+                    className="w-full min-h-[36px] border border-zinc-200 rounded-lg px-2 bg-white disabled:opacity-60"
+                  >
+                    {fragList.map((f) => (
+                      <option key={f} value={f}>
+                        {f}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="col-span-3 sm:col-span-2">
+                  <label className="block text-[10px] text-zinc-500 mb-0.5">Outers</label>
+                  <NumInput
+                    min={1}
+                    disabled={isDispatchedAlready}
+                    value={item.qtyOuters}
+                    onValueChange={(v) =>
+                      setItems((prev) =>
+                        prev.map((it, i) => (i === idx ? { ...it, qtyOuters: v } : it))
+                      )
+                    }
+                    className="w-full min-h-[36px] border border-zinc-200 rounded-lg px-2 text-center font-mono-num bg-white disabled:opacity-60"
+                  />
+                </div>
+
+                <div className="col-span-3 sm:col-span-2">
+                  <label className="block text-[10px] text-zinc-500 mb-0.5">Rate (₹)</label>
+                  <NumInput
+                    decimal
+                    min={0}
+                    value={item.appliedRate}
+                    onValueChange={(v) =>
+                      setItems((prev) =>
+                        prev.map((it, i) => (i === idx ? { ...it, appliedRate: v } : it))
+                      )
+                    }
+                    className="w-full min-h-[36px] border border-zinc-200 rounded-lg px-2 text-right font-mono-num bg-white font-semibold"
+                  />
+                </div>
+
+                <div className="col-span-1 flex items-center justify-end pb-1">
+                  <button
+                    type="button"
+                    disabled={isDispatchedAlready || items.length <= 1}
+                    onClick={() => setItems((prev) => prev.filter((_, i) => i !== idx))}
+                    className="p-1.5 text-zinc-400 hover:text-red-600 disabled:opacity-30 cursor-pointer"
+                    aria-label="Remove item"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="col-span-12 flex justify-between text-[11px] text-zinc-500 pt-0.5">
+                  <span>{item.schemeApplied || 'Standard'}</span>
+                  <span className="font-mono-num font-semibold text-zinc-900">
+                    Line Total: {formatINR(lineTotal)}
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {!isDispatchedAlready && products[0] && (
+          <button
+            type="button"
+            onClick={() =>
+              setItems((prev) => [
+                ...prev,
+                {
+                  productId: products[0].id,
+                  productName: products[0].productName,
+                  fragrance: products[0].fragrances?.[0] || 'Standard',
+                  qtyOuters: 1,
+                  appliedRate: Number(products[0].mrp || 0),
+                  schemeApplied: products[0].schemeLabel || 'Standard',
+                },
+              ])
+            }
+            className="text-xs font-semibold text-amber-800 inline-flex items-center gap-1 cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" /> Add SKU Item
+          </button>
+        )}
+
+        <div>
+          <label className="block text-[11px] text-zinc-600 mb-1">
+            Order / Price Approval Remarks
+          </label>
+          <input
+            value={remarks}
+            onChange={(e) => setRemarks(e.target.value)}
+            placeholder="Special counter rate approved / notes..."
+            className="w-full min-h-[40px] border border-zinc-200 rounded-xl px-3 text-xs"
+          />
+        </div>
+
+        <div className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 flex items-center justify-between text-xs">
+          <span className="font-medium text-amber-950">Final Cash / Bill Collection Amount</span>
+          <span className="font-mono-num text-lg font-bold text-amber-950">
+            {formatINR(liveTotal)}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap justify-end gap-2 pt-1">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 min-h-[40px] rounded-xl border border-zinc-200 text-xs font-semibold text-zinc-700 cursor-pointer"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => submitWithApproval(false)}
+            className="px-4 min-h-[40px] rounded-xl border border-zinc-300 bg-white hover:bg-zinc-50 text-zinc-900 text-xs font-semibold cursor-pointer disabled:opacity-50"
+          >
+            Save Rates Only
+          </button>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => submitWithApproval(true)}
+            className="px-4 min-h-[40px] rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+          >
+            <CheckCircle2 className="w-4 h-4" />
+            {saving ? 'Saving...' : 'Save & Approve for Delivery'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
