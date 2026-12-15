@@ -105,14 +105,14 @@ const NAV_ITEMS: {
     label: 'Field Sales & Orders',
     shortLabel: 'Field',
     icon: ClipboardList,
-    roles: ['superadmin', 'admin', 'marketing_coordinator', 'sales_manager', 'sales_rep', 'owner'],
+    roles: ['superadmin', 'admin', 'marketing_coordinator', 'sales_rep', 'owner'],
   },
   {
     id: 'leads',
     label: 'B2B Leads & Surveys',
     shortLabel: 'Leads',
     icon: Briefcase,
-    roles: ['superadmin', 'admin', 'owner', 'marketing_coordinator', 'sales_manager', 'sales_rep'],
+    roles: ['superadmin', 'admin', 'owner', 'marketing_coordinator'],
   },
   {
     id: 'inventory',
@@ -133,7 +133,7 @@ const NAV_ITEMS: {
     label: 'Billing & Accounts',
     shortLabel: 'Accounts',
     icon: IndianRupee,
-    roles: ['superadmin', 'accountant', 'admin', 'owner', 'marketing_coordinator', 'sales_manager'],
+    roles: ['superadmin', 'accountant', 'admin', 'owner', 'marketing_coordinator'],
   },
   {
     id: 'production',
@@ -145,7 +145,7 @@ const NAV_ITEMS: {
 ];
 
 function getDefaultTabForRole(role: UserRole): ModuleTab {
-  if (role === 'admin' || role === 'owner') return 'vitals';
+  if (role === 'admin' || role === 'owner' || role === 'sales_manager') return 'vitals';
   if (role === 'accountant') return 'accounting';
   if (role === 'delivery' || role === 'dispatch') return 'delivery';
   if (role === 'production') return 'inventory';

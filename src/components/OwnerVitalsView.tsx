@@ -60,6 +60,7 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
   const [inspectPhoto, setInspectPhoto] = useState<string | null>(null);
   const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
   const [activityPage, setActivityPage] = useState(1);
+  const [auditPage, setAuditPage] = useState(1);
   const [editingOrderTarget, setEditingOrderTarget] = useState<EditableOrderTarget | null>(null);
   const [approvingOrderId, setApprovingOrderId] = useState<string | null>(null);
   const [sampleDateFilter, setSampleDateFilter] = useState<'today' | 'all'>('today');
@@ -98,6 +99,49 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
     actualRole !== 'owner' &&
     actualRole !== 'admin' &&
     ['superadmin', 'marketing_coordinator', 'sales_manager', 'accountant'].includes(activeRole);
+  const canViewGovernance =
+    activeRole === 'owner' ||
+    activeRole === 'admin' ||
+    activeRole === 'superadmin' ||
+    activeRole === 'marketing_coordinator';
+
+  const orderAuditLogs = data.orderAuditLogs || [];
+  const paginatedAuditLogs = orderAuditLogs.slice((auditPage - 1) * 10, auditPage * 10);
+
+  const governanceMetrics = useMemo(() => {
+    const bookedToday = data.orders.filter(
+      (o) => o.visitOutcome === 'Order Booked' && o.dispatchStatus !== 'Cancelled'
+    );
+    const pendingApprovals = bookedToday.filter((o) => o.approvalStatus === 'Pending Approval').length;
+    const approvedToday = bookedToday.filter((o) => o.approvalStatus === 'Approved');
+    let totalTurnaroundMins = 0;
+    let turnaroundCount = 0;
+    for (const o of approvedToday) {
+      if (o.approvedAt && o.createdAt) {
+        const diffMs = new Date(o.approvedAt).getTime() - new Date(o.createdAt).getTime();
+        if (Number.isFinite(diffMs) && diffMs >= 0) {
+          totalTurnaroundMins += diffMs / 60000;
+          turnaroundCount += 1;
+        }
+      }
+    }
+    const avgTurnaroundMin =
+      turnaroundCount > 0 ? Math.round(totalTurnaroundMins / turnaroundCount) : null;
+    const assignedRepsSet = new Set(data.dailyBeats.map((b) => b.salesRepId));
+    const rateChangeAudits = orderAuditLogs.filter(
+      (l) => Math.abs(l.afterTotal - l.beforeTotal) > 0.01 && l.actionType !== 'CANCELLED'
+    );
+    const beforeSum = rateChangeAudits.reduce((s, l) => s + l.beforeTotal, 0);
+    const afterSum = rateChangeAudits.reduce((s, l) => s + l.afterTotal, 0);
+    return {
+      assignedBeatsCount: assignedRepsSet.size,
+      pendingApprovals,
+      approvedTodayCount: approvedToday.length,
+      avgTurnaroundMin,
+      rateChangeCount: rateChangeAudits.length,
+      netVariance: afterSum - beforeSum,
+    };
+  }, [data.orders, data.dailyBeats, orderAuditLogs]);
 
   useEffect(() => {
     setActivityPage(1);
@@ -1135,6 +1179,9 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
                                     dispatchStatus: o.dispatchStatus,
                                     approvalStatus: o.approvalStatus,
                                     remarks: o.remarks || '',
+                                    originalTotalAmount: Number(o.originalTotalAmount ?? o.totalAmount),
+                                    currentTotalAmount: Number(o.totalAmount),
+                                    rateChangeReason: o.rateChangeReason || '',
                                     items: o.items.map((it) => ({
                                       productId: it.productId,
                                       productName: it.productName,
@@ -1211,6 +1258,17 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
                             {o.remarks && (
                               <p className="text-zinc-600">
                                 <strong>Remarks:</strong> {o.remarks}
+                              </p>
+                            )}
+                            {(o.rateChangeReason ||
+                              (o.originalTotalAmount &&
+                                Math.abs(Number(o.originalTotalAmount) - Number(o.totalAmount)) > 0.01)) && (
+                              <p className="text-amber-900">
+                                <strong>Rate Edit:</strong> Booked{' '}
+                                {formatINR(o.originalTotalAmount ?? o.totalAmount)} → Final{' '}
+                                {formatINR(o.totalAmount)}
+                                {o.rateChangeReason ? ` · Reason: ${o.rateChangeReason}` : ''}
+                                {o.approvedByName ? ` (By ${o.approvedByName})` : ''}
                               </p>
                             )}
                           </td>
@@ -1375,22 +1433,180 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
             </table>
           </div>
         )}
-        <PaginationBar
-          page={activityPage}
-          pageSize={10}
-          totalItems={sortedActivityOrders.length}
-          onPageChange={setActivityPage}
-          label="activities"
-        />
       </section>
+
+      {canViewGovernance && (
+        <section className="bg-white border border-zinc-200 rounded-2xl p-5 space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h3 className="font-display text-base font-semibold text-zinc-900">
+                Chairman Oversight — Sales Manager Activity &amp; Rate Change Audit
+              </h3>
+              <p className="text-xs text-zinc-500">
+                Track beat planning discipline, approval speed, and every rate revision before vs. after with mandatory reason notes
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-3.5">
+              <p className="text-[11px] font-medium text-zinc-500">Beats Assigned Today</p>
+              <p className="mt-1 font-mono-num text-xl font-bold text-zinc-900">
+                {governanceMetrics.assignedBeatsCount} / {salesReps.length} Reps
+              </p>
+              <p className="text-[11px] text-zinc-500 mt-0.5">
+                {data.dailyBeats[0]?.assignedByName
+                  ? `Last set by ${data.dailyBeats[0].assignedByName}`
+                  : 'Morning zone plans'}
+              </p>
+            </div>
+            <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-3.5">
+              <p className="text-[11px] font-medium text-zinc-500">Order Rate Approvals</p>
+              <p className="mt-1 font-mono-num text-xl font-bold text-emerald-700">
+                {governanceMetrics.approvedTodayCount}{' '}
+                <span className="text-xs font-semibold text-amber-700">
+                  ({governanceMetrics.pendingApprovals} waiting)
+                </span>
+              </p>
+              <p className="text-[11px] text-zinc-500 mt-0.5">Today&apos;s booked orders</p>
+            </div>
+            <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-3.5">
+              <p className="text-[11px] font-medium text-zinc-500">Avg Approval Turnaround</p>
+              <p className="mt-1 font-mono-num text-xl font-bold text-zinc-900">
+                {governanceMetrics.avgTurnaroundMin !== null
+                  ? `${governanceMetrics.avgTurnaroundMin} min`
+                  : '—'}
+              </p>
+              <p className="text-[11px] text-zinc-500 mt-0.5">Booking → Rate approval</p>
+            </div>
+            <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-3.5">
+              <p className="text-[11px] font-medium text-zinc-500">Rate Edits Net Impact</p>
+              <p
+                className={`mt-1 font-mono-num text-xl font-bold ${
+                  governanceMetrics.netVariance < 0
+                    ? 'text-red-700'
+                    : governanceMetrics.netVariance > 0
+                    ? 'text-emerald-700'
+                    : 'text-zinc-900'
+                }`}
+              >
+                {governanceMetrics.netVariance === 0
+                  ? '₹0'
+                  : `${governanceMetrics.netVariance > 0 ? '+' : '-'}${formatINR(Math.abs(governanceMetrics.netVariance))}`}
+              </p>
+              <p className="text-[11px] text-zinc-500 mt-0.5">
+                Across {governanceMetrics.rateChangeCount} audited price edit(s)
+              </p>
+            </div>
+          </div>
+
+          {orderAuditLogs.length === 0 ? (
+            <div className="py-8 text-center text-xs text-zinc-500 border border-dashed border-zinc-200 rounded-xl">
+              No order rate edits, approvals, or cancellations logged yet. All future approvals and price changes appear here with Before vs. After comparisons.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-zinc-200 text-zinc-500">
+                    <th className="py-2.5 pr-3 font-medium">When (IST)</th>
+                    <th className="py-2.5 pr-3 font-medium">Outlet &amp; Rep</th>
+                    <th className="py-2.5 pr-3 font-medium">Action</th>
+                    <th className="py-2.5 pr-3 font-medium text-right">Before (₹)</th>
+                    <th className="py-2.5 pr-3 font-medium text-right">After (₹)</th>
+                    <th className="py-2.5 pr-3 font-medium text-right">Diff</th>
+                    <th className="py-2.5 pr-3 font-medium">Reason &amp; Details</th>
+                    <th className="py-2.5 font-medium">Approved / Edited By</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-100">
+                  {paginatedAuditLogs.map((log) => {
+                    const diff = log.afterTotal - log.beforeTotal;
+                    return (
+                      <tr key={log.id} className="hover:bg-zinc-50/70 align-top">
+                        <td className="py-2.5 pr-3 font-mono-num text-zinc-600 whitespace-nowrap">
+                          {log.orderDate}
+                          <div className="text-[11px] text-zinc-400">{formatTimeIST(log.createdAt)}</div>
+                        </td>
+                        <td className="py-2.5 pr-3">
+                          <p className="font-semibold text-zinc-900">{log.accountName}</p>
+                          <p className="text-zinc-500">Booked by {log.bookedByName}</p>
+                        </td>
+                        <td className="py-2.5 pr-3 whitespace-nowrap">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                              log.actionType === 'CANCELLED'
+                                ? 'bg-red-100 text-red-800'
+                                : log.actionType.includes('EDITED')
+                                ? 'bg-amber-100 text-amber-950'
+                                : 'bg-emerald-100 text-emerald-800'
+                            }`}
+                          >
+                            {log.actionType.replace(/_/g, ' ')}
+                          </span>
+                        </td>
+                        <td className="py-2.5 pr-3 text-right font-mono-num text-zinc-600 whitespace-nowrap">
+                          {formatINR(log.beforeTotal)}
+                        </td>
+                        <td className="py-2.5 pr-3 text-right font-mono-num font-bold text-zinc-900 whitespace-nowrap">
+                          {formatINR(log.afterTotal)}
+                        </td>
+                        <td
+                          className={`py-2.5 pr-3 text-right font-mono-num font-bold whitespace-nowrap ${
+                            diff < 0
+                              ? 'text-red-700'
+                              : diff > 0
+                              ? 'text-emerald-700'
+                              : 'text-zinc-500'
+                          }`}
+                        >
+                          {diff === 0
+                            ? '—'
+                            : `${diff > 0 ? '+' : '-'}${formatINR(Math.abs(diff))}`}
+                        </td>
+                        <td className="py-2.5 pr-3 max-w-[280px]">
+                          <p className="font-medium text-zinc-800">
+                            {log.reason || '—'}
+                          </p>
+                          {log.beforeSummary &&
+                            log.afterSummary &&
+                            log.beforeSummary !== log.afterSummary && (
+                              <p className="text-[11px] text-zinc-500 mt-0.5 leading-snug">
+                                <span className="line-through">{log.beforeSummary}</span> →{' '}
+                                <span className="text-zinc-800">{log.afterSummary}</span>
+                              </p>
+                            )}
+                        </td>
+                        <td className="py-2.5 whitespace-nowrap">
+                          <p className="font-semibold text-zinc-900">{log.actedByName}</p>
+                          <p className="text-[11px] text-zinc-500 capitalize">
+                            {log.actedByRole.replace(/_/g, ' ')}
+                          </p>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <PaginationBar
+            page={auditPage}
+            pageSize={10}
+            totalItems={orderAuditLogs.length}
+            onPageChange={setAuditPage}
+            label="audit records"
+          />
+        </section>
+      )}
 
       {editingOrderTarget && onEditOrder && (
         <OrderRateApprovalModal
           order={editingOrderTarget}
           products={data.products}
           onClose={() => setEditingOrderTarget(null)}
-          onSave={async ({ orderId, items, remarks, approve }) => {
-            await onEditOrder(orderId, { items, remarks, approve });
+          onSave={async ({ orderId, items, remarks, rateChangeReason, approve }) => {
+            await onEditOrder(orderId, { items, remarks, rateChangeReason, approve });
           }}
         />
       )}

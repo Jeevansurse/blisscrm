@@ -129,7 +129,10 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
     activeRole === 'owner' ||
     activeRole === 'admin';
   const canEditAccounting =
-    !isReadOnlyMonitor && (activeRole === 'superadmin' || activeRole === 'accountant');
+    !isReadOnlyMonitor &&
+    (activeRole === 'superadmin' ||
+      activeRole === 'accountant' ||
+      activeRole === 'marketing_coordinator');
 
   const fetchOverview = useCallback(async () => {
     const token = getToken();
@@ -742,6 +745,9 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                                     dispatchStatus: o.dispatchStatus,
                                     approvalStatus: o.approvalStatus,
                                     remarks: o.remarks || '',
+                                    originalTotalAmount: o.originalTotalAmount ?? o.totalAmount,
+                                    currentTotalAmount: o.totalAmount,
+                                    rateChangeReason: o.rateChangeReason || '',
                                     items: o.items.map((it) => ({
                                       productId: it.productId,
                                       productName: it.productName,
@@ -874,6 +880,9 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                                           dispatchStatus: o.dispatchStatus,
                                           approvalStatus: o.approvalStatus,
                                           remarks: o.remarks || '',
+                                          originalTotalAmount: o.originalTotalAmount ?? o.totalAmount,
+                                          currentTotalAmount: o.totalAmount,
+                                          rateChangeReason: o.rateChangeReason || '',
                                           items: o.items.map((it) => ({
                                             productId: it.productId,
                                             productName: it.productName,
@@ -2325,10 +2334,11 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
           order={editingOrderTarget}
           products={bootstrapData.products}
           onClose={() => setEditingOrderTarget(null)}
-          onSave={async ({ orderId, items, remarks, approve }) => {
+          onSave={async ({ orderId, items, remarks, rateChangeReason, approve }) => {
             await callAccounting(`/api/orders/${orderId}`, 'PATCH', {
               items,
               remarks,
+              rateChangeReason,
               approve,
             });
             await onRefreshBootstrap?.();

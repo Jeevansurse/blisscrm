@@ -21,6 +21,7 @@ interface InventoryAndDispatchViewProps {
         schemeApplied?: string | null;
       }>;
       remarks?: string;
+      rateChangeReason?: string;
       approve?: boolean;
     }
   ) => Promise<void>;
@@ -72,7 +73,6 @@ export const InventoryAndDispatchView: React.FC<InventoryAndDispatchViewProps> =
     !isReadOnlyMonitor &&
     (activeRole === 'superadmin' ||
       activeRole === 'marketing_coordinator' ||
-      activeRole === 'sales_manager' ||
       activeRole === 'production');
   const canEditPendingOrder =
     !isReadOnlyMonitor &&
@@ -223,7 +223,7 @@ export const InventoryAndDispatchView: React.FC<InventoryAndDispatchViewProps> =
                   </div>
                 </div>
 
-                {canOperateWarehouse && (
+                {(canOperateWarehouse || canEditPendingOrder) && (
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
                     {canEditPendingOrder && (
                       <button
@@ -240,6 +240,9 @@ export const InventoryAndDispatchView: React.FC<InventoryAndDispatchViewProps> =
                             dispatchStatus: order.dispatchStatus,
                             approvalStatus: order.approvalStatus,
                             remarks: order.remarks || '',
+                            originalTotalAmount: Number(order.originalTotalAmount ?? order.totalAmount),
+                            currentTotalAmount: Number(order.totalAmount),
+                            rateChangeReason: order.rateChangeReason || '',
                             items: order.items.map((it) => ({
                               productId: it.productId,
                               productName: it.productName,
@@ -256,23 +259,27 @@ export const InventoryAndDispatchView: React.FC<InventoryAndDispatchViewProps> =
                         Edit Items / Rates
                       </button>
                     )}
-                    <button
-                      type="button"
-                      disabled={dispatchBusyId === order.id}
-                      onClick={() => handleDispatch(order.id, 'Dispatched')}
-                      className="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                    >
-                      <Truck className="w-3.5 h-3.5" />
-                      Mark Dispatched
-                    </button>
-                    <button
-                      type="button"
-                      disabled={dispatchBusyId === order.id}
-                      onClick={() => handleDispatch(order.id, 'Cancelled')}
-                      className="min-h-[40px] px-3 py-2 rounded-xl border border-zinc-200 hover:bg-zinc-50 text-xs font-semibold text-zinc-600 cursor-pointer whitespace-nowrap"
-                    >
-                      Cancel
-                    </button>
+                    {canOperateWarehouse && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={dispatchBusyId === order.id}
+                          onClick={() => handleDispatch(order.id, 'Dispatched')}
+                          className="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                        >
+                          <Truck className="w-3.5 h-3.5" />
+                          Mark Dispatched
+                        </button>
+                        <button
+                          type="button"
+                          disabled={dispatchBusyId === order.id}
+                          onClick={() => handleDispatch(order.id, 'Cancelled')}
+                          className="min-h-[40px] px-3 py-2 rounded-xl border border-zinc-200 hover:bg-zinc-50 text-xs font-semibold text-zinc-600 cursor-pointer whitespace-nowrap"
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    )}
                   </div>
                 )}
               </div>
@@ -475,8 +482,8 @@ export const InventoryAndDispatchView: React.FC<InventoryAndDispatchViewProps> =
           order={editingOrderTarget}
           products={data.products}
           onClose={() => setEditingOrderTarget(null)}
-          onSave={async ({ orderId, items, remarks, approve }) => {
-            await onEditOrder(orderId, { items, remarks, approve });
+          onSave={async ({ orderId, items, remarks, rateChangeReason, approve }) => {
+            await onEditOrder(orderId, { items, remarks, rateChangeReason, approve });
             setNotice(
               approve
                 ? `Updated & approved rates for ${editingOrderTarget.accountName}.`

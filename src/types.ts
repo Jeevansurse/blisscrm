@@ -97,6 +97,7 @@ export interface OrderRecord {
   visitOutcome: VisitOutcome;
   isRepeatOrder: boolean;
   totalAmount: string;
+  originalTotalAmount?: string;
   paymentMode: string;
   dispatchStatus: 'Pending' | 'Dispatched' | 'Delivered' | 'Cancelled';
   approvalStatus?: 'Pending Approval' | 'Approved';
@@ -109,6 +110,7 @@ export interface OrderRecord {
   geoMismatch?: boolean;
   photoUrl: string | null;
   remarks: string | null;
+  rateChangeReason?: string | null;
   createdAt: string;
   accountName: string;
   accountContactPerson: string | null;
@@ -224,6 +226,25 @@ export interface DailyBeat {
   firstOutletCheckinAt: string | null;
   firstOutletPhotoUrl: string | null;
   status: string;
+  assignedByName?: string | null;
+  assignedAt?: string | null;
+}
+
+export interface OrderAuditLog {
+  id: number;
+  orderId: string;
+  orderDate: string;
+  accountName: string;
+  bookedByName: string;
+  actionType: string;
+  beforeTotal: number;
+  afterTotal: number;
+  beforeSummary: string | null;
+  afterSummary: string | null;
+  reason: string | null;
+  actedByName: string;
+  actedByRole: string;
+  createdAt: string;
 }
 
 export interface StockSummaryItem {
@@ -291,6 +312,7 @@ export interface BootstrapPayload {
   shopSamples?: ShopSample[];
   competitorSurveys: CompetitorSurvey[];
   dailyBeats: DailyBeat[];
+  orderAuditLogs?: OrderAuditLog[];
   repLocations?: RepLocationPing[];
   stockSummary: StockSummaryItem[];
   inventoryLedger: InventoryLedgerEntry[];
@@ -429,6 +451,8 @@ export interface BillableOrderSummary {
   approvedByName?: string | null;
   approvedAt?: string | null;
   remarks?: string | null;
+  rateChangeReason?: string | null;
+  originalTotalAmount?: number;
   totalAmount: number;
   hasTaxInvoice: boolean;
   items: Array<{

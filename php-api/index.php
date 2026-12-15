@@ -635,14 +635,15 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
         $formattedAccounts[] = format_account_row($a, $accountStats[$aid] ?? null, $refDateObj, $istTz);
     }
 
-    // Role-scoped leads, samples & surveys
-    $leadsRows = ($isAdminOrManager || $isRep)
+    // Role-scoped leads, samples & surveys (hidden for sales_rep & sales_manager)
+    $canSeeLeads = in_array($role, ['superadmin', 'owner', 'admin', 'marketing_coordinator'], true);
+    $leadsRows = $canSeeLeads
         ? $pdo->query('SELECT * FROM leads ORDER BY created_at DESC LIMIT 300')->fetchAll()
         : [];
-    $leadSamplesRows = ($isAdminOrManager || $isRep)
+    $leadSamplesRows = $canSeeLeads
         ? $pdo->query('SELECT * FROM lead_samples ORDER BY sample_date DESC, id DESC LIMIT 200')->fetchAll()
         : [];
-    $surveysRows = ($isAdminOrManager || $isRep)
+    $surveysRows = $canSeeLeads
         ? $pdo->query('SELECT * FROM competitor_surveys ORDER BY created_at DESC LIMIT 100')->fetchAll()
         : [];
 
@@ -776,6 +777,9 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
             'visitOutcome' => (string)$o['visit_outcome'],
             'isRepeatOrder' => (bool)$o['is_repeat_order'],
             'totalAmount' => (string)$o['total_amount'],
+            'originalTotalAmount' => isset($o['original_total_amount']) && $o['original_total_amount'] !== null
+                ? (string)$o['original_total_amount']
+                : (string)$o['total_amount'],
             'paymentMode' => (string)$o['payment_mode'],
             'dispatchStatus' => (string)$o['dispatch_status'],
             'approvalStatus' => (string)($o['approval_status'] ?? 'Approved'),
@@ -788,6 +792,9 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
             'geoMismatch' => $geoMismatch,
             'photoUrl' => $o['photo_url'] !== null ? (string)$o['photo_url'] : null,
             'remarks' => $o['remarks'] !== null ? (string)$o['remarks'] : null,
+            'rateChangeReason' => isset($o['rate_change_reason']) && $o['rate_change_reason'] !== null
+                ? (string)$o['rate_change_reason']
+                : null,
             'createdAt' => iso_ist((string)$o['created_at']) ?? '',
             'accountName' => $acc ? (string)$acc['business_name'] : 'Unknown Outlet',
             'accountContactPerson' => ($acc && $acc['contact_person'] !== null) ? (string)$acc['contact_person'] : null,
@@ -884,6 +891,10 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
             'firstOutletCheckinAt' => iso_ist($b['first_outlet_checkin_at'] !== null ? (string)$b['first_outlet_checkin_at'] : null),
             'firstOutletPhotoUrl' => $b['first_outlet_photo_url'] !== null ? (string)$b['first_outlet_photo_url'] : null,
             'status' => (string)$b['status'],
+            'assignedByName' => !empty($b['assigned_by']) && isset($userMap[(string)$b['assigned_by']])
+                ? (string)$userMap[(string)$b['assigned_by']]['full_name']
+                : null,
+            'assignedAt' => iso_ist($b['assigned_at'] ?? null),
         ];
     }, $dayBeats);
 
@@ -912,6 +923,42 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
             'createdAt' => iso_ist((string)$b['created_at']) ?? '',
         ];
     }, $batchRows);
+
+    $formattedOrderAuditLogs = [];
+    if ($isAdminOrManager || $isAccountant) {
+        $auditRows = $pdo->query(
+            'SELECT l.*, o.order_date, u.full_name AS actor_name, u.role AS actor_role, a.business_name AS account_name, r.full_name AS booked_by_name
+             FROM (
+               SELECT id, order_id, action_type, before_total, after_total, before_summary, after_summary, reason, acted_by, created_at
+               FROM order_audit_logs
+               ORDER BY created_at DESC, id DESC
+               LIMIT 150
+             ) l
+             INNER JOIN orders o ON o.id = l.order_id
+             LEFT JOIN accounts a ON a.id = o.account_id
+             LEFT JOIN users r ON r.id = o.sales_rep_id
+             LEFT JOIN users u ON u.id = l.acted_by
+             ORDER BY l.created_at DESC, l.id DESC'
+        )->fetchAll();
+        foreach ($auditRows as $ar) {
+            $formattedOrderAuditLogs[] = [
+                'id' => (int)$ar['id'],
+                'orderId' => (string)$ar['order_id'],
+                'orderDate' => (string)$ar['order_date'],
+                'accountName' => $ar['account_name'] !== null ? (string)$ar['account_name'] : 'Outlet',
+                'bookedByName' => $ar['booked_by_name'] !== null ? (string)$ar['booked_by_name'] : 'Field Rep',
+                'actionType' => (string)$ar['action_type'],
+                'beforeTotal' => (float)$ar['before_total'],
+                'afterTotal' => (float)$ar['after_total'],
+                'beforeSummary' => $ar['before_summary'] !== null ? (string)$ar['before_summary'] : null,
+                'afterSummary' => $ar['after_summary'] !== null ? (string)$ar['after_summary'] : null,
+                'reason' => $ar['reason'] !== null ? (string)$ar['reason'] : null,
+                'actedByName' => $ar['actor_name'] !== null ? (string)$ar['actor_name'] : 'Team',
+                'actedByRole' => $ar['actor_role'] !== null ? (string)$ar['actor_role'] : '',
+                'createdAt' => iso_ist((string)$ar['created_at']) ?? '',
+            ];
+        }
+    }
 
     $formattedRepLocations = [];
     if ($canSeeMap) {
@@ -953,6 +1000,7 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
         'shopSamples' => $formattedShopSamples,
         'competitorSurveys' => $formattedSurveys,
         'dailyBeats' => $formattedBeats,
+        'orderAuditLogs' => $formattedOrderAuditLogs,
         'repLocations' => $formattedRepLocations,
         'stockSummary' => $stockSummary,
         'inventoryLedger' => $formattedLedger,
@@ -1191,7 +1239,7 @@ try {
     // POST /api/orders
     if ($method === 'POST' && $route === '/orders') {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'marketing_coordinator', 'sales_manager', 'sales_rep']);
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'sales_rep']);
 
         $body = read_json_body();
         $idempotencyKey = isset($body['idempotencyKey']) && is_string($body['idempotencyKey'])
@@ -1270,8 +1318,8 @@ try {
         $pdo->beginTransaction();
         try {
             $insOrder = $pdo->prepare(
-                'INSERT INTO orders (id, idempotency_key, order_date, sales_rep_id, account_id, visit_outcome, is_repeat_order, total_amount, payment_mode, dispatch_status, approval_status, checkin_lat, checkin_lng, photo_url, remarks)
-                 VALUES (:id, :idem, :odate, :rep, :acc, :outcome, :repeat_ord, :total, :pay, :disp, :appr, :lat, :lng, :photo, :remarks)'
+                'INSERT INTO orders (id, idempotency_key, order_date, sales_rep_id, account_id, visit_outcome, is_repeat_order, total_amount, original_total_amount, payment_mode, dispatch_status, approval_status, checkin_lat, checkin_lng, photo_url, remarks)
+                 VALUES (:id, :idem, :odate, :rep, :acc, :outcome, :repeat_ord, :total, :orig_total, :pay, :disp, :appr, :lat, :lng, :photo, :remarks)'
             );
             $insOrder->execute([
                 ':id' => $orderId,
@@ -1282,6 +1330,7 @@ try {
                 ':outcome' => $visitOutcome,
                 ':repeat_ord' => $isRepeat,
                 ':total' => number_format($computedTotal, 2, '.', ''),
+                ':orig_total' => number_format($computedTotal, 2, '.', ''),
                 ':pay' => $paymentMode,
                 ':disp' => $dispatchStatus,
                 ':appr' => $approvalStatus,
@@ -1400,6 +1449,35 @@ try {
             $oldItemsStmt->execute([':oid' => $orderId]);
             $oldItems = $oldItemsStmt->fetchAll();
 
+            $prodNameRows = $pdo->query('SELECT id, product_name FROM products')->fetchAll();
+            $pNames = [];
+            foreach ($prodNameRows as $pn) {
+                $pNames[(int)$pn['id']] = (string)$pn['product_name'];
+            }
+            $fmtSummary = static function (array $rows) use ($pNames): string {
+                return implode('; ', array_map(static function ($r) use ($pNames) {
+                    $pid = (int)$r['product_id'];
+                    $name = $pNames[$pid] ?? ("SKU #$pid");
+                    return sprintf('%s (%s) x%d @ Rs.%s', $name, (string)$r['fragrance'], (int)$r['qty_outers'], (string)$r['applied_rate']);
+                }, $rows));
+            };
+            $beforeTotal = round((float)$existing['total_amount'], 2);
+            $afterTotal = round($computedTotal, 2);
+            $beforeSummary = $fmtSummary($oldItems);
+            $afterSummary = $fmtSummary($validatedItems);
+
+            $ratesOrItemsChanged = ($beforeSummary !== $afterSummary) || abs($afterTotal - $beforeTotal) > 0.009;
+            $rateChangeReason = '';
+            if (isset($body['rateChangeReason']) && is_string($body['rateChangeReason'])) {
+                $rateChangeReason = substr(trim($body['rateChangeReason']), 0, 500);
+            } elseif (isset($body['reason']) && is_string($body['reason'])) {
+                $rateChangeReason = substr(trim($body['reason']), 0, 500);
+            }
+            if ($ratesOrItemsChanged && strlen($rateChangeReason) < 3) {
+                $pdo->rollBack();
+                json_response(400, ['error' => 'Please enter a reason note explaining why the product rate or order total is being changed.']);
+            }
+
             $shortId = substr($orderId, 0, 8);
             $ledgerType = $existing['dispatch_status'] === 'Dispatched' ? 'OUT_DISPATCH' : 'RESERVED_ORDER';
             $insLedger = $pdo->prepare(
@@ -1444,26 +1522,49 @@ try {
             $remarks = array_key_exists('remarks', $body) && is_string($body['remarks'])
                 ? substr(trim($body['remarks']), 0, 500)
                 : $existing['remarks'];
+            $reasonToSave = $rateChangeReason !== '' ? $rateChangeReason : ($existing['rate_change_reason'] ?? null);
             if ($markApproved) {
                 $updOrder = $pdo->prepare(
                     'UPDATE orders
-                     SET total_amount = :total, remarks = :remarks, approval_status = "Approved", approved_by = :uid, approved_at = NOW()
+                     SET total_amount = :total, remarks = :remarks, rate_change_reason = :rreason, approval_status = "Approved", approved_by = :uid, approved_at = NOW()
                      WHERE id = :id'
                 );
                 $updOrder->execute([
                     ':total' => number_format($computedTotal, 2, '.', ''),
                     ':remarks' => ($remarks !== null && $remarks !== '') ? $remarks : null,
+                    ':rreason' => ($reasonToSave !== null && $reasonToSave !== '') ? $reasonToSave : null,
                     ':uid' => $user['id'],
                     ':id' => $orderId,
                 ]);
             } else {
-                $updOrder = $pdo->prepare('UPDATE orders SET total_amount = :total, remarks = :remarks WHERE id = :id');
+                $updOrder = $pdo->prepare(
+                    'UPDATE orders SET total_amount = :total, remarks = :remarks, rate_change_reason = :rreason WHERE id = :id'
+                );
                 $updOrder->execute([
                     ':total' => number_format($computedTotal, 2, '.', ''),
                     ':remarks' => ($remarks !== null && $remarks !== '') ? $remarks : null,
+                    ':rreason' => ($reasonToSave !== null && $reasonToSave !== '') ? $reasonToSave : null,
                     ':id' => $orderId,
                 ]);
             }
+
+            $actionType = $markApproved
+                ? ($ratesOrItemsChanged ? 'RATES_EDITED_AND_APPROVED' : 'APPROVED')
+                : 'RATES_EDITED';
+            $insAudit = $pdo->prepare(
+                'INSERT INTO order_audit_logs (order_id, action_type, before_total, after_total, before_summary, after_summary, reason, acted_by)
+                 VALUES (:oid, :act, :btot, :atot, :bsum, :asum, :reason, :uid)'
+            );
+            $insAudit->execute([
+                ':oid' => $orderId,
+                ':act' => $actionType,
+                ':btot' => number_format($beforeTotal, 2, '.', ''),
+                ':atot' => number_format($afterTotal, 2, '.', ''),
+                ':bsum' => $beforeSummary !== '' ? $beforeSummary : null,
+                ':asum' => $afterSummary !== '' ? $afterSummary : null,
+                ':reason' => $rateChangeReason !== '' ? $rateChangeReason : null,
+                ':uid' => $user['id'],
+            ]);
             $pdo->commit();
         } catch (Throwable $e) {
             $pdo->rollBack();
@@ -1483,26 +1584,51 @@ try {
         if (!preg_match(UUID_RE, $orderId)) {
             json_response(400, ['error' => 'Invalid order ID.']);
         }
-        $sel = $pdo->prepare('SELECT * FROM orders WHERE id = :id LIMIT 1');
-        $sel->execute([':id' => $orderId]);
-        $existing = $sel->fetch();
-        if (!$existing) {
-            json_response(404, ['error' => 'Order not found.']);
+        $body = read_json_body();
+        $reason = isset($body['reason']) && is_string($body['reason']) ? substr(trim($body['reason']), 0, 500) : '';
+
+        $pdo->beginTransaction();
+        try {
+            $sel = $pdo->prepare('SELECT * FROM orders WHERE id = :id LIMIT 1');
+            $sel->execute([':id' => $orderId]);
+            $existing = $sel->fetch();
+            if (!$existing) {
+                $pdo->rollBack();
+                json_response(404, ['error' => 'Order not found.']);
+            }
+            if ($existing['visit_outcome'] !== 'Order Booked' || $existing['dispatch_status'] === 'Cancelled') {
+                $pdo->rollBack();
+                json_response(400, ['error' => 'Only active booked orders can be approved.']);
+            }
+            $upd = $pdo->prepare(
+                'UPDATE orders SET approval_status = "Approved", approved_by = :uid, approved_at = NOW() WHERE id = :id'
+            );
+            $upd->execute([':uid' => $user['id'], ':id' => $orderId]);
+
+            $insAudit = $pdo->prepare(
+                'INSERT INTO order_audit_logs (order_id, action_type, before_total, after_total, reason, acted_by)
+                 VALUES (:oid, "APPROVED", :btot, :atot, :reason, :uid)'
+            );
+            $tot = number_format((float)$existing['total_amount'], 2, '.', '');
+            $insAudit->execute([
+                ':oid' => $orderId,
+                ':btot' => $tot,
+                ':atot' => $tot,
+                ':reason' => $reason !== '' ? $reason : 'Approved booked rates as-is',
+                ':uid' => $user['id'],
+            ]);
+            $pdo->commit();
+        } catch (Throwable $e) {
+            $pdo->rollBack();
+            throw $e;
         }
-        if ($existing['visit_outcome'] !== 'Order Booked' || $existing['dispatch_status'] === 'Cancelled') {
-            json_response(400, ['error' => 'Only active booked orders can be approved.']);
-        }
-        $upd = $pdo->prepare(
-            'UPDATE orders SET approval_status = "Approved", approved_by = :uid, approved_at = NOW() WHERE id = :id'
-        );
-        $upd->execute([':uid' => $user['id'], ':id' => $orderId]);
         json_response(200, ['ok' => true, 'id' => $orderId, 'approvalStatus' => 'Approved']);
     }
 
     // PATCH /api/orders/:id/dispatch
     if ($method === 'PATCH' && preg_match('#^/orders/([^/]+)/dispatch$#', $route, $m)) {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'marketing_coordinator', 'sales_manager', 'production', 'dispatch', 'delivery']);
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'production', 'dispatch', 'delivery']);
 
         $orderId = $m[1];
         $body = read_json_body();
@@ -1542,6 +1668,20 @@ try {
 
             $upd = $pdo->prepare('UPDATE orders SET dispatch_status = :status WHERE id = :id');
             $upd->execute([':status' => $dispatchStatus, ':id' => $orderId]);
+
+            if ($dispatchStatus === 'Cancelled' && $existing['dispatch_status'] !== 'Cancelled') {
+                $cancelReason = isset($body['reason']) && is_string($body['reason']) ? substr(trim($body['reason']), 0, 500) : '';
+                $insCancelAudit = $pdo->prepare(
+                    'INSERT INTO order_audit_logs (order_id, action_type, before_total, after_total, reason, acted_by)
+                     VALUES (:oid, "CANCELLED", :btot, 0.00, :reason, :uid)'
+                );
+                $insCancelAudit->execute([
+                    ':oid' => $orderId,
+                    ':btot' => number_format((float)$existing['total_amount'], 2, '.', ''),
+                    ':reason' => $cancelReason !== '' ? $cancelReason : 'Order cancelled before delivery',
+                    ':uid' => $user['id'],
+                ]);
+            }
 
             if ($existing['dispatch_status'] === 'Pending' && in_array($dispatchStatus, ['Dispatched', 'Delivered', 'Cancelled'], true)) {
                 $itemsStmt = $pdo->prepare('SELECT * FROM order_items WHERE order_id = :oid');
@@ -1634,7 +1774,7 @@ try {
     // POST /api/accounts
     if ($method === 'POST' && $route === '/accounts') {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'marketing_coordinator', 'sales_manager', 'sales_rep']);
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'sales_rep']);
 
         $body = read_json_body();
         $businessName = trim((string)($body['businessName'] ?? ''));
@@ -1824,7 +1964,7 @@ try {
         if ($existing) {
             $upd = $pdo->prepare(
                 'UPDATE daily_beats
-                 SET zone_name = :zone, target_visits = :tv, target_conversions = :tc, target_new_shops = :tn, status = :st
+                 SET zone_name = :zone, target_visits = :tv, target_conversions = :tc, target_new_shops = :tn, status = :st, assigned_by = :uid, assigned_at = NOW()
                  WHERE id = :id'
             );
             $upd->execute([
@@ -1833,13 +1973,14 @@ try {
                 ':tc' => $targetConversions,
                 ':tn' => $targetNewShops,
                 ':st' => $status,
+                ':uid' => $user['id'],
                 ':id' => $existing['id'],
             ]);
             $beatId = (int)$existing['id'];
         } else {
             $ins = $pdo->prepare(
-                'INSERT INTO daily_beats (beat_date, sales_rep_id, zone_name, target_visits, target_conversions, target_new_shops, status)
-                 VALUES (:d, :r, :zone, :tv, :tc, :tn, :st)'
+                'INSERT INTO daily_beats (beat_date, sales_rep_id, zone_name, target_visits, target_conversions, target_new_shops, status, assigned_by, assigned_at)
+                 VALUES (:d, :r, :zone, :tv, :tc, :tn, :st, :uid, NOW())'
             );
             $ins->execute([
                 ':d' => $beatDate,
@@ -1849,6 +1990,7 @@ try {
                 ':tc' => $targetConversions,
                 ':tn' => $targetNewShops,
                 ':st' => $status,
+                ':uid' => $user['id'],
             ]);
             $beatId = (int)$pdo->lastInsertId();
         }
@@ -1861,7 +2003,7 @@ try {
     // POST /api/beats/checkin
     if ($method === 'POST' && $route === '/beats/checkin') {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'marketing_coordinator', 'sales_manager', 'sales_rep']);
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'sales_rep']);
 
         $body = read_json_body();
         $salesRepId = $user['role'] === 'sales_rep'
@@ -2003,7 +2145,7 @@ try {
     // POST /api/leads
     if ($method === 'POST' && $route === '/leads') {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'marketing_coordinator', 'sales_manager', 'sales_rep']);
+        require_roles($user, ['superadmin', 'marketing_coordinator']);
 
         $body = read_json_body();
         $businessName = trim((string)($body['businessName'] ?? ''));
@@ -2052,7 +2194,7 @@ try {
     // POST /api/leads/bulk (Bulk CSV/Excel Lead Importer)
     if ($method === 'POST' && $route === '/leads/bulk') {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'marketing_coordinator', 'sales_manager']);
+        require_roles($user, ['superadmin', 'marketing_coordinator']);
 
         $body = read_json_body();
         $rows = is_array($body['rows'] ?? null) ? $body['rows'] : [];
@@ -2141,29 +2283,6 @@ try {
                 ]);
                 $inserted++;
             }
-            // Optional doorstep cash/UPI collection logged when Delivery marks order Delivered
-            $collectedAmount = isset($body['collectedAmount']) ? round((float)$body['collectedAmount'], 2) : 0.0;
-            if ($dispatchStatus === 'Delivered' && $collectedAmount > 0.0) {
-                $colModeRaw = (string)($body['collectedMode'] ?? 'Cash');
-                $colMode = in_array($colModeRaw, VALID_PAYMENT_MODES, true) ? $colModeRaw : 'Cash';
-                $colNote = isset($body['collectionNote']) && is_string($body['collectionNote'])
-                    ? substr(trim($body['collectionNote']), 0, 500)
-                    : null;
-                $insPay = $pdo->prepare(
-                    'INSERT INTO party_payments
-                     (payment_date, account_id, order_id, entry_type, payment_mode, amount, notes, verification_status, collected_by)
-                     VALUES (:pdate, :aid, :oid, "PAYMENT", :pmode, :amt, :notes, "Pending Verification", :uid)'
-                );
-                $insPay->execute([
-                    ':pdate' => today_ist(),
-                    ':aid' => (string)$existing['account_id'],
-                    ':oid' => $orderId,
-                    ':pmode' => $colMode,
-                    ':amt' => number_format($collectedAmount, 2, '.', ''),
-                    ':notes' => $colNote !== '' ? $colNote : 'Doorstep collection at delivery',
-                    ':uid' => $user['id'],
-                ]);
-            }
             $pdo->commit();
         } catch (Throwable $e) {
             $pdo->rollBack();
@@ -2180,7 +2299,7 @@ try {
     // POST /api/leads/:id/sample (Non-inventory sample drop log + sets Sample Sent & +3 days IST follow-up)
     if ($method === 'POST' && preg_match('#^/leads/([^/]+)/sample$#', $route, $m)) {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'marketing_coordinator', 'sales_manager', 'sales_rep']);
+        require_roles($user, ['superadmin', 'marketing_coordinator']);
 
         $leadId = $m[1];
         $body = read_json_body();
@@ -2340,10 +2459,10 @@ try {
         ]);
     }
 
-    // POST /api/sample-products (Super Admin only: add single-piece sample SKU & fragrances)
+    // POST /api/sample-products (Super Admin & Marketing Coordinator: add single-piece sample SKU & fragrances)
     if ($method === 'POST' && $route === '/sample-products') {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin']);
+        require_roles($user, ['superadmin', 'marketing_coordinator']);
 
         $body = read_json_body();
         $name = trim((string)($body['productName'] ?? ''));
@@ -2377,10 +2496,10 @@ try {
         json_response(201, format_sample_product_row($sel->fetch()));
     }
 
-    // PATCH /api/sample-products/:id (Super Admin only: edit single-piece sample SKU & fragrances)
+    // PATCH /api/sample-products/:id (Super Admin & Marketing Coordinator: edit single-piece sample SKU & fragrances)
     if ($method === 'PATCH' && preg_match('#^/sample-products/(\d+)$#', $route, $m)) {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin']);
+        require_roles($user, ['superadmin', 'marketing_coordinator']);
 
         $spId = (int)$m[1];
         $sel = $pdo->prepare('SELECT * FROM sample_products WHERE id = :id LIMIT 1');
@@ -2424,10 +2543,10 @@ try {
         json_response(200, format_sample_product_row($sel->fetch()));
     }
 
-    // DELETE /api/sample-products/:id (Super Admin only: delete sample SKU cleanly; historical logs keep product_name snapshot)
+    // DELETE /api/sample-products/:id (Super Admin & Marketing Coordinator)
     if ($method === 'DELETE' && preg_match('#^/sample-products/(\d+)$#', $route, $m)) {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin']);
+        require_roles($user, ['superadmin', 'marketing_coordinator']);
 
         $spId = (int)$m[1];
         $del = $pdo->prepare('DELETE FROM sample_products WHERE id = :id');
@@ -2441,7 +2560,7 @@ try {
     // POST /api/shop-samples (Log shop-by-shop single-piece sample drops with live GPS; zero inventory impact)
     if ($method === 'POST' && $route === '/shop-samples') {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'marketing_coordinator', 'sales_manager', 'sales_rep']);
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'sales_rep']);
 
         $body = read_json_body();
         $accountId = (string)($body['accountId'] ?? '');
@@ -2598,7 +2717,7 @@ try {
     // PATCH /api/leads/:id
     if ($method === 'PATCH' && preg_match('#^/leads/([^/]+)$#', $route, $m)) {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'marketing_coordinator', 'sales_manager']);
+        require_roles($user, ['superadmin', 'marketing_coordinator']);
 
         $leadId = $m[1];
         $body = read_json_body();
@@ -2724,7 +2843,7 @@ try {
     // POST /api/competitor-surveys
     if ($method === 'POST' && $route === '/competitor-surveys') {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'marketing_coordinator', 'sales_manager', 'sales_rep']);
+        require_roles($user, ['superadmin', 'marketing_coordinator']);
 
         $body = read_json_body();
         $zone = trim((string)($body['zone'] ?? ''));

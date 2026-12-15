@@ -207,6 +207,8 @@ CREATE TABLE IF NOT EXISTS daily_beats (
   first_outlet_checkin_at DATETIME NULL,
   first_outlet_photo_url MEDIUMTEXT NULL,
   status VARCHAR(32) NOT NULL DEFAULT 'Approved',
+  assigned_by CHAR(36) NULL,
+  assigned_at DATETIME NULL,
   UNIQUE KEY uq_daily_beats_date_rep (beat_date, sales_rep_id),
   CONSTRAINT fk_daily_beats_rep FOREIGN KEY (sales_rep_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -220,6 +222,7 @@ CREATE TABLE IF NOT EXISTS orders (
   visit_outcome VARCHAR(40) NOT NULL,
   is_repeat_order TINYINT(1) NOT NULL DEFAULT 0,
   total_amount DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+  original_total_amount DECIMAL(12,2) NULL,
   payment_mode VARCHAR(40) NOT NULL DEFAULT 'Cash',
   dispatch_status VARCHAR(32) NOT NULL DEFAULT 'Pending',
   approval_status VARCHAR(24) NOT NULL DEFAULT 'Approved',
@@ -229,6 +232,7 @@ CREATE TABLE IF NOT EXISTS orders (
   checkin_lng DOUBLE NULL,
   photo_url MEDIUMTEXT NULL,
   remarks TEXT NULL,
+  rate_change_reason TEXT NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   INDEX idx_orders_date (order_date),
   CONSTRAINT fk_orders_rep FOREIGN KEY (sales_rep_id) REFERENCES users(id),
@@ -363,4 +367,21 @@ CREATE TABLE IF NOT EXISTS party_payments (
   CONSTRAINT fk_party_payments_ord FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE SET NULL,
   CONSTRAINT fk_party_payments_col FOREIGN KEY (collected_by) REFERENCES users(id) ON DELETE SET NULL,
   CONSTRAINT fk_party_payments_ver FOREIGN KEY (verified_by) REFERENCES users(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS order_audit_logs (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  order_id CHAR(36) NOT NULL,
+  action_type VARCHAR(40) NOT NULL,
+  before_total DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+  after_total DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+  before_summary TEXT NULL,
+  after_summary TEXT NULL,
+  reason TEXT NULL,
+  acted_by CHAR(36) NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_order_audit_created (created_at),
+  INDEX idx_order_audit_order (order_id),
+  CONSTRAINT fk_order_audit_order FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE,
+  CONSTRAINT fk_order_audit_user FOREIGN KEY (acted_by) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

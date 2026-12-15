@@ -1,8 +1,8 @@
 <?php
 /**
  * Accounting & Billing routes for Bliss Premium Agarbatti CRM.
- * Role access: superadmin, accountant (full write) | owner, admin, sales_manager, marketing_coordinator (read-only).
- * Completely blocked for sales_rep, production, and delivery.
+ * Role access: superadmin, accountant, marketing_coordinator (full write) | owner, admin (read-only).
+ * Blocked for sales_manager, sales_rep, production, dispatch, and delivery.
  */
 declare(strict_types=1);
 
@@ -45,7 +45,7 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
     // GET /api/accounting/overview (lazy-loaded only when Management/Accountant opens Billing tab)
     if ($method === 'GET' && $route === '/accounting/overview') {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'accountant', 'owner', 'admin', 'sales_manager', 'marketing_coordinator']);
+        require_roles($user, ['superadmin', 'accountant', 'owner', 'admin', 'marketing_coordinator']);
 
         $today = today_ist();
         $settings = format_billing_settings(ensure_billing_settings($pdo));
@@ -263,6 +263,10 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
                     : null,
                 'approvedAt' => iso_ist($o['approved_at'] ?? null),
                 'remarks' => isset($o['remarks']) && $o['remarks'] !== null ? (string)$o['remarks'] : null,
+                'rateChangeReason' => isset($o['rate_change_reason']) && $o['rate_change_reason'] !== null ? (string)$o['rate_change_reason'] : null,
+                'originalTotalAmount' => isset($o['original_total_amount']) && $o['original_total_amount'] !== null
+                    ? (float)$o['original_total_amount']
+                    : (float)$o['total_amount'],
                 'totalAmount' => (float)$o['total_amount'],
                 'hasTaxInvoice' => isset($linkedOrderIds[$oid]),
                 'items' => $ordItemsByOrder[$oid] ?? [],
@@ -282,7 +286,7 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
     // PATCH /api/accounting/settings (Super Admin / Accountant updates Company GSTIN, Bank/UPI, Prefixes)
     if ($method === 'PATCH' && $route === '/accounting/settings') {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'accountant']);
+        require_roles($user, ['superadmin', 'accountant', 'marketing_coordinator']);
         ensure_billing_settings($pdo);
 
         $body = read_json_body();
@@ -331,7 +335,7 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
     // POST /api/accounting/invoices (Create Tax Invoice, Estimate, or Delivery Challan)
     if ($method === 'POST' && $route === '/accounting/invoices') {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'accountant']);
+        require_roles($user, ['superadmin', 'accountant', 'marketing_coordinator']);
         ensure_billing_settings($pdo);
 
         $body = read_json_body();
@@ -500,7 +504,7 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
     // PATCH /api/accounting/invoices/:id (Cancel invoice/estimate/challan)
     if ($method === 'PATCH' && preg_match('#^/accounting/invoices/([^/]+)$#', $route, $m)) {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'accountant']);
+        require_roles($user, ['superadmin', 'accountant', 'marketing_coordinator']);
         $invId = $m[1];
         if (!preg_match(UUID_RE, $invId)) {
             json_response(400, ['error' => 'Invalid invoice ID.']);
@@ -521,7 +525,7 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
     // POST /api/accounting/payments (Record Payment / Credit Note / Opening Balance)
     if ($method === 'POST' && $route === '/accounting/payments') {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'accountant']);
+        require_roles($user, ['superadmin', 'accountant', 'marketing_coordinator']);
 
         $body = read_json_body();
         $accountId = (string)($body['accountId'] ?? '');
@@ -568,7 +572,7 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
     // PATCH /api/accounting/payments/:id/verify (Accountant / Super Admin verifies Delivery Cash/UPI collection)
     if ($method === 'PATCH' && preg_match('#^/accounting/payments/(\d+)/verify$#', $route, $m)) {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'accountant']);
+        require_roles($user, ['superadmin', 'accountant', 'marketing_coordinator']);
         $payId = (int)$m[1];
         $body = read_json_body();
         $action = (string)($body['action'] ?? 'verify');
@@ -585,7 +589,7 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
     // PATCH /api/accounting/accounts/:id/credit (Set shop GSTIN, credit limit, credit days)
     if ($method === 'PATCH' && preg_match('#^/accounting/accounts/([^/]+)/credit$#', $route, $m)) {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'accountant']);
+        require_roles($user, ['superadmin', 'accountant', 'marketing_coordinator']);
         $accId = $m[1];
         if (!preg_match(UUID_RE, $accId)) {
             json_response(400, ['error' => 'Invalid shop ID.']);

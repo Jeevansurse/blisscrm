@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { CheckCircle2, Plus, Trash2, X } from 'lucide-react';
 import { Product } from '../types';
 import { formatINR } from '../utils/istDate';
@@ -23,6 +23,9 @@ export interface EditableOrderTarget {
   dispatchStatus: string;
   approvalStatus?: string;
   remarks: string;
+  originalTotalAmount?: number;
+  currentTotalAmount?: number;
+  rateChangeReason?: string | null;
   items: EditableOrderLine[];
 }
 
@@ -40,6 +43,7 @@ interface OrderRateApprovalModalProps {
       schemeApplied?: string | null;
     }>;
     remarks: string;
+    rateChangeReason: string;
     approve: boolean;
   }) => Promise<void>;
 }
@@ -54,17 +58,49 @@ export const OrderRateApprovalModal: React.FC<OrderRateApprovalModalProps> = ({
     order.items.map((it) => ({ ...it }))
   );
   const [remarks, setRemarks] = useState<string>(order.remarks || '');
+  const [rateChangeReason, setRateChangeReason] = useState<string>(order.rateChangeReason || '');
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const isDispatchedAlready = order.dispatchStatus === 'Dispatched';
+  const initialTotal = useMemo(
+    () =>
+      order.currentTotalAmount !== undefined
+        ? order.currentTotalAmount
+        : order.items.reduce(
+            (sum, it) => sum + Math.max(1, it.qtyOuters) * Math.max(0, it.appliedRate),
+            0
+          ),
+    [order]
+  );
+  const originalBookedTotal =
+    order.originalTotalAmount !== undefined ? order.originalTotalAmount : initialTotal;
   const liveTotal = items.reduce(
     (sum, it) => sum + Math.max(1, it.qtyOuters) * Math.max(0, it.appliedRate),
     0
   );
+  const itemsModified = useMemo(() => {
+    if (items.length !== order.items.length) return true;
+    return items.some((it, idx) => {
+      const orig = order.items[idx];
+      return (
+        it.productId !== orig.productId ||
+        it.fragrance !== orig.fragrance ||
+        Number(it.qtyOuters) !== Number(orig.qtyOuters) ||
+        Math.abs(Number(it.appliedRate) - Number(orig.appliedRate)) > 0.009
+      );
+    });
+  }, [items, order.items]);
+  const varianceFromOriginal = liveTotal - originalBookedTotal;
 
   const submitWithApproval = async (approve: boolean) => {
     if (saving || items.length === 0) return;
+    if (itemsModified && rateChangeReason.trim().length < 3) {
+      setErrorMsg(
+        'Please enter a Rate Change Reason note explaining why the price or quantity was modified.'
+      );
+      return;
+    }
     setSaving(true);
     setErrorMsg(null);
     try {
@@ -78,6 +114,7 @@ export const OrderRateApprovalModal: React.FC<OrderRateApprovalModalProps> = ({
           schemeApplied: it.schemeApplied,
         })),
         remarks,
+        rateChangeReason: rateChangeReason.trim(),
         approve,
       });
       onClose();
@@ -287,23 +324,64 @@ export const OrderRateApprovalModal: React.FC<OrderRateApprovalModalProps> = ({
           </button>
         )}
 
-        <div>
-          <label className="block text-[11px] text-zinc-600 mb-1">
-            Order / Price Approval Remarks
-          </label>
-          <input
-            value={remarks}
-            onChange={(e) => setRemarks(e.target.value)}
-            placeholder="Special counter rate approved / notes..."
-            className="w-full min-h-[40px] border border-zinc-200 rounded-xl px-3 text-xs"
-          />
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className="block text-[11px] text-zinc-600 mb-1">
+              Reason for Rate Change {itemsModified ? <span className="text-red-600 font-bold">* Required</span> : '(Optional)'}
+            </label>
+            <input
+              value={rateChangeReason}
+              onChange={(e) => setRateChangeReason(e.target.value)}
+              placeholder="e.g. Old regular counter fixed rate ₹165"
+              className={`w-full min-h-[40px] border rounded-xl px-3 text-xs ${
+                itemsModified && rateChangeReason.trim().length < 3
+                  ? 'border-red-300 bg-red-50/40'
+                  : 'border-zinc-200 bg-white'
+              }`}
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] text-zinc-600 mb-1">
+              Shop / Dispatch Remarks
+            </label>
+            <input
+              value={remarks}
+              onChange={(e) => setRemarks(e.target.value)}
+              placeholder="Delivery or outlet notes..."
+              className="w-full min-h-[40px] border border-zinc-200 rounded-xl px-3 text-xs"
+            />
+          </div>
         </div>
 
-        <div className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 flex items-center justify-between text-xs">
-          <span className="font-medium text-amber-950">Final Cash / Bill Collection Amount</span>
-          <span className="font-mono-num text-lg font-bold text-amber-950">
-            {formatINR(liveTotal)}
-          </span>
+        <div className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 grid grid-cols-3 gap-2 text-xs items-center">
+          <div>
+            <span className="block text-[10px] text-amber-900/70">Booked (Before)</span>
+            <span className="font-mono-num font-semibold text-zinc-800">
+              {formatINR(originalBookedTotal)}
+            </span>
+          </div>
+          <div className="text-center">
+            <span className="block text-[10px] text-amber-900/70">Difference</span>
+            <span
+              className={`font-mono-num font-bold ${
+                varianceFromOriginal < 0
+                  ? 'text-red-700'
+                  : varianceFromOriginal > 0
+                  ? 'text-emerald-700'
+                  : 'text-zinc-600'
+              }`}
+            >
+              {varianceFromOriginal === 0
+                ? '₹0 (No change)'
+                : `${varianceFromOriginal > 0 ? '+' : '-'}${formatINR(Math.abs(varianceFromOriginal))}`}
+            </span>
+          </div>
+          <div className="text-right">
+            <span className="block text-[10px] text-amber-900/70">Final (After)</span>
+            <span className="font-mono-num text-base font-bold text-amber-950">
+              {formatINR(liveTotal)}
+            </span>
+          </div>
         </div>
 
         <div className="flex flex-wrap justify-end gap-2 pt-1">

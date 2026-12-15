@@ -108,12 +108,9 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
     actualRole === 'admin';
   const canMarkDispatched =
     !isReadOnlyMonitor &&
-    ['delivery', 'dispatch', 'superadmin', 'marketing_coordinator', 'sales_manager'].includes(
-      activeRole
-    );
+    ['delivery', 'dispatch', 'superadmin', 'marketing_coordinator'].includes(activeRole);
   const canMarkDelivered =
-    !isReadOnlyMonitor &&
-    ['delivery', 'superadmin', 'marketing_coordinator', 'sales_manager'].includes(activeRole);
+    !isReadOnlyMonitor && ['delivery', 'superadmin', 'marketing_coordinator'].includes(activeRole);
   const canReviewRates =
     !isReadOnlyMonitor &&
     ['superadmin', 'marketing_coordinator', 'sales_manager', 'accountant'].includes(activeRole);
@@ -869,6 +866,9 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                                       dispatchStatus: o.dispatchStatus,
                                       approvalStatus: o.approvalStatus,
                                       remarks: o.remarks || '',
+                                      originalTotalAmount: Number(o.originalTotalAmount ?? o.totalAmount),
+                                      currentTotalAmount: Number(o.totalAmount),
+                                      rateChangeReason: o.rateChangeReason || '',
                                       items: o.items.map((it) => ({
                                         productId: it.productId,
                                         productName: it.productName,
@@ -1087,6 +1087,9 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                                   dispatchStatus: o.dispatchStatus,
                                   approvalStatus: o.approvalStatus,
                                   remarks: o.remarks || '',
+                                  originalTotalAmount: Number(o.originalTotalAmount ?? o.totalAmount),
+                                  currentTotalAmount: Number(o.totalAmount),
+                                  rateChangeReason: o.rateChangeReason || '',
                                   items: o.items.map((it) => ({
                                     productId: it.productId,
                                     productName: it.productName,
@@ -1315,8 +1318,8 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
           order={editingOrderTarget}
           products={data.products}
           onClose={() => setEditingOrderTarget(null)}
-          onSave={async ({ orderId, items, remarks, approve }) => {
-            await onEditOrder(orderId, { items, remarks, approve });
+          onSave={async ({ orderId, items, remarks, rateChangeReason, approve }) => {
+            await onEditOrder(orderId, { items, remarks, rateChangeReason, approve });
             if (selectedDate !== data.dateIST) {
               await reloadSelectedDate(selectedDate);
             }

@@ -561,7 +561,7 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
         >
           Products &amp; Pricing ({data.products.length} SKUs)
         </button>
-        {isSuperAdmin && (
+        {canManageData && (
           <button
             type="button"
             onClick={() => setSection('samples')}
@@ -1229,7 +1229,7 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
       )}
 
       {/* SECTION: SAMPLE SKUs (SUPER ADMIN ONLY) */}
-      {section === 'samples' && isSuperAdmin && (
+      {section === 'samples' && canManageData && (
         <div className="bg-white border border-zinc-200 rounded-2xl p-5 space-y-5">
           <div>
             <h3 className="font-display text-base font-semibold text-zinc-900">
