@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal, flushSync } from 'react-dom';
 import {
   AlertTriangle,
   Camera,
@@ -36,6 +35,7 @@ import { calculateInvoiceTotals, InvoiceLineInput } from '../utils/crmLogic';
 import { compressStorefrontPhoto } from '../utils/imageCompress';
 import { isValidNumericDraft, NumInput } from './NumInput';
 import { amountInWordsINR, formatINR } from '../utils/istDate';
+import { fetchImageAsDataUrl, printInvoiceViaIframe } from '../utils/printInvoice';
 import { EditableOrderTarget, OrderRateApprovalModal } from './OrderRateApprovalModal';
 
 interface AccountingViewProps {
@@ -91,60 +91,28 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
   } | null>(null);
   const [savingDoc, setSavingDoc] = useState(false);
 
-  // Printable A4 View Modal & Direct Print Mode
+  // Printable A4 Preview Modal & Embedded Base64 Print Assets
   const [printDoc, setPrintDoc] = useState<InvoiceRecord | null>(null);
-  const [printPreviewOpen, setPrintPreviewOpen] = useState(false);
-  const directPrintModeRef = useRef(false);
+  const logoDataUrlRef = useRef<string | null>(null);
+  const qrDataUrlRef = useRef<string | null>(null);
 
   useEffect(() => {
-    // Preload company logo & UPI QR so direct browser Print/Save-PDF renders images immediately
-    const logoImg = new Image();
-    logoImg.src = '/pwa-192x192.png';
-    const qrImg = new Image();
-    qrImg.src = '/upi-qr.jpg';
+    fetchImageAsDataUrl('/pwa-192x192.png').then((d) => {
+      logoDataUrlRef.current = d;
+    });
+    fetchImageAsDataUrl('/upi-qr.jpg').then((d) => {
+      qrDataUrlRef.current = d;
+    });
   }, []);
 
-  useEffect(() => {
-    if (!printDoc) {
-      document.body.classList.remove('printing-invoice');
-      return;
-    }
-    const onBeforePrint = () => document.body.classList.add('printing-invoice');
-    const onAfterPrint = () => {
-      document.body.classList.remove('printing-invoice');
-      if (directPrintModeRef.current) {
-        directPrintModeRef.current = false;
-        setPrintDoc(null);
-      }
-    };
-    window.addEventListener('beforeprint', onBeforePrint);
-    window.addEventListener('afterprint', onAfterPrint);
-    return () => {
-      document.body.classList.remove('printing-invoice');
-      window.removeEventListener('beforeprint', onBeforePrint);
-      window.removeEventListener('afterprint', onAfterPrint);
-    };
-  }, [printDoc]);
-
-  const handlePrintDocument = () => {
-    directPrintModeRef.current = false;
-    document.body.classList.add('printing-invoice');
-    window.print();
-  };
-
   const handleDirectPrintBill = (inv: InvoiceRecord) => {
-    directPrintModeRef.current = true;
-    flushSync(() => {
-      setPrintPreviewOpen(false);
-      setPrintDoc(inv);
+    printInvoiceViaIframe(inv, overview?.settings, {
+      logoUrl: logoDataUrlRef.current,
+      qrUrl: qrDataUrlRef.current,
     });
-    document.body.classList.add('printing-invoice');
-    window.print();
   };
 
   const openPreviewBill = (inv: InvoiceRecord) => {
-    directPrintModeRef.current = false;
-    setPrintPreviewOpen(true);
     setPrintDoc(inv);
   };
 
@@ -923,29 +891,29 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                   ; authorised roles can toggle 5% GST when required.
                 </p>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="rounded-xl border border-emerald-200 bg-white px-3.5 py-2 text-right">
+              <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto">
+                <div className="rounded-xl border border-emerald-200 bg-white px-3 py-2 text-left sm:text-right">
                   <p className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold">
                     Today&apos;s Bills ({todayInvoices.length})
                   </p>
-                  <p className="font-mono-num text-base font-bold text-emerald-800">
+                  <p className="font-mono-num text-sm sm:text-base font-bold text-emerald-800">
                     {formatINR(todayInvoicesGrandTotal)}
                   </p>
                 </div>
-                <div className="rounded-xl border border-zinc-200 bg-white px-3.5 py-2 text-right">
+                <div className="rounded-xl border border-zinc-200 bg-white px-3 py-2 text-left sm:text-right">
                   <p className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold">
                     Approved Ready to Bill
                   </p>
-                  <p className="font-mono-num text-base font-bold text-zinc-900">
+                  <p className="font-mono-num text-sm sm:text-base font-bold text-zinc-900">
                     {todayApprovedUnbilledCount}
                   </p>
                 </div>
                 {todayPendingApprovalBillableCount > 0 && (
-                  <div className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-right">
+                  <div className="col-span-2 sm:col-span-1 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-left sm:text-right">
                     <p className="text-[10px] uppercase tracking-wider text-amber-800 font-semibold">
                       Locked (Pending Approval)
                     </p>
-                    <p className="font-mono-num text-base font-bold text-amber-900">
+                    <p className="font-mono-num text-sm sm:text-base font-bold text-amber-900">
                       {todayPendingApprovalBillableCount}
                     </p>
                   </div>
@@ -954,8 +922,70 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
             </div>
 
             {todayInvoices.length > 0 ? (
-              <div className="overflow-x-auto bg-white rounded-xl border border-emerald-200/70 px-3">
-                <table className="w-full text-left border-collapse text-xs">
+              <>
+                <div className="md:hidden space-y-2.5">
+                  {todayInvoices.map((inv) => (
+                    <div
+                      key={inv.id}
+                      className="rounded-xl border border-emerald-200/80 bg-white p-3.5 space-y-2 text-xs"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <span className="font-mono-num font-bold text-zinc-900">
+                            {inv.docNumber}
+                          </span>
+                          {inv.orderRef && (
+                            <span className="ml-1.5 text-[10px] font-mono-num text-zinc-500">
+                              {inv.orderRef}
+                            </span>
+                          )}
+                          <p className="font-semibold text-zinc-900 truncate mt-0.5">
+                            {inv.partyName}
+                          </p>
+                          <p className="text-[11px] text-zinc-500">
+                            {inv.partyZone}
+                            {inv.bookedByName ? ` · ${inv.bookedByName}` : ''}
+                          </p>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <p className="font-mono-num font-bold text-sm text-zinc-900">
+                            {formatINR(inv.grandTotal)}
+                          </p>
+                          <span
+                            className={`inline-block mt-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                              inv.taxMode === 'NONE'
+                                ? 'bg-zinc-100 text-zinc-700'
+                                : 'bg-amber-100 text-amber-900'
+                            }`}
+                          >
+                            {inv.taxMode === 'NONE' ? 'Ex-GST' : '5% GST'}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="flex gap-2 pt-1 border-t border-zinc-100">
+                        <button
+                          type="button"
+                          onClick={() => openPreviewBill(inv)}
+                          className="flex-1 min-h-[36px] inline-flex items-center justify-center gap-1 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700 text-xs font-semibold cursor-pointer"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          View
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDirectPrintBill(inv)}
+                          className="flex-1 min-h-[36px] inline-flex items-center justify-center gap-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold cursor-pointer"
+                        >
+                          <Printer className="w-3.5 h-3.5" />
+                          Print / PDF
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="hidden md:block overflow-x-auto bg-white rounded-xl border border-emerald-200/70 px-3">
+                  <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="border-b border-zinc-200 text-zinc-500">
                       <th className="py-2 pr-3 font-medium">Bill No &amp; Ref</th>
@@ -1026,6 +1056,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                   </tbody>
                 </table>
               </div>
+              </>
             ) : (
               <p className="text-xs text-zinc-500 bg-white/80 border border-emerald-100 rounded-xl px-4 py-3">
                 No bills generated yet for {todayDateStr}. Approved orders below can be converted to Non-GST or GST invoices in one click.
@@ -1065,8 +1096,117 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
               </div>
 
               {billableOrders.filter((o) => !o.hasTaxInvoice).length > 0 && (
-                <div className="overflow-x-auto pt-2 border-t border-zinc-100">
-                  <table className="w-full text-left border-collapse text-xs">
+                <>
+                  <div className="md:hidden space-y-2.5 pt-2 border-t border-zinc-100">
+                    {billableOrders
+                      .filter((o) => !o.hasTaxInvoice)
+                      .slice(0, 20)
+                      .map((o) => {
+                        const isApproved = o.approvalStatus === 'Approved';
+                        return (
+                          <div
+                            key={o.orderId}
+                            className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-3 space-y-2 text-xs"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <p className="font-semibold text-zinc-900 truncate">
+                                  {o.accountName}
+                                </p>
+                                <p className="text-[11px] text-zinc-500 capitalize">
+                                  {o.orderDate} · {o.accountZone} · {o.repName}
+                                </p>
+                              </div>
+                              <div className="text-right shrink-0">
+                                <p className="font-mono-num font-bold text-zinc-900">
+                                  {formatINR(o.totalAmount)}
+                                </p>
+                                {isApproved ? (
+                                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-semibold mt-0.5">
+                                    <CheckCircle2 className="w-3 h-3" />
+                                    Approved
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-semibold mt-0.5">
+                                    <Lock className="w-3 h-3" />
+                                    Pending
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                            <div className="flex flex-wrap gap-1.5 pt-1 border-t border-zinc-200/70">
+                              {canEditOrderRates &&
+                                (o.dispatchStatus === 'Pending' ||
+                                  o.dispatchStatus === 'Dispatched') && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setEditingOrderTarget({
+                                        orderId: o.orderId,
+                                        orderDate: o.orderDate,
+                                        accountName: o.accountName,
+                                        accountZone: o.accountZone,
+                                        accountType: o.accountType,
+                                        repName: o.repName,
+                                        dispatchStatus: o.dispatchStatus,
+                                        approvalStatus: o.approvalStatus,
+                                        remarks: o.remarks || '',
+                                        originalTotalAmount: o.originalTotalAmount ?? o.totalAmount,
+                                        currentTotalAmount: o.totalAmount,
+                                        rateChangeReason: o.rateChangeReason || '',
+                                        items: o.items.map((it) => ({
+                                          productId: it.productId,
+                                          productName: it.productName,
+                                          fragrance: it.fragrance,
+                                          qtyOuters: it.qtyOuters,
+                                          appliedRate: Number(it.appliedRate),
+                                          schemeApplied: it.schemeApplied,
+                                        })),
+                                      })
+                                    }
+                                    className="px-2.5 py-1.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 font-semibold cursor-pointer"
+                                  >
+                                    Rates
+                                  </button>
+                                )}
+                              {isApproved ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => openOrderToDocument(o, 'ESTIMATE')}
+                                    className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white text-[11px] font-semibold text-zinc-700 cursor-pointer"
+                                  >
+                                    Estimate
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => openOrderToDocument(o, 'CHALLAN')}
+                                    className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white text-[11px] font-semibold text-zinc-700 cursor-pointer"
+                                  >
+                                    Challan
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => openOrderToDocument(o, 'TAX_INVOICE')}
+                                    className="flex-1 min-h-[34px] px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-[11px] font-semibold text-white cursor-pointer"
+                                  >
+                                    Generate Bill
+                                  </button>
+                                </>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-100 text-zinc-500 text-[11px] font-medium">
+                                  <Lock className="w-3 h-3" />
+                                  Wait SM Approval
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                  </div>
+
+                  <div className="hidden md:block overflow-x-auto pt-2 border-t border-zinc-100">
+                    <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="border-b border-zinc-200 text-zinc-500">
                         <th className="py-2 pr-3 font-medium">Order Date</th>
@@ -1179,7 +1319,8 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                         })}
                     </tbody>
                   </table>
-                </div>
+                  </div>
+                </>
               )}
             </section>
           )}
@@ -1214,7 +1355,89 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
               </div>
             </div>
 
-            <div className="overflow-x-auto">
+            <div className="md:hidden space-y-2.5">
+              {filteredInvoices.map((inv) => (
+                <div
+                  key={inv.id}
+                  className="rounded-xl border border-zinc-200 bg-zinc-50/60 p-3.5 space-y-2 text-xs"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="font-mono-num font-bold text-zinc-900">
+                        {inv.docNumber}
+                      </span>
+                      <span className="ml-1.5 text-[11px] text-zinc-500">
+                        {DOC_TYPE_LABELS[inv.docType]}
+                      </span>
+                      <p className="font-semibold text-zinc-900 truncate mt-0.5">
+                        {inv.partyName}
+                      </p>
+                      <p className="text-[11px] text-zinc-500">
+                        {inv.docDate} · {inv.partyZone}
+                      </p>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <p className="font-mono-num font-bold text-sm text-zinc-900">
+                        {formatINR(inv.grandTotal)}
+                      </p>
+                      <span
+                        className={`inline-block mt-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                          inv.status === 'Cancelled'
+                            ? 'bg-red-100 text-red-700'
+                            : inv.status === 'Converted'
+                            ? 'bg-blue-100 text-blue-800'
+                            : 'bg-emerald-100 text-emerald-800'
+                        }`}
+                      >
+                        {inv.status}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 pt-1 border-t border-zinc-200/70">
+                    <button
+                      type="button"
+                      onClick={() => openPreviewBill(inv)}
+                      className="flex-1 min-h-[34px] inline-flex items-center justify-center gap-1 rounded-lg border border-zinc-200 bg-white text-zinc-700 font-semibold cursor-pointer"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      View
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDirectPrintBill(inv)}
+                      className="flex-1 min-h-[34px] inline-flex items-center justify-center gap-1 rounded-lg bg-zinc-900 text-white font-semibold cursor-pointer"
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      Print / PDF
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => copyWhatsAppBill(inv)}
+                      className="px-2.5 min-h-[34px] rounded-lg border border-zinc-200 bg-white text-zinc-700 cursor-pointer"
+                      title="Copy WhatsApp summary"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                    </button>
+                    {canManageInvoices && inv.docType === 'ESTIMATE' && inv.status === 'Issued' && (
+                      <button
+                        type="button"
+                        onClick={() => openConvertEstimate(inv)}
+                        className="px-2.5 min-h-[34px] rounded-lg bg-emerald-700 text-white font-semibold cursor-pointer"
+                      >
+                        Make Invoice
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+              {filteredInvoices.length === 0 && (
+                <p className="py-6 text-center text-xs text-zinc-500">
+                  No invoices, estimates, or delivery challans yet.
+                </p>
+              )}
+            </div>
+
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="border-b border-zinc-200 text-zinc-500">
@@ -1511,7 +1734,89 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
               </div>
             </div>
 
-            <div className="overflow-x-auto">
+            <div className="md:hidden space-y-2.5">
+              {filteredInvoices.map((inv) => (
+                <div
+                  key={inv.id}
+                  className="rounded-xl border border-zinc-200 bg-zinc-50/60 p-3.5 space-y-2 text-xs"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="font-mono-num font-bold text-zinc-900">
+                        {inv.docNumber}
+                      </span>
+                      <span className="ml-1.5 text-[11px] text-zinc-500">
+                        {DOC_TYPE_LABELS[inv.docType]}
+                      </span>
+                      <p className="font-semibold text-zinc-900 truncate mt-0.5">
+                        {inv.partyName}
+                      </p>
+                      <p className="text-[11px] text-zinc-500">
+                        {inv.docDate} · {inv.partyZone}
+                      </p>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <p className="font-mono-num font-bold text-sm text-zinc-900">
+                        {formatINR(inv.grandTotal)}
+                      </p>
+                      <span
+                        className={`inline-block mt-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                          inv.status === 'Cancelled'
+                            ? 'bg-red-100 text-red-700'
+                            : inv.status === 'Converted'
+                            ? 'bg-blue-100 text-blue-800'
+                            : 'bg-emerald-100 text-emerald-800'
+                        }`}
+                      >
+                        {inv.status}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 pt-1 border-t border-zinc-200/70">
+                    <button
+                      type="button"
+                      onClick={() => openPreviewBill(inv)}
+                      className="flex-1 min-h-[34px] inline-flex items-center justify-center gap-1 rounded-lg border border-zinc-200 bg-white text-zinc-700 font-semibold cursor-pointer"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      View
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDirectPrintBill(inv)}
+                      className="flex-1 min-h-[34px] inline-flex items-center justify-center gap-1 rounded-lg bg-zinc-900 text-white font-semibold cursor-pointer"
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      Print / PDF
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => copyWhatsAppBill(inv)}
+                      className="px-2.5 min-h-[34px] rounded-lg border border-zinc-200 bg-white text-zinc-700 cursor-pointer"
+                      title="Copy WhatsApp summary"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                    </button>
+                    {canManageInvoices && inv.docType === 'ESTIMATE' && inv.status === 'Issued' && (
+                      <button
+                        type="button"
+                        onClick={() => openConvertEstimate(inv)}
+                        className="px-2.5 min-h-[34px] rounded-lg bg-emerald-700 text-white font-semibold cursor-pointer"
+                      >
+                        Make Invoice
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+              {filteredInvoices.length === 0 && (
+                <p className="py-6 text-center text-xs text-zinc-500">
+                  No invoices, estimates, or delivery challans yet.
+                </p>
+              )}
+            </div>
+
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="border-b border-zinc-200 text-zinc-500">
@@ -2528,7 +2833,8 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
               </div>
 
               {/* Items Table */}
-              <table className="w-full text-left border-collapse border border-zinc-300">
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[480px] text-left border-collapse border border-zinc-300">
                 <thead>
                   <tr className="border-b border-zinc-300 bg-zinc-100 text-zinc-800">
                     <th className="py-1.5 px-2 border-r border-zinc-200">#</th>
@@ -2574,8 +2880,9 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                       </td>
                     </tr>
                   ))}
-                </tbody>
-              </table>
+                  </tbody>
+                </table>
+              </div>
 
               {/* Total Summary Bar: Outers Count + Amount in Words */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 rounded-xl border border-zinc-300 bg-zinc-50 px-3 py-2">
@@ -2696,70 +3003,51 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
           );
 
           return (
-            <>
-              {/* Desktop/Mobile Modal with Sticky Action Header (shown on View button) */}
-              {printPreviewOpen && (
-                <div
-                  className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-2 sm:p-4 print:hidden"
-                  onClick={() => {
-                    setPrintPreviewOpen(false);
-                    setPrintDoc(null);
-                  }}
-                >
-                  <div
-                    onClick={(e) => e.stopPropagation()}
-                    className="w-full max-w-3xl max-h-[94vh] flex flex-col bg-white rounded-2xl shadow-2xl border border-zinc-200 overflow-hidden"
-                  >
-                    <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-2.5 bg-zinc-50 border-b border-zinc-200">
-                      <div>
-                        <span className="text-xs font-bold text-zinc-800 block">
-                          A4 Bill Preview — {printDoc.docNumber}
-                        </span>
-                        <span className="text-[11px] text-zinc-500">
-                          Click &ldquo;Print / Choose Printer&rdquo; to select your printer or Save as PDF
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={handlePrintDocument}
-                          className="px-4 py-2 rounded-xl bg-amber-800 hover:bg-amber-900 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
-                        >
-                          <Printer className="w-3.5 h-3.5" />
-                          Print / Choose Printer
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setPrintPreviewOpen(false);
-                            setPrintDoc(null);
-                          }}
-                          className="px-3 py-2 rounded-xl border border-zinc-300 bg-white hover:bg-zinc-100 text-zinc-700 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
-                          aria-label="Close Preview"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                          Close
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="flex-1 overflow-y-auto p-3 sm:p-4 bg-zinc-100/70">
-                      <div className="bg-white border border-zinc-200 rounded-xl p-4 sm:p-5 shadow-xs max-w-[700px] mx-auto">
-                        {billSheetContent}
-                      </div>
-                    </div>
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-2 sm:p-4"
+              onClick={() => setPrintDoc(null)}
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="w-full max-w-3xl max-h-[92dvh] flex flex-col bg-white rounded-2xl shadow-2xl border border-zinc-200 overflow-hidden"
+              >
+                <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-3.5 sm:px-5 py-2.5 bg-zinc-50 border-b border-zinc-200">
+                  <div className="min-w-0">
+                    <span className="text-xs font-bold text-zinc-800 block truncate">
+                      A4 Bill Preview — {printDoc.docNumber}
+                    </span>
+                    <span className="text-[11px] text-zinc-500 hidden sm:block">
+                      Opens Printer / Save as PDF directly for this single bill
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleDirectPrintBill(printDoc)}
+                      className="px-3.5 sm:px-4 py-2 rounded-xl bg-amber-800 hover:bg-amber-900 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      Print / Save PDF
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPrintDoc(null)}
+                      className="px-3 py-2 rounded-xl border border-zinc-300 bg-white hover:bg-zinc-100 text-zinc-700 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      aria-label="Close Preview"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      Close
+                    </button>
                   </div>
                 </div>
-              )}
 
-              {/* Isolated A4 Print Portal (Rendered outside #root so background sidebar never prints) */}
-              {createPortal(
-                <div id="crm-print-host" className="hidden print:block p-0 bg-white">
-                  {billSheetContent}
-                </div>,
-                document.body
-              )}
-            </>
+                <div className="flex-1 overflow-y-auto p-2.5 sm:p-4 bg-zinc-100/70">
+                  <div className="bg-white border border-zinc-200 rounded-xl p-3.5 sm:p-5 shadow-xs max-w-[700px] mx-auto">
+                    {billSheetContent}
+                  </div>
+                </div>
+              </div>
+            </div>
           );
         })()}
 

@@ -19,6 +19,7 @@ import {
   formatINR,
 } from '../src/utils/istDate';
 import { isValidNumericDraft } from '../src/components/NumInput';
+import { buildInvoicePrintHtml } from '../src/utils/printInvoice';
 
 describe('Bliss CRM Core Business Logic', () => {
   it('computes dynamic 30+1 alternate scheme pricing without hardcoded IDs', () => {
@@ -278,5 +279,64 @@ describe('Bliss CRM Core Business Logic', () => {
     expect(amountInWordsINR(0)).toBe('Rupees Zero Only');
     expect(amountInWordsINR(18450)).toBe('Rupees Eighteen Thousand Four Hundred Fifty Only');
     expect(amountInWordsINR(125430)).toBe('Rupees One Lakh Twenty Five Thousand Four Hundred Thirty Only');
+  });
+
+  it('generates standalone A4 FMCG print HTML with A I Enterprises details and Ex-GST badge', () => {
+    const html = buildInvoicePrintHtml({
+      id: 'inv1',
+      docNumber: 'INV-0004',
+      orderRef: 'REF-1612-7E69',
+      bookedByName: 'Mr. Nagori Saiffuddin',
+      docType: 'TAX_INVOICE',
+      taxMode: 'NONE',
+      accountId: 'acc1',
+      orderId: 'ord1',
+      partyName: 'Rajlaxmi Prov',
+      partyZone: 'Kalash Nagar',
+      partyTier: 'retailer',
+      partyPhone: '8625938098',
+      partyAddress: 'Kalash Nagar, Chhatrapati Sambhajinagar',
+      partyGstin: '',
+      docDate: '2026-12-16',
+      dueDate: '2026-12-31',
+      subtotal: 1260,
+      discountAmount: 0,
+      taxableAmount: 1260,
+      cgstAmount: 0,
+      sgstAmount: 0,
+      igstAmount: 0,
+      freightCharge: 0,
+      roundOff: 0,
+      grandTotal: 1260,
+      status: 'Issued',
+      notes: '',
+      createdByName: 'Super Admin',
+      createdAt: '2026-12-16T18:00:00+05:30',
+      items: [
+        {
+          id: 1,
+          invoiceId: 'inv1',
+          productId: 1,
+          itemName: 'Latkan 20g (Regular)',
+          hsnCode: '33074100',
+          fragrance: 'Kaccha Bela',
+          qty: 7,
+          unitLabel: 'Outer',
+          rate: 180,
+          schemeApplied: '1 Outer = 24+6',
+          gstPct: 0,
+          taxableValue: 1260,
+          taxAmount: 0,
+          lineTotal: 1260,
+        },
+      ],
+    });
+    expect(html).toContain('BILL OF SUPPLY (NON-GST)');
+    expect(html).toContain('INV-0004');
+    expect(html).toContain('REF-1612-7E69');
+    expect(html).toContain('Mr. Nagori Saiffuddin');
+    expect(html).toContain('7 Outers');
+    expect(html).toContain('Rupees One Thousand Two Hundred Sixty Only');
+    expect(html).toContain('For A I Enterprises');
   });
 });
