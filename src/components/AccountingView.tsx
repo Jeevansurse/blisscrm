@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { createPortal } from 'react-dom';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal, flushSync } from 'react-dom';
 import {
   AlertTriangle,
   Camera,
@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Copy,
   Edit3,
+  Eye,
   FileSpreadsheet,
   FileText,
   IndianRupee,
@@ -90,8 +91,18 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
   } | null>(null);
   const [savingDoc, setSavingDoc] = useState(false);
 
-  // Printable A4 View Modal
+  // Printable A4 View Modal & Direct Print Mode
   const [printDoc, setPrintDoc] = useState<InvoiceRecord | null>(null);
+  const [printPreviewOpen, setPrintPreviewOpen] = useState(false);
+  const directPrintModeRef = useRef(false);
+
+  useEffect(() => {
+    // Preload company logo & UPI QR so direct browser Print/Save-PDF renders images immediately
+    const logoImg = new Image();
+    logoImg.src = '/pwa-192x192.png';
+    const qrImg = new Image();
+    qrImg.src = '/upi-qr.jpg';
+  }, []);
 
   useEffect(() => {
     if (!printDoc) {
@@ -99,7 +110,13 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
       return;
     }
     const onBeforePrint = () => document.body.classList.add('printing-invoice');
-    const onAfterPrint = () => document.body.classList.remove('printing-invoice');
+    const onAfterPrint = () => {
+      document.body.classList.remove('printing-invoice');
+      if (directPrintModeRef.current) {
+        directPrintModeRef.current = false;
+        setPrintDoc(null);
+      }
+    };
     window.addEventListener('beforeprint', onBeforePrint);
     window.addEventListener('afterprint', onAfterPrint);
     return () => {
@@ -110,8 +127,25 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
   }, [printDoc]);
 
   const handlePrintDocument = () => {
+    directPrintModeRef.current = false;
     document.body.classList.add('printing-invoice');
     window.print();
+  };
+
+  const handleDirectPrintBill = (inv: InvoiceRecord) => {
+    directPrintModeRef.current = true;
+    flushSync(() => {
+      setPrintPreviewOpen(false);
+      setPrintDoc(inv);
+    });
+    document.body.classList.add('printing-invoice');
+    window.print();
+  };
+
+  const openPreviewBill = (inv: InvoiceRecord) => {
+    directPrintModeRef.current = false;
+    setPrintPreviewOpen(true);
+    setPrintDoc(inv);
   };
 
   // Payment / Credit Note Modal
@@ -965,15 +999,27 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                         <td className="py-2.5 pr-3 text-right font-mono-num font-bold text-zinc-900">
                           {formatINR(inv.grandTotal)}
                         </td>
-                        <td className="py-2.5 text-right">
-                          <button
-                            type="button"
-                            onClick={() => setPrintDoc(inv)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-[11px] font-semibold cursor-pointer"
-                          >
-                            <Printer className="w-3 h-3" />
-                            Print / PDF
-                          </button>
+                        <td className="py-2.5 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => openPreviewBill(inv)}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700 text-[11px] font-semibold cursor-pointer"
+                              title="Preview A4 Bill"
+                            >
+                              <Eye className="w-3 h-3" />
+                              View
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDirectPrintBill(inv)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-[11px] font-semibold cursor-pointer"
+                              title="Open Print / Save as PDF"
+                            >
+                              <Printer className="w-3 h-3" />
+                              Print / PDF
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -1232,8 +1278,18 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                           <div className="inline-flex items-center gap-1.5">
                             <button
                               type="button"
-                              onClick={() => setPrintDoc(inv)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700 font-medium cursor-pointer"
+                              onClick={() => openPreviewBill(inv)}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700 font-medium cursor-pointer"
+                              title="Preview A4 Bill"
+                            >
+                              <Eye className="w-3 h-3" />
+                              View
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDirectPrintBill(inv)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white font-semibold cursor-pointer"
+                              title="Open Print / Save as PDF"
                             >
                               <Printer className="w-3 h-3" />
                               Print/PDF
@@ -2641,52 +2697,60 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
 
           return (
             <>
-              {/* Desktop/Mobile Modal with Sticky Action Header */}
-              <div
-                className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-2 sm:p-4 print:hidden"
-                onClick={() => setPrintDoc(null)}
-              >
+              {/* Desktop/Mobile Modal with Sticky Action Header (shown on View button) */}
+              {printPreviewOpen && (
                 <div
-                  onClick={(e) => e.stopPropagation()}
-                  className="w-full max-w-3xl max-h-[94vh] flex flex-col bg-white rounded-2xl shadow-2xl border border-zinc-200 overflow-hidden"
+                  className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-2 sm:p-4 print:hidden"
+                  onClick={() => {
+                    setPrintPreviewOpen(false);
+                    setPrintDoc(null);
+                  }}
                 >
-                  <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-2.5 bg-zinc-50 border-b border-zinc-200">
-                    <div>
-                      <span className="text-xs font-bold text-zinc-800 block">
-                        A4 Bill Preview — {printDoc.docNumber}
-                      </span>
-                      <span className="text-[11px] text-zinc-500">
-                        Click &ldquo;Print / Choose Printer&rdquo; to select your printer or Save as PDF
-                      </span>
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="w-full max-w-3xl max-h-[94vh] flex flex-col bg-white rounded-2xl shadow-2xl border border-zinc-200 overflow-hidden"
+                  >
+                    <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-2.5 bg-zinc-50 border-b border-zinc-200">
+                      <div>
+                        <span className="text-xs font-bold text-zinc-800 block">
+                          A4 Bill Preview — {printDoc.docNumber}
+                        </span>
+                        <span className="text-[11px] text-zinc-500">
+                          Click &ldquo;Print / Choose Printer&rdquo; to select your printer or Save as PDF
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={handlePrintDocument}
+                          className="px-4 py-2 rounded-xl bg-amber-800 hover:bg-amber-900 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+                        >
+                          <Printer className="w-3.5 h-3.5" />
+                          Print / Choose Printer
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPrintPreviewOpen(false);
+                            setPrintDoc(null);
+                          }}
+                          className="px-3 py-2 rounded-xl border border-zinc-300 bg-white hover:bg-zinc-100 text-zinc-700 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          aria-label="Close Preview"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                          Close
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={handlePrintDocument}
-                        className="px-4 py-2 rounded-xl bg-amber-800 hover:bg-amber-900 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
-                      >
-                        <Printer className="w-3.5 h-3.5" />
-                        Print / Choose Printer
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPrintDoc(null)}
-                        className="px-3 py-2 rounded-xl border border-zinc-300 bg-white hover:bg-zinc-100 text-zinc-700 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
-                        aria-label="Close Preview"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                        Close
-                      </button>
-                    </div>
-                  </div>
 
-                  <div className="flex-1 overflow-y-auto p-3 sm:p-4 bg-zinc-100/70">
-                    <div className="bg-white border border-zinc-200 rounded-xl p-4 sm:p-5 shadow-xs max-w-[700px] mx-auto">
-                      {billSheetContent}
+                    <div className="flex-1 overflow-y-auto p-3 sm:p-4 bg-zinc-100/70">
+                      <div className="bg-white border border-zinc-200 rounded-xl p-4 sm:p-5 shadow-xs max-w-[700px] mx-auto">
+                        {billSheetContent}
+                      </div>
                     </div>
                   </div>
                 </div>
-              </div>
+              )}
 
               {/* Isolated A4 Print Portal (Rendered outside #root so background sidebar never prints) */}
               {createPortal(
