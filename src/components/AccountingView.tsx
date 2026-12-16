@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   Camera,
@@ -91,6 +92,29 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
 
   // Printable A4 View Modal
   const [printDoc, setPrintDoc] = useState<InvoiceRecord | null>(null);
+
+  useEffect(() => {
+    if (!printDoc) {
+      document.body.classList.remove('printing-invoice');
+      return;
+    }
+    const onBeforePrint = () => document.body.classList.add('printing-invoice');
+    const onAfterPrint = () => document.body.classList.remove('printing-invoice');
+    window.addEventListener('beforeprint', onBeforePrint);
+    window.addEventListener('afterprint', onAfterPrint);
+    return () => {
+      document.body.classList.remove('printing-invoice');
+      window.removeEventListener('beforeprint', onBeforePrint);
+      window.removeEventListener('afterprint', onAfterPrint);
+    };
+  }, [printDoc]);
+
+  const handlePrintDocument = () => {
+    document.body.classList.add('printing-invoice');
+    window.requestAnimationFrame(() => {
+      window.print();
+    });
+  };
 
   // Payment / Credit Note Modal
   const [payModal, setPayModal] = useState<{
@@ -2347,297 +2371,335 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
         </div>
       )}
 
-      {/* PRINTABLE A4 ENTERPRISE FMCG DOCUMENT MODAL */}
-      {printDoc && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 overflow-y-auto print:static print:bg-white print:p-0"
-          onClick={() => setPrintDoc(null)}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-3xl bg-white rounded-2xl p-6 sm:p-8 space-y-4 shadow-2xl border border-zinc-200 print:border-0 print:shadow-none print:rounded-none print:max-w-none print:p-2"
-          >
-            {/* Action Toolbar (hidden when printing) */}
-            <div className="flex items-center justify-between gap-2 border-b border-zinc-200 pb-3 print:hidden">
-              <span className="text-xs font-semibold text-zinc-500">
-                Print Preview · Choose &ldquo;Save as PDF&rdquo; or A4 Printer
-              </span>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => window.print()}
-                  className="px-3.5 py-1.5 rounded-lg bg-amber-800 hover:bg-amber-900 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Printer className="w-3.5 h-3.5" />
-                  Print / Save PDF
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPrintDoc(null)}
-                  className="p-1.5 rounded-lg border border-zinc-200 text-zinc-600 cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
+      {/* PRINTABLE A4 ENTERPRISE FMCG DOCUMENT MODAL + ISOLATED PRINT PORTAL */}
+      {printDoc &&
+        (() => {
+          const totalOutersCount = printDoc.items.reduce(
+            (sum, it) => sum + Number(it.qty || 0),
+            0
+          );
+          const billSheetContent = (
+            <div className="space-y-3.5 text-xs text-zinc-900 bg-white">
+              {/* Enterprise Brand Header */}
+              <div className="flex flex-wrap justify-between items-start gap-3 border-b-2 border-zinc-800 pb-3">
+                <div className="flex items-start gap-3">
+                  <img
+                    src="/pwa-192x192.png"
+                    alt="A I Enterprises"
+                    className="w-14 h-14 object-contain rounded-xl border border-zinc-200 bg-white p-0.5 shrink-0"
+                  />
+                  <div className="space-y-0.5">
+                    <h2 className="text-base sm:text-lg font-extrabold tracking-tight text-zinc-900 leading-tight">
+                      {overview?.settings.companyName || 'A I Enterprises'}
+                    </h2>
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-amber-800">
+                      Bliss Premium Agarbatti
+                    </p>
+                    <p className="text-zinc-600 max-w-md leading-snug">
+                      {overview?.settings.address ||
+                        'Chhatrapati Sambhajinagar, Maharashtra (GST State Code: 27)'}
+                    </p>
+                    <p className="text-zinc-600 leading-snug">
+                      Web: aiienterprises.in · Email: sales@blisspremiumagarbatti.com
+                      {overview?.settings.phone ? ` · Ph: ${overview.settings.phone}` : ''}
+                    </p>
+                    <p className="text-zinc-700 font-medium leading-snug">
+                      HSN Classification: {overview?.settings.defaultHsn || '33074100'}
+                      {overview?.settings.gstin ? ` · GSTIN: ${overview.settings.gstin}` : ''}
+                    </p>
+                  </div>
+                </div>
 
-            {/* Enterprise Brand Header */}
-            <div className="flex flex-wrap justify-between items-start gap-4 border-b-2 border-zinc-800 pb-4 text-xs">
-              <div className="flex items-start gap-3">
-                <img
-                  src="/pwa-192x192.png"
-                  alt="A I Enterprises"
-                  className="w-16 h-16 object-contain rounded-xl border border-zinc-200 bg-white p-1 shrink-0"
-                />
-                <div className="space-y-0.5">
-                  <h2 className="text-lg font-extrabold tracking-tight text-zinc-900">
-                    {overview?.settings.companyName || 'A I Enterprises'}
-                  </h2>
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-amber-800">
-                    Bliss Premium Agarbatti
+                <div className="text-right space-y-0.5">
+                  <span
+                    className={`inline-block px-2.5 py-1 rounded font-bold uppercase tracking-wider text-[10px] ${
+                      printDoc.taxMode === 'NONE'
+                        ? 'bg-zinc-900 text-white'
+                        : 'bg-amber-800 text-white'
+                    }`}
+                  >
+                    {printDoc.docType === 'TAX_INVOICE'
+                      ? printDoc.taxMode === 'NONE'
+                        ? 'BILL OF SUPPLY (NON-GST)'
+                        : 'TAX INVOICE (GST)'
+                      : DOC_TYPE_LABELS[printDoc.docType]}
+                  </span>
+                  <p className="font-mono-num font-bold text-sm sm:text-base text-zinc-900 pt-0.5">
+                    {printDoc.docNumber}
                   </p>
-                  <p className="text-zinc-600 max-w-md">
-                    {overview?.settings.address ||
-                      'Chhatrapati Sambhajinagar, Maharashtra (GST State Code: 27)'}
+                  <p className="text-zinc-700 font-mono-num">
+                    <strong>Order Ref:</strong> {printDoc.orderRef || 'DIRECT'}
+                  </p>
+                  <p className="text-zinc-600 font-mono-num">
+                    Date: {printDoc.docDate}
+                    {printDoc.dueDate ? ` · Due: ${printDoc.dueDate}` : ''}
+                  </p>
+                </div>
+              </div>
+
+              {/* Bill To + Dispatch / Booking Strip */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-zinc-50 p-3 rounded-xl border border-zinc-200">
+                <div className="sm:col-span-2 space-y-0.5">
+                  <p className="text-[10px] uppercase tracking-wider text-zinc-500 font-bold">
+                    Bill To / Consignee
+                  </p>
+                  <p className="font-bold text-sm text-zinc-900">{printDoc.partyName}</p>
+                  {printDoc.partyAddress && (
+                    <p className="text-zinc-700 leading-snug">{printDoc.partyAddress}</p>
+                  )}
+                  <p className="text-zinc-600">
+                    Zone: {printDoc.partyZone} · Ph: {printDoc.partyPhone}
+                    {printDoc.partyGstin ? ` · GSTIN: ${printDoc.partyGstin}` : ''}
+                  </p>
+                </div>
+                <div className="space-y-0.5 sm:border-l sm:border-zinc-200 sm:pl-3">
+                  <p className="text-[10px] uppercase tracking-wider text-zinc-500 font-bold">
+                    Order Metadata
+                  </p>
+                  <p className="text-zinc-800">
+                    <strong>Booked By:</strong> {printDoc.bookedByName || 'Office / Direct'}
                   </p>
                   <p className="text-zinc-600">
-                    Web: aiienterprises.in · Email: sales@blisspremiumagarbatti.com
-                    {overview?.settings.phone ? ` · Ph: ${overview.settings.phone}` : ''}
+                    <strong>Place of Supply:</strong> Maharashtra (27)
                   </p>
-                  <p className="text-zinc-700 font-medium">
-                    HSN Classification: {overview?.settings.defaultHsn || '33074100'}
-                    {overview?.settings.gstin ? ` · GSTIN: ${overview.settings.gstin}` : ''}
+                  <p className="text-zinc-600">
+                    <strong>Tax Regime:</strong>{' '}
+                    {printDoc.taxMode === 'NONE'
+                      ? 'Exclusive of GST (Non-GST)'
+                      : printDoc.taxMode === 'IGST'
+                      ? 'IGST (5%)'
+                      : 'CGST + SGST (2.5% + 2.5%)'}
                   </p>
                 </div>
               </div>
 
-              <div className="text-right space-y-1">
-                <span
-                  className={`inline-block px-3 py-1 rounded font-bold uppercase tracking-wider text-[11px] ${
-                    printDoc.taxMode === 'NONE'
-                      ? 'bg-zinc-900 text-white'
-                      : 'bg-amber-800 text-white'
-                  }`}
-                >
-                  {printDoc.docType === 'TAX_INVOICE'
-                    ? printDoc.taxMode === 'NONE'
-                      ? 'BILL OF SUPPLY (NON-GST)'
-                      : 'TAX INVOICE (GST)'
-                    : DOC_TYPE_LABELS[printDoc.docType]}
-                </span>
-                <p className="font-mono-num font-bold text-base text-zinc-900 pt-0.5">
-                  {printDoc.docNumber}
-                </p>
-                <p className="text-zinc-700 font-mono-num">
-                  <strong>Order Ref:</strong> {printDoc.orderRef || 'DIRECT'}
-                </p>
-                <p className="text-zinc-600 font-mono-num">
-                  Date: {printDoc.docDate}
-                  {printDoc.dueDate ? ` · Due: ${printDoc.dueDate}` : ''}
-                </p>
-              </div>
-            </div>
-
-            {/* Bill To + Dispatch / Booking Strip */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs bg-zinc-50 p-3.5 rounded-xl border border-zinc-200">
-              <div className="sm:col-span-2 space-y-0.5">
-                <p className="text-[10px] uppercase tracking-wider text-zinc-500 font-bold">
-                  Bill To / Consignee
-                </p>
-                <p className="font-bold text-sm text-zinc-900">{printDoc.partyName}</p>
-                {printDoc.partyAddress && <p className="text-zinc-700">{printDoc.partyAddress}</p>}
-                <p className="text-zinc-600">
-                  Zone: {printDoc.partyZone} · Ph: {printDoc.partyPhone}
-                  {printDoc.partyGstin ? ` · GSTIN: ${printDoc.partyGstin}` : ''}
-                </p>
-              </div>
-              <div className="space-y-0.5 sm:border-l sm:border-zinc-200 sm:pl-3">
-                <p className="text-[10px] uppercase tracking-wider text-zinc-500 font-bold">
-                  Order Metadata
-                </p>
-                <p className="text-zinc-800">
-                  <strong>Booked By:</strong> {printDoc.bookedByName || 'Office / Direct'}
-                </p>
-                <p className="text-zinc-600">
-                  <strong>Place of Supply:</strong> Maharashtra (27)
-                </p>
-                <p className="text-zinc-600">
-                  <strong>Tax Regime:</strong>{' '}
-                  {printDoc.taxMode === 'NONE'
-                    ? 'Exclusive of GST (Non-GST)'
-                    : printDoc.taxMode === 'IGST'
-                    ? 'IGST (5%)'
-                    : 'CGST + SGST (2.5% + 2.5%)'}
-                </p>
-              </div>
-            </div>
-
-            {/* Items Table */}
-            <table className="w-full text-left border-collapse text-xs border border-zinc-300">
-              <thead>
-                <tr className="border-b border-zinc-300 bg-zinc-100 text-zinc-800">
-                  <th className="py-2 px-2.5 border-r border-zinc-200">#</th>
-                  <th className="py-2 px-2.5 border-r border-zinc-200">Product Description</th>
-                  <th className="py-2 px-2.5 border-r border-zinc-200">HSN</th>
-                  <th className="py-2 px-2.5 border-r border-zinc-200 text-right">Qty</th>
-                  <th className="py-2 px-2.5 border-r border-zinc-200 text-right">Rate</th>
-                  {printDoc.taxMode !== 'NONE' && (
-                    <th className="py-2 px-2.5 border-r border-zinc-200 text-right">GST%</th>
-                  )}
-                  <th className="py-2 px-2.5 text-right">Amount</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-200">
-                {printDoc.items.map((it, i) => (
-                  <tr key={it.id}>
-                    <td className="py-2 px-2.5 border-r border-zinc-200 font-mono-num">{i + 1}</td>
-                    <td className="py-2 px-2.5 border-r border-zinc-200">
-                      <span className="font-semibold text-zinc-900">{it.itemName}</span>
-                      <span className="block text-[11px] text-zinc-500">
-                        {it.fragrance}
-                        {it.schemeApplied ? ` · ${it.schemeApplied}` : ''}
-                      </span>
-                    </td>
-                    <td className="py-2 px-2.5 border-r border-zinc-200 font-mono-num text-zinc-600">
-                      {it.hsnCode || '33074100'}
-                    </td>
-                    <td className="py-2 px-2.5 border-r border-zinc-200 text-right font-mono-num">
-                      {it.qty} {it.unitLabel || 'Outer'}
-                    </td>
-                    <td className="py-2 px-2.5 border-r border-zinc-200 text-right font-mono-num">
-                      {formatINR(it.rate)}
-                    </td>
+              {/* Items Table */}
+              <table className="w-full text-left border-collapse border border-zinc-300">
+                <thead>
+                  <tr className="border-b border-zinc-300 bg-zinc-100 text-zinc-800">
+                    <th className="py-1.5 px-2 border-r border-zinc-200">#</th>
+                    <th className="py-1.5 px-2 border-r border-zinc-200">Product Description</th>
+                    <th className="py-1.5 px-2 border-r border-zinc-200">HSN</th>
+                    <th className="py-1.5 px-2 border-r border-zinc-200 text-right">Qty</th>
+                    <th className="py-1.5 px-2 border-r border-zinc-200 text-right">Rate</th>
                     {printDoc.taxMode !== 'NONE' && (
-                      <td className="py-2 px-2.5 border-r border-zinc-200 text-right font-mono-num">
-                        {it.gstPct}%
-                      </td>
+                      <th className="py-1.5 px-2 border-r border-zinc-200 text-right">GST%</th>
                     )}
-                    <td className="py-2 px-2.5 text-right font-mono-num font-semibold">
-                      {formatINR(it.lineTotal)}
-                    </td>
+                    <th className="py-1.5 px-2 text-right">Amount</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-zinc-200">
+                  {printDoc.items.map((it, i) => (
+                    <tr key={it.id}>
+                      <td className="py-1.5 px-2 border-r border-zinc-200 font-mono-num">
+                        {i + 1}
+                      </td>
+                      <td className="py-1.5 px-2 border-r border-zinc-200">
+                        <span className="font-semibold text-zinc-900">{it.itemName}</span>
+                        <span className="block text-[11px] text-zinc-500">
+                          {it.fragrance}
+                          {it.schemeApplied ? ` · ${it.schemeApplied}` : ''}
+                        </span>
+                      </td>
+                      <td className="py-1.5 px-2 border-r border-zinc-200 font-mono-num text-zinc-600">
+                        {it.hsnCode || '33074100'}
+                      </td>
+                      <td className="py-1.5 px-2 border-r border-zinc-200 text-right font-mono-num">
+                        {it.qty} {it.unitLabel || 'Outer'}
+                      </td>
+                      <td className="py-1.5 px-2 border-r border-zinc-200 text-right font-mono-num">
+                        {formatINR(it.rate)}
+                      </td>
+                      {printDoc.taxMode !== 'NONE' && (
+                        <td className="py-1.5 px-2 border-r border-zinc-200 text-right font-mono-num">
+                          {it.gstPct}%
+                        </td>
+                      )}
+                      <td className="py-1.5 px-2 text-right font-mono-num font-semibold">
+                        {formatINR(it.lineTotal)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
 
-            {/* Total Summary Bar: Outers Count + Amount in Words */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 rounded-xl border border-zinc-300 bg-zinc-50 px-3.5 py-2.5 text-xs">
-              <div>
-                <span className="text-[10px] uppercase tracking-wider text-zinc-500 font-bold block">
-                  Total Outers / Boxes
-                </span>
-                <span className="font-mono-num text-sm font-extrabold text-zinc-900">
-                  {printDoc.items.reduce((sum, it) => sum + Number(it.qty || 0), 0)} Outers
-                </span>
-              </div>
-              <div className="sm:col-span-2 sm:text-right">
-                <span className="text-[10px] uppercase tracking-wider text-zinc-500 font-bold block">
-                  Grand Total (In Words)
-                </span>
-                <span className="font-semibold text-zinc-900">
-                  {amountInWordsINR(printDoc.grandTotal)}
-                </span>
-              </div>
-            </div>
-
-            {/* Footer Grid: UPI QR + Bank Details + Tax Totals */}
-            <div className="flex flex-wrap justify-between gap-4 pt-2 text-xs">
-              <div className="flex items-start gap-3 max-w-md">
-                <div className="border border-zinc-300 rounded-xl p-1.5 bg-white text-center shrink-0">
-                  <img
-                    src="/upi-qr.jpg"
-                    alt="A I Enterprises UPI Payment QR"
-                    className="w-24 h-24 object-contain"
-                  />
-                  <span className="block text-[9px] font-bold uppercase tracking-wider text-zinc-600 mt-1">
-                    Scan &amp; Pay UPI
+              {/* Total Summary Bar: Outers Count + Amount in Words */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 rounded-xl border border-zinc-300 bg-zinc-50 px-3 py-2">
+                <div>
+                  <span className="text-[10px] uppercase tracking-wider text-zinc-500 font-bold block">
+                    Total Outers / Boxes
+                  </span>
+                  <span className="font-mono-num text-sm font-extrabold text-zinc-900">
+                    {totalOutersCount} Outers
                   </span>
                 </div>
-                <div className="space-y-0.5 text-zinc-600">
-                  {overview?.settings.bankName && (
-                    <p>
-                      <strong>Bank:</strong> {overview.settings.bankName} · A/C:{' '}
-                      {overview.settings.accountNumber} · IFSC: {overview.settings.ifscCode}
-                    </p>
-                  )}
-                  {overview?.settings.upiId && (
-                    <p>
-                      <strong>UPI ID:</strong> {overview.settings.upiId}
-                    </p>
-                  )}
-                  {printDoc.notes && (
-                    <p>
-                      <strong>Notes:</strong> {printDoc.notes}
-                    </p>
-                  )}
-                  <p className="text-[10px] text-zinc-500 pt-1">
-                    Terms: Goods once sold will not be taken back. Subject to Chhatrapati Sambhajinagar jurisdiction.
-                  </p>
+                <div className="sm:col-span-2 sm:text-right">
+                  <span className="text-[10px] uppercase tracking-wider text-zinc-500 font-bold block">
+                    Grand Total (In Words)
+                  </span>
+                  <span className="font-semibold text-zinc-900">
+                    {amountInWordsINR(printDoc.grandTotal)}
+                  </span>
                 </div>
               </div>
 
-              <div className="w-56 space-y-1 text-right font-mono-num">
-                <div className="flex justify-between">
-                  <span className="text-zinc-500">Subtotal:</span>
-                  <span>{formatINR(printDoc.subtotal)}</span>
+              {/* Footer Grid: UPI QR + Bank Details + Tax Totals */}
+              <div className="flex flex-wrap justify-between items-start gap-4 pt-1">
+                <div className="flex items-start gap-3 max-w-md">
+                  <div className="border border-zinc-300 rounded-xl p-1.5 bg-white text-center shrink-0">
+                    <img
+                      src="/upi-qr.jpg"
+                      alt="A I Enterprises UPI Payment QR"
+                      className="w-20 h-20 object-contain"
+                    />
+                    <span className="block text-[9px] font-bold uppercase tracking-wider text-zinc-600 mt-0.5">
+                      Scan &amp; Pay UPI
+                    </span>
+                  </div>
+                  <div className="space-y-0.5 text-zinc-600">
+                    {overview?.settings.bankName && (
+                      <p>
+                        <strong>Bank:</strong> {overview.settings.bankName} · A/C:{' '}
+                        {overview.settings.accountNumber} · IFSC: {overview.settings.ifscCode}
+                      </p>
+                    )}
+                    {overview?.settings.upiId && (
+                      <p>
+                        <strong>UPI ID:</strong> {overview.settings.upiId}
+                      </p>
+                    )}
+                    {printDoc.notes && (
+                      <p>
+                        <strong>Notes:</strong> {printDoc.notes}
+                      </p>
+                    )}
+                    <p className="text-[10px] text-zinc-500 pt-0.5 leading-snug">
+                      Terms: Goods once sold will not be taken back. Subject to Chhatrapati Sambhajinagar jurisdiction.
+                    </p>
+                  </div>
                 </div>
-                {printDoc.discountAmount > 0 && (
-                  <div className="flex justify-between text-emerald-700">
-                    <span>Discount:</span>
-                    <span>-{formatINR(printDoc.discountAmount)}</span>
-                  </div>
-                )}
-                {printDoc.freightCharge > 0 && (
-                  <div className="flex justify-between">
-                    <span className="text-zinc-500">Freight:</span>
-                    <span>{formatINR(printDoc.freightCharge)}</span>
-                  </div>
-                )}
-                {printDoc.taxMode !== 'NONE' && printDoc.cgstAmount > 0 && (
-                  <div className="flex justify-between">
-                    <span className="text-zinc-500">CGST:</span>
-                    <span>{formatINR(printDoc.cgstAmount)}</span>
-                  </div>
-                )}
-                {printDoc.taxMode !== 'NONE' && printDoc.sgstAmount > 0 && (
-                  <div className="flex justify-between">
-                    <span className="text-zinc-500">SGST:</span>
-                    <span>{formatINR(printDoc.sgstAmount)}</span>
-                  </div>
-                )}
-                {printDoc.taxMode !== 'NONE' && printDoc.igstAmount > 0 && (
-                  <div className="flex justify-between">
-                    <span className="text-zinc-500">IGST:</span>
-                    <span>{formatINR(printDoc.igstAmount)}</span>
-                  </div>
-                )}
-                {printDoc.roundOff !== 0 && (
-                  <div className="flex justify-between">
-                    <span className="text-zinc-500">Round Off:</span>
-                    <span>{printDoc.roundOff}</span>
-                  </div>
-                )}
-                <div className="flex justify-between pt-1.5 border-t-2 border-zinc-800 text-sm font-extrabold text-zinc-900">
-                  <span>Grand Total:</span>
-                  <span>{formatINR(printDoc.grandTotal)}</span>
-                </div>
-              </div>
-            </div>
 
-            {/* Dual Signature Row */}
-            <div className="grid grid-cols-2 gap-6 pt-8 mt-4 border-t border-zinc-200 text-xs">
-              <div className="pt-8 border-t border-dashed border-zinc-400 text-zinc-600">
-                <p className="font-semibold text-zinc-800">Receiver&apos;s Signature</p>
-                <p className="text-[10px] text-zinc-500">Shop Stamp / Sign with Date</p>
+                <div className="w-56 space-y-1 text-right font-mono-num ml-auto">
+                  <div className="flex justify-between">
+                    <span className="text-zinc-500">Subtotal:</span>
+                    <span>{formatINR(printDoc.subtotal)}</span>
+                  </div>
+                  {printDoc.discountAmount > 0 && (
+                    <div className="flex justify-between text-emerald-700">
+                      <span>Discount:</span>
+                      <span>-{formatINR(printDoc.discountAmount)}</span>
+                    </div>
+                  )}
+                  {printDoc.freightCharge > 0 && (
+                    <div className="flex justify-between">
+                      <span className="text-zinc-500">Freight:</span>
+                      <span>{formatINR(printDoc.freightCharge)}</span>
+                    </div>
+                  )}
+                  {printDoc.taxMode !== 'NONE' && printDoc.cgstAmount > 0 && (
+                    <div className="flex justify-between">
+                      <span className="text-zinc-500">CGST:</span>
+                      <span>{formatINR(printDoc.cgstAmount)}</span>
+                    </div>
+                  )}
+                  {printDoc.taxMode !== 'NONE' && printDoc.sgstAmount > 0 && (
+                    <div className="flex justify-between">
+                      <span className="text-zinc-500">SGST:</span>
+                      <span>{formatINR(printDoc.sgstAmount)}</span>
+                    </div>
+                  )}
+                  {printDoc.taxMode !== 'NONE' && printDoc.igstAmount > 0 && (
+                    <div className="flex justify-between">
+                      <span className="text-zinc-500">IGST:</span>
+                      <span>{formatINR(printDoc.igstAmount)}</span>
+                    </div>
+                  )}
+                  {printDoc.roundOff !== 0 && (
+                    <div className="flex justify-between">
+                      <span className="text-zinc-500">Round Off:</span>
+                      <span>{printDoc.roundOff}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between pt-1.5 border-t-2 border-zinc-800 text-sm font-extrabold text-zinc-900">
+                    <span>Grand Total:</span>
+                    <span>{formatINR(printDoc.grandTotal)}</span>
+                  </div>
+                </div>
               </div>
-              <div className="pt-8 border-t border-dashed border-zinc-400 text-right text-zinc-600">
-                <p className="font-bold text-zinc-900">For A I Enterprises</p>
-                <p className="text-[10px] text-zinc-500">Authorised Signatory</p>
+
+              {/* Dual Signature Row */}
+              <div className="grid grid-cols-2 gap-6 pt-6 mt-2 border-t border-zinc-200">
+                <div className="pt-6 border-t border-dashed border-zinc-400 text-zinc-600">
+                  <p className="font-semibold text-zinc-800">Receiver&apos;s Signature</p>
+                  <p className="text-[10px] text-zinc-500">Shop Stamp / Sign with Date</p>
+                </div>
+                <div className="pt-6 border-t border-dashed border-zinc-400 text-right text-zinc-600">
+                  <p className="font-bold text-zinc-900">For A I Enterprises</p>
+                  <p className="text-[10px] text-zinc-500">Authorised Signatory</p>
+                </div>
               </div>
             </div>
-          </div>
-        </div>
-      )}
+          );
+
+          return (
+            <>
+              {/* Desktop/Mobile Modal with Sticky Action Header */}
+              <div
+                className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 sm:p-5 print:hidden"
+                onClick={() => setPrintDoc(null)}
+              >
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="w-full max-w-3xl max-h-[92vh] flex flex-col bg-white rounded-2xl shadow-2xl border border-zinc-200 overflow-hidden"
+                >
+                  <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-4 sm:px-6 py-3 bg-zinc-50 border-b border-zinc-200">
+                    <div>
+                      <span className="text-xs font-bold text-zinc-800 block">
+                        A4 Bill Preview — {printDoc.docNumber}
+                      </span>
+                      <span className="text-[11px] text-zinc-500">
+                        Click &ldquo;Print / Choose Printer&rdquo; to select your printer or Save as PDF
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handlePrintDocument}
+                        className="px-4 py-2 rounded-xl bg-amber-800 hover:bg-amber-900 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+                      >
+                        <Printer className="w-3.5 h-3.5" />
+                        Print / Choose Printer
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPrintDoc(null)}
+                        className="px-3 py-2 rounded-xl border border-zinc-300 bg-white hover:bg-zinc-100 text-zinc-700 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        aria-label="Close Preview"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                        Close
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex-1 overflow-y-auto p-3 sm:p-5 bg-zinc-100/70">
+                    <div className="bg-white border border-zinc-200 rounded-xl p-4 sm:p-6 shadow-xs max-w-[720px] mx-auto">
+                      {billSheetContent}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Isolated A4 Print Portal (Rendered outside #root so background sidebar never prints) */}
+              {createPortal(
+                <div id="crm-print-host" className="hidden print:block p-0 bg-white">
+                  {billSheetContent}
+                </div>,
+                document.body
+              )}
+            </>
+          );
+        })()}
 
       {editingOrderTarget && (
         <OrderRateApprovalModal
