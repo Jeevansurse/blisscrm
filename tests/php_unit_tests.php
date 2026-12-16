@@ -40,11 +40,11 @@ assert_same(75, $afterCancel['physicalStock'], 'physicalStock recovers after -10
 assert_same(63, $afterCancel['availableStock'], 'availableStock = 63 >= 60');
 assert_same(false, $afterCancel['isLowStock'], 'low stock clears after reversal');
 
-// 5. Dynamic 30+1 scheme pricing
-assert_same(190.0, compute_order_item_rate(190.0, '1 Outer = 24+6 OR 30+1 (125g Zipper)', '1 Outer = 24+6', 'retailer'), 'base rate');
-assert_same(200.0, compute_order_item_rate(190.0, '1 Outer = 24+6 OR 30+1 (125g Zipper)', '1 Outer = 30+1 (Zipper Free)', 'retailer'), 'retailer +10 on 30+1');
-assert_same(175.0, compute_order_item_rate(160.0, '1 Outer = 24+6 OR 30+1 (115g Zipper)', '1 Outer = 30+1 (Zipper Free)', 'distributor'), 'distributor +15 on 30+1');
-assert_same(200.0, compute_order_item_rate(200.0, 'Standard Outer', '1 Outer = 30+1', 'retailer'), 'ignore alt rate if product scheme does not advertise 30+1');
+// 5. Base tier scheme pricing (1 Outer = 24+6)
+assert_same(190.0, compute_order_item_rate(190.0, '1 Outer = 24+6', '1 Outer = 24+6', 'retailer'), 'retailer base rate');
+assert_same(170.0, compute_order_item_rate(170.0, '1 Outer = 24+6', '1 Outer = 24+6', 'wholesaler'), 'wholesaler base rate');
+assert_same(160.0, compute_order_item_rate(160.0, '1 Outer = 24+6', '1 Outer = 24+6', 'distributor'), 'distributor base rate');
+assert_same(200.0, compute_order_item_rate(200.0, 'Standard Outer', 'Standard Outer', 'retailer'), 'standard outer rate');
 
 // 6. RBAC permission helper checks
 assert_same(true, is_role_allowed(['role' => 'superadmin'], ['superadmin', 'marketing_coordinator']), 'superadmin allowed');

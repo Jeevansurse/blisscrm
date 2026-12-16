@@ -11,18 +11,14 @@ export interface ParsedImportRow {
 }
 
 /**
- * Computes effective outer rate with optional dynamic 30+1 scheme offset.
+ * Computes effective outer rate for a product tier scheme.
  */
 export function calculateEffectiveSkuRate(
   baseRate: number,
-  schemeLabel: string | null | undefined,
-  tier: CustomerTier,
-  variant: 'default' | 'alt'
+  _schemeLabel?: string | null,
+  _tier?: CustomerTier,
+  _variant?: 'default' | 'alt'
 ): number {
-  const hasAlt = Boolean(schemeLabel && schemeLabel.includes('30+1'));
-  if (hasAlt && variant === 'alt') {
-    return tier === 'distributor' ? baseRate + 15 : baseRate + 10;
-  }
   return baseRate;
 }
 

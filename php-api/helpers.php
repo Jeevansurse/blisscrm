@@ -90,15 +90,11 @@ function calculate_stock_metrics(
 
 function compute_order_item_rate(
     float $baseRate,
-    ?string $defaultScheme,
-    ?string $schemeApplied,
-    string $tier
+    ?string $defaultScheme = null,
+    ?string $schemeApplied = null,
+    string $tier = 'retailer'
 ): float {
-    $def = (string)($defaultScheme ?? '');
-    $app = (string)($schemeApplied ?? '');
-    $hasAltOption = str_contains($def, '30+1');
-    $isAltSelected = $hasAltOption && str_contains($app, '30+1');
-    return $isAltSelected ? $baseRate + ($tier === 'distributor' ? 15.0 : 10.0) : $baseRate;
+    return $baseRate;
 }
 
 /**

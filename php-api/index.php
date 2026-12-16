@@ -361,7 +361,7 @@ function compute_validated_order_items(
         if ($allowCustomRates && isset($rawItem['appliedRate']) && is_numeric($rawItem['appliedRate'])) {
             $rate = max(0.0, round((float)$rawItem['appliedRate'], 2));
         } else {
-            // Support alternate 30+1 scheme rate dynamically on any product advertising 30+1
+            // Apply server-locked tier rate
             $rate = compute_order_item_rate($baseRate, $defaultScheme, $schemeApplied, $tier);
         }
         $qty = max(1, (int)($rawItem['qtyOuters'] ?? 1));

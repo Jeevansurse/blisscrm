@@ -102,7 +102,7 @@ All tables use `InnoDB` and `utf8mb4_unicode_ci`:
   - `GET /api/auth/me` -> current user profile
   - `POST /api/auth/change-password` -> self-service password change (revokes other active sessions)
   - `GET /api/bootstrap?date=YYYY-MM-DD` -> full CRM dataset filtered by IST date + `pendingDispatchOrders` + `deliveryOrders` (enriched with outlet address, contact person & GPS) + 14 SKUs sorted with `MIX 20g OUTER` & `Mixed 115 gm Zipper` first
-  - `POST /api/orders` (`superadmin`, `marketing_coordinator`, `sales_manager`, `sales_rep`) -> `sales_rep` locked to own ID; mandatory live GPS (`checkinLat`, `checkinLng`) for `Order Booked`; idempotent visit/order + server-locked tier pricing + Latkan 20g `30+1` rule (`+10` retailer/wholesaler, `+15` distributor on IDs 3 & 4) + automatic `RESERVED_ORDER` ledger entry
+  - `POST /api/orders` (`superadmin`, `marketing_coordinator`, `sales_manager`, `sales_rep`) -> `sales_rep` locked to own ID; mandatory live GPS (`checkinLat`, `checkinLng`) for `Order Booked`; idempotent visit/order + server-locked tier pricing (`1 Outer = 24+6` on Latkan 20g IDs 3 & 4) + automatic `RESERVED_ORDER` ledger entry
   - `PATCH /api/orders/:id/dispatch` (`superadmin`, `marketing_coordinator`, `sales_manager`, `production`, `delivery`) -> updates `dispatch_status` (`Pending`, `Dispatched`, `Delivered`, `Cancelled` — `delivery` cannot cancel), adjusts `RESERVED_ORDER` and `OUT_DISPATCH` transactionally
   - `POST /api/accounts` (`superadmin`, `marketing_coordinator`, `sales_manager`, `sales_rep`)
   - `PATCH /api/accounts/:id` (`superadmin`, `marketing_coordinator`) -> edits shop/outlet details

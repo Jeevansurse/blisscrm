@@ -32,7 +32,7 @@ import {
   formatINR,
   formatTimeIST,
 } from '../utils/istDate';
-import { calculateEffectiveSkuRate, isSinglePieceSampleProduct } from '../utils/crmLogic';
+import { isSinglePieceSampleProduct } from '../utils/crmLogic';
 import { useOnlineStatus } from '../hooks/usePWA';
 
 interface FieldSalesViewProps {
@@ -164,7 +164,6 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
   const [selFragrance, setSelFragrance] = useState<string>(
     activeProducts[0]?.fragrances?.[0] || data.products[0]?.fragrances?.[0] || ''
   );
-  const [selSchemeVariant, setSelSchemeVariant] = useState<'default' | 'alt'>('default');
   const [selQty, setSelQty] = useState<number>(1);
   const [cart, setCart] = useState<CartItem[]>(() => {
     try {
@@ -370,11 +369,9 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
     return data.prices.find((pr) => pr.productId === productId && pr.tier === tier);
   };
 
-  const getEffectiveRate = (productId: number, tier: CustomerTier, variant: 'default' | 'alt') => {
-    const prod = data.products.find((p) => p.id === productId);
+  const getEffectiveRate = (productId: number, tier: CustomerTier) => {
     const rec = getTierPriceRecord(productId, tier);
-    const base = rec ? Number(rec.priceWithScheme) : 0;
-    return calculateEffectiveSkuRate(base, prod?.schemeLabel, tier, variant);
+    return rec ? Number(rec.priceWithScheme) : 0;
   };
 
   const getStockForProduct = (productId: number) =>
@@ -382,14 +379,10 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
 
   const handleAddToCart = () => {
     if (!selectedProduct) return;
-    const rate = getEffectiveRate(selectedProduct.id, activeTier, selSchemeVariant);
+    const rate = getEffectiveRate(selectedProduct.id, activeTier);
     const fragrance = selFragrance || selectedProduct.fragrances[0] || 'Standard';
     const qty = Math.max(1, Math.floor(selQty || 1));
-    const hasAlt = Boolean(selectedProduct.schemeLabel?.includes('30+1'));
-    const schemeLabel =
-      hasAlt && selSchemeVariant === 'alt'
-        ? '1 Outer = 30+1 (Zipper Free)'
-        : selectedProduct.schemeLabel || 'Standard';
+    const schemeLabel = selectedProduct.schemeLabel || 'Standard';
 
     setCart((prev) => {
       const existingIdx = prev.findIndex(
@@ -1330,7 +1323,6 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
                     onChange={(e) => {
                       const pid = Number(e.target.value);
                       setSelProductId(pid);
-                      setSelSchemeVariant('default');
                       const prod = data.products.find((p) => p.id === pid);
                       if (prod?.fragrances?.[0]) setSelFragrance(prod.fragrances[0]);
                     }}
@@ -1338,7 +1330,7 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
                   >
                     {activeProducts.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.productName} ({formatINR(getEffectiveRate(p.id, activeTier, 'default'))})
+                        {p.productName} ({formatINR(getEffectiveRate(p.id, activeTier))})
                       </option>
                     ))}
                   </select>
@@ -1399,35 +1391,6 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
                       </span>
                     );
                   })()}
-                </div>
-              )}
-
-              {/* Dynamic Dual Scheme Selector (24+6 vs 30+1) */}
-              {Boolean(selectedProduct?.schemeLabel?.includes('30+1')) && (
-                <div className="flex items-center gap-2 text-xs">
-                  <span className="text-zinc-600 font-medium">Latkan Scheme:</span>
-                  <button
-                    type="button"
-                    onClick={() => setSelSchemeVariant('default')}
-                    className={`px-3 py-1.5 rounded-lg border cursor-pointer ${
-                      selSchemeVariant === 'default'
-                        ? 'bg-zinc-900 text-white border-zinc-900'
-                        : 'bg-white text-zinc-700 border-zinc-200'
-                    }`}
-                  >
-                    24+6 Free ({formatINR(getEffectiveRate(selProductId, activeTier, 'default'))})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSelSchemeVariant('alt')}
-                    className={`px-3 py-1.5 rounded-lg border cursor-pointer ${
-                      selSchemeVariant === 'alt'
-                        ? 'bg-zinc-900 text-white border-zinc-900'
-                        : 'bg-white text-zinc-700 border-zinc-200'
-                    }`}
-                  >
-                    30+1 Zipper ({formatINR(getEffectiveRate(selProductId, activeTier, 'alt'))})
-                  </button>
                 </div>
               )}
 

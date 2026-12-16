@@ -23,11 +23,11 @@ import { isValidNumericDraft } from '../src/components/NumInput';
 import { buildInvoicePrintHtml } from '../src/utils/printInvoice';
 
 describe('Bliss CRM Core Business Logic', () => {
-  it('computes dynamic 30+1 alternate scheme pricing without hardcoded IDs', () => {
-    expect(calculateEffectiveSkuRate(190, '1 Outer = 24+6 OR 30+1 (125g Zipper)', 'retailer', 'default')).toBe(190);
-    expect(calculateEffectiveSkuRate(190, '1 Outer = 24+6 OR 30+1 (125g Zipper)', 'retailer', 'alt')).toBe(200);
-    expect(calculateEffectiveSkuRate(160, '1 Outer = 24+6 OR 30+1 (115g Zipper)', 'distributor', 'alt')).toBe(175);
-    expect(calculateEffectiveSkuRate(780, 'Standard Outer', 'retailer', 'alt')).toBe(780);
+  it('uses base tier outer rate cleanly under the active 1 Outer = 24+6 scheme', () => {
+    expect(calculateEffectiveSkuRate(190, '1 Outer = 24+6', 'retailer', 'default')).toBe(190);
+    expect(calculateEffectiveSkuRate(190, '1 Outer = 24+6', 'retailer', 'alt')).toBe(190);
+    expect(calculateEffectiveSkuRate(160, '1 Outer = 24+6', 'distributor', 'alt')).toBe(160);
+    expect(calculateEffectiveSkuRate(780, 'Standard Outer', 'retailer', 'default')).toBe(780);
   });
 
   it('calculates inventory physical, available, and low-stock alert accurately', () => {
@@ -129,7 +129,7 @@ describe('Bliss CRM Core Business Logic', () => {
       isSinglePieceSampleProduct({ productName: 'Zipper 115g', schemeLabel: '1 Outer = 24+4', isActive: true })
     ).toBe(true);
     expect(
-      isSinglePieceSampleProduct({ productName: 'Latkan 20g (Regular)', schemeLabel: '1 Outer = 24+6 OR 30+1 (125g Zipper)', isActive: true })
+      isSinglePieceSampleProduct({ productName: 'Latkan 20g (Regular)', schemeLabel: '1 Outer = 24+6', isActive: true })
     ).toBe(true);
     expect(
       isSinglePieceSampleProduct({ productName: 'MIX 20g OUTER', schemeLabel: 'Standard Outer', isActive: true })
