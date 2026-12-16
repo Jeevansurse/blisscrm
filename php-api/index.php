@@ -762,11 +762,13 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
         $accLng = ($acc && $acc['longitude'] !== null) ? (float)$acc['longitude'] : null;
         $chkLat = $o['checkin_lat'] !== null ? (float)$o['checkin_lat'] : null;
         $chkLng = $o['checkin_lng'] !== null ? (float)$o['checkin_lng'] : null;
+        $remStr = trim((string)($o['remarks'] ?? ''));
+        $isRemoteChannel = str_starts_with($remStr, '[Phone Call Order]') || str_starts_with($remStr, '[Digital / Office Order]');
         $geoDistanceMeters = null;
         $geoMismatch = false;
         if ($accLat !== null && $accLng !== null && $chkLat !== null && $chkLng !== null && ($accLat != 0.0 || $accLng != 0.0)) {
             $geoDistanceMeters = haversine_meters($accLat, $accLng, $chkLat, $chkLng);
-            $geoMismatch = $geoDistanceMeters > 300;
+            $geoMismatch = !$isRemoteChannel && $geoDistanceMeters > 300;
         }
         $approver = !empty($o['approved_by']) ? ($userMap[(string)$o['approved_by']] ?? null) : null;
         return [
@@ -1306,15 +1308,30 @@ try {
         $paymentMode = is_string($body['paymentMode'] ?? null) ? substr($body['paymentMode'], 0, 40) : 'Cash';
         $dispatchStatus = $visitOutcome === 'Order Booked' ? 'Pending' : 'Cancelled';
         $approvalStatus = $visitOutcome === 'Order Booked' ? 'Pending Approval' : 'Approved';
-        [$checkinLat, $checkinLng] = assert_valid_gps(
-            $body['checkinLat'] ?? null,
-            $body['checkinLng'] ?? null,
-            'Live GPS coordinates are required for all shop visits and orders. Please enable GPS location and try again.'
-        );
-        $remarks = isset($body['remarks']) && is_string($body['remarks']) ? substr(trim($body['remarks']), 0, 500) : null;
-        if ($remarks === '') {
-            $remarks = null;
+        $canRemoteAnyLocation = in_array((string)$user['role'], ['superadmin', 'marketing_coordinator'], true);
+        $orderChannel = isset($body['orderChannel']) && is_string($body['orderChannel'])
+            ? trim($body['orderChannel'])
+            : 'Field Visit';
+        $isDigitalOrPhoneRemote = $canRemoteAnyLocation && in_array($orderChannel, ['Phone Call', 'Digital / Office'], true);
+
+        if ($isDigitalOrPhoneRemote) {
+            $gpsPair = is_valid_gps_pair($body['checkinLat'] ?? null, $body['checkinLng'] ?? null);
+            $checkinLat = $gpsPair ? $gpsPair[0] : null;
+            $checkinLng = $gpsPair ? $gpsPair[1] : null;
+        } else {
+            [$checkinLat, $checkinLng] = assert_valid_gps(
+                $body['checkinLat'] ?? null,
+                $body['checkinLng'] ?? null,
+                'Live GPS coordinates are required for all shop visits and orders. Please enable GPS location and try again.'
+            );
         }
+        $remarksText = isset($body['remarks']) && is_string($body['remarks']) ? trim($body['remarks']) : '';
+        if ($orderChannel === 'Phone Call' && !str_starts_with($remarksText, '[Phone Call Order]')) {
+            $remarksText = $remarksText !== '' ? "[Phone Call Order] {$remarksText}" : '[Phone Call Order]';
+        } elseif ($orderChannel === 'Digital / Office' && !str_starts_with($remarksText, '[Digital / Office Order]')) {
+            $remarksText = $remarksText !== '' ? "[Digital / Office Order] {$remarksText}" : '[Digital / Office Order]';
+        }
+        $remarks = $remarksText !== '' ? substr($remarksText, 0, 500) : null;
 
         $pdo->beginTransaction();
         try {
@@ -1800,11 +1817,18 @@ try {
         $contact = isset($body['contactPerson']) && is_string($body['contactPerson']) ? trim($body['contactPerson']) : null;
         $address = isset($body['address']) && is_string($body['address']) ? trim($body['address']) : null;
         $potential = isset($body['potentialTier']) && is_string($body['potentialTier']) ? trim($body['potentialTier']) : 'High';
-        [$lat, $lng] = assert_valid_gps(
-            $body['latitude'] ?? null,
-            $body['longitude'] ?? null,
-            'Live GPS location is required to add a new shop. Please enable location and try again.'
-        );
+        $canRemoteAddAccount = in_array((string)$user['role'], ['superadmin', 'marketing_coordinator'], true);
+        if ($canRemoteAddAccount) {
+            $gpsPair = is_valid_gps_pair($body['latitude'] ?? null, $body['longitude'] ?? null);
+            $lat = $gpsPair ? $gpsPair[0] : null;
+            $lng = $gpsPair ? $gpsPair[1] : null;
+        } else {
+            [$lat, $lng] = assert_valid_gps(
+                $body['latitude'] ?? null,
+                $body['longitude'] ?? null,
+                'Live GPS location is required to add a new shop. Please enable location and try again.'
+            );
+        }
 
         $ins = $pdo->prepare(
             'INSERT INTO accounts (id, business_name, contact_person, phone, account_type, zone, address, potential_tier, latitude, longitude, is_repeat_customer, created_by)
@@ -1824,16 +1848,18 @@ try {
             ':created_by' => $user['id'],
         ]);
 
-        // Also record a named pin on the rep's route trail so shop-onboarding days appear on the live map
-        record_rep_location_pin(
-            $pdo,
-            (string)$user['id'],
-            today_ist(),
-            $lat,
-            $lng,
-            'shop_added',
-            "New Shop: {$businessName} ({$zone})"
-        );
+        // Record map pin when physical GPS is captured (skip for office/digital remote buyer creation)
+        if ($lat !== null && $lng !== null) {
+            record_rep_location_pin(
+                $pdo,
+                (string)$user['id'],
+                today_ist(),
+                $lat,
+                $lng,
+                'shop_added',
+                "New Shop: {$businessName} ({$zone})"
+            );
+        }
 
         $sel = $pdo->prepare('SELECT * FROM accounts WHERE id = :id');
         $sel->execute([':id' => $id]);

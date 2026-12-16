@@ -65,6 +65,7 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
 }) => {
   const isOnline = useOnlineStatus();
   const isRepLocked = actualRole === 'sales_rep' || activeRole === 'sales_rep';
+  const canRemotePunch = activeRole === 'marketing_coordinator' || activeRole === 'superadmin';
   const isReadOnlyFieldView =
     activeRole === 'owner' ||
     activeRole === 'admin' ||
@@ -105,6 +106,12 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
   });
 
   const [outcome, setOutcome] = useState<VisitOutcome>('Order Booked');
+  const [orderChannel, setOrderChannel] = useState<'Field Visit' | 'Phone Call' | 'Digital / Office'>(
+    () => (activeRole === 'marketing_coordinator' || activeRole === 'superadmin' ? 'Digital / Office' : 'Field Visit')
+  );
+  useEffect(() => {
+    setOrderChannel(canRemotePunch ? 'Digital / Office' : 'Field Visit');
+  }, [canRemotePunch]);
   const [isRepeatOrder, setIsRepeatOrder] = useState<boolean>(false);
   const [remarks, setRemarks] = useState<string>('');
   const [gps, setGps] = useState<{ lat: number | null; lng: number | null; status: string }>({
@@ -484,9 +491,15 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
     setSubmitting(true);
     setFeedback(null);
     try {
-      const fresh = await acquireFreshGPS();
-      const submitLat = fresh.lat;
-      const submitLng = fresh.lng;
+      const skipGpsForRemote =
+        canRemotePunch && (orderChannel === 'Digital / Office' || orderChannel === 'Phone Call');
+      let submitLat: number | null = null;
+      let submitLng: number | null = null;
+      if (!skipGpsForRemote) {
+        const fresh = await acquireFreshGPS();
+        submitLat = fresh.lat;
+        submitLng = fresh.lng;
+      }
 
       await onSubmitOrder({
         idempotencyKey,
@@ -494,6 +507,7 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
         salesRepId: selectedRepId,
         accountId: activeAccount.id,
         visitOutcome: outcome,
+        orderChannel,
         isRepeatOrder,
         checkinLat: submitLat,
         checkinLng: submitLng,
@@ -629,11 +643,26 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
     setAddingShop(true);
     setFeedback(null);
     try {
-      const fresh = await acquireFreshGPS();
+      let shopLat: number | null = null;
+      let shopLng: number | null = null;
+      if (canRemotePunch) {
+        try {
+          const fresh = await acquireFreshGPS();
+          shopLat = fresh.lat;
+          shopLng = fresh.lng;
+        } catch {
+          shopLat = null;
+          shopLng = null;
+        }
+      } else {
+        const fresh = await acquireFreshGPS();
+        shopLat = fresh.lat;
+        shopLng = fresh.lng;
+      }
       const created = await onCreateAccount({
         ...newShop,
-        latitude: fresh.lat,
-        longitude: fresh.lng,
+        latitude: shopLat,
+        longitude: shopLng,
       });
       setSelectedAccountId(created.id);
       setShowAddShop(false);
@@ -1077,6 +1106,11 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
                     onChange={(e) => setSelectedRepId(e.target.value)}
                     className="w-full min-h-[44px] border border-zinc-200 rounded-xl px-3 text-sm bg-zinc-50 text-zinc-900 focus:outline-none focus:ring-2 focus:ring-amber-700/20 focus:border-amber-700"
                   >
+                    {canRemotePunch && (
+                      <option value={data.currentUser.id}>
+                        Office / Digital Desk ({data.currentUser.fullName})
+                      </option>
+                    )}
                     {salesReps.length === 0 ? (
                       <option value="">No active field reps found</option>
                     ) : (
@@ -1128,6 +1162,62 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
               <span className="font-mono-num text-zinc-600">{activeAccount.phone}</span>
             </div>
           )}
+
+          {/* Order Channel Selector: Field Visit vs Phone Call vs Digital / Office */}
+          <div className="space-y-1.5">
+            <label className="block text-xs font-medium text-zinc-600">
+              Order Source / Location Mode
+            </label>
+            <div className={`grid gap-1.5 p-1 bg-zinc-100 rounded-xl ${canRemotePunch ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-1 sm:grid-cols-2'}`}>
+              {canRemotePunch && (
+                <button
+                  type="button"
+                  onClick={() => setOrderChannel('Digital / Office')}
+                  className={`min-h-[38px] px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                    orderChannel === 'Digital / Office'
+                      ? 'bg-indigo-700 text-white shadow-xs'
+                      : 'text-zinc-700 hover:text-zinc-900'
+                  }`}
+                >
+                  Digital / Any Location (No GPS)
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setOrderChannel('Phone Call')}
+                className={`min-h-[38px] px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                  orderChannel === 'Phone Call'
+                    ? 'bg-blue-700 text-white shadow-xs'
+                    : 'text-zinc-700 hover:text-zinc-900'
+                }`}
+              >
+                Phone Call Order (Other Area)
+              </button>
+              <button
+                type="button"
+                onClick={() => setOrderChannel('Field Visit')}
+                className={`min-h-[38px] px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                  orderChannel === 'Field Visit'
+                    ? 'bg-white text-zinc-900 shadow-xs'
+                    : 'text-zinc-700 hover:text-zinc-900'
+                }`}
+              >
+                At Shop (Live GPS Visit)
+              </button>
+            </div>
+            {orderChannel === 'Phone Call' && (
+              <p className="text-[11px] text-blue-800 bg-blue-50 border border-blue-200 rounded-lg px-2.5 py-1.5">
+                {canRemotePunch
+                  ? 'Coordinator mode: Punches phone order from any location without office GPS lock, credited to selected Rep.'
+                  : 'Phone call mode: Locks your current field GPS to verify duty while tagging this order as a Phone Call from another area (no Geo-Mismatch alert).'}
+              </p>
+            )}
+            {canRemotePunch && orderChannel === 'Digital / Office' && (
+              <p className="text-[11px] text-indigo-800 bg-indigo-50 border border-indigo-200 rounded-lg px-2.5 py-1.5">
+                Digital / Office mode: Books order from any location without GPS lock — ideal for WhatsApp, IndiaMART, or direct office orders.
+              </p>
+            )}
+          </div>
 
           {/* Visit Outcome Segmented Control */}
           <div>
@@ -1848,6 +1938,16 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
                             <span className="font-mono-num inline-flex items-center gap-0.5">
                               · <MapPin className="w-3 h-3 text-amber-700" />
                               {o.checkinLat.toFixed(3)}, {o.checkinLng.toFixed(3)}
+                            </span>
+                          )}
+                          {o.remarks?.startsWith('[Phone Call Order]') && (
+                            <span className="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 text-[10px] font-semibold">
+                              Phone Call Order
+                            </span>
+                          )}
+                          {o.remarks?.startsWith('[Digital / Office Order]') && (
+                            <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[10px] font-semibold">
+                              Digital / Office
                             </span>
                           )}
                           {o.geoMismatch && (
