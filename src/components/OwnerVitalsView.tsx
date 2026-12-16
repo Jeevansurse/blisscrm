@@ -25,6 +25,7 @@ import type { Row, Sheet } from 'write-excel-file/browser';
 import { BootstrapPayload, UserRole } from '../types';
 import {
   buildEODWhatsAppReport,
+  buildRepDailyReports,
   formatINR,
   formatTimeIST,
 } from '../utils/istDate';
@@ -57,6 +58,8 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
   refreshing,
 }) => {
   const [copiedEOD, setCopiedEOD] = useState(false);
+  const [selectedRepReportId, setSelectedRepReportId] = useState<string>('ALL');
+  const [copiedRepReport, setCopiedRepReport] = useState(false);
   const [inspectPhoto, setInspectPhoto] = useState<string | null>(null);
   const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
   const [activityPage, setActivityPage] = useState(1);
@@ -349,6 +352,43 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
     navigator.clipboard.writeText(eodReportText);
     setCopiedEOD(true);
     setTimeout(() => setCopiedEOD(false), 2500);
+  };
+
+  const repDailyReports = useMemo(
+    () =>
+      buildRepDailyReports({
+        dateIST: data.dateIST,
+        orders: data.orders,
+        accounts: data.accounts,
+        users: data.users,
+        dailyBeats: data.dailyBeats,
+        shopSamples: data.shopSamples,
+        repLocations: data.repLocations,
+      }),
+    [
+      data.dateIST,
+      data.orders,
+      data.accounts,
+      data.users,
+      data.dailyBeats,
+      data.shopSamples,
+      data.repLocations,
+    ]
+  );
+
+  const selectedRepReportText = useMemo(() => {
+    const filtered =
+      selectedRepReportId === 'ALL'
+        ? repDailyReports
+        : repDailyReports.filter((r) => r.repId === selectedRepReportId);
+    if (filtered.length === 0) return 'No rep activity logged yet today.';
+    return filtered.map((r) => r.formattedText).join('\n\n────────────────\n\n');
+  }, [repDailyReports, selectedRepReportId]);
+
+  const handleCopyRepReport = () => {
+    navigator.clipboard.writeText(selectedRepReportText);
+    setCopiedRepReport(true);
+    setTimeout(() => setCopiedRepReport(false), 2500);
   };
 
   const handleExportCSV = () => {
@@ -780,6 +820,56 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Traditional Rep-by-Rep Daily Report (Sales Manager -> Chairman WhatsApp Format) */}
+      <section className="bg-white border border-zinc-200 rounded-2xl p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="font-display text-base font-semibold text-zinc-900">
+              Rep-by-Rep Daily Report (WhatsApp Format for Chairman)
+            </h3>
+            <p className="text-xs text-zinc-500 mt-0.5">
+              Auto-calculates Target Collection %, Order %, New vs. Old Counter, Retailers/Wholesalers Added, Opening/Closing Time &amp; Positive Working Hours
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={selectedRepReportId}
+              onChange={(e) => setSelectedRepReportId(e.target.value)}
+              className="min-h-[38px] px-3 rounded-xl border border-zinc-200 bg-zinc-50 text-xs font-medium text-zinc-800"
+              aria-label="Filter rep report"
+            >
+              <option value="ALL">All Sales Reps ({repDailyReports.length})</option>
+              {repDailyReports.map((r) => (
+                <option key={r.repId} value={r.repId}>
+                  {r.repName}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={handleCopyRepReport}
+              className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              {copiedRepReport ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+              {copiedRepReport ? 'Copied Report' : 'Copy Rep Report'}
+            </button>
+            <a
+              href={`https://wa.me/?text=${encodeURIComponent(selectedRepReportText)}`}
+              target="_blank"
+              rel="noreferrer"
+              className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              <Send className="w-3.5 h-3.5" />
+              WhatsApp
+            </a>
+          </div>
+        </div>
+
+        <pre className="p-4 rounded-xl bg-zinc-50 border border-zinc-200 text-xs text-zinc-800 whitespace-pre-wrap font-mono leading-relaxed max-h-[320px] overflow-y-auto">
+          {selectedRepReportText}
+        </pre>
+      </section>
 
       {/* Zone-Wise Performance Summary (Read-Only) */}
       <section className="bg-white border border-zinc-200 rounded-2xl p-5 space-y-3">

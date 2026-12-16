@@ -1,4 +1,12 @@
-import { Account, CartItem, DailyBeat, OrderRecord, UserProfile } from '../types';
+import {
+  Account,
+  CartItem,
+  DailyBeat,
+  OrderRecord,
+  RepLocationPing,
+  ShopSample,
+  UserProfile,
+} from '../types';
 
 export function getTodayIST(): string {
   return new Date().toLocaleDateString('en-CA', {
@@ -173,6 +181,187 @@ export function buildEODWhatsAppReport(params: {
 • *Low-Stock SKUs Flagged:* ${params.lowStockCount}${repLines ? `\n\n*Rep-Wise Summary:*\n${repLines}` : ''}
 
 _Generated via Bliss Premium Agarbatti CRM (IST)_`;
+}
+
+export interface RepDailyReportSummary {
+  repId: string;
+  repName: string;
+  dateDDMMYYYY: string;
+  totalVisits: number;
+  bookedOrders: number;
+  newCounterOrders: number;
+  oldCounterOrders: number;
+  retailersAdded: number;
+  wholesalersAdded: number;
+  targetRevenue: number;
+  achievedRevenue: number;
+  collectionPct: string;
+  orderPct: number;
+  openingTime: string;
+  closingTime: string;
+  positiveWorking: string;
+  formattedText: string;
+}
+
+function pad2(n: number): string {
+  return String(Math.max(0, Math.round(n))).padStart(2, '0');
+}
+
+function formatDateDDMMYYYY(dateIST: string): string {
+  const parts = dateIST.split('-');
+  if (parts.length === 3) {
+    return `${parts[2]}/${parts[1]}/${parts[0]}`;
+  }
+  return dateIST;
+}
+
+export function buildRepDailyReports(params: {
+  dateIST: string;
+  orders: OrderRecord[];
+  accounts?: Account[];
+  users?: UserProfile[];
+  dailyBeats?: DailyBeat[];
+  shopSamples?: ShopSample[];
+  repLocations?: RepLocationPing[];
+}): RepDailyReportSummary[] {
+  const dateDDMMYYYY = formatDateDDMMYYYY(params.dateIST);
+  const repTargetMap = new Map<string, number>();
+  const beatByRep = new Map<string, DailyBeat>();
+  for (const b of params.dailyBeats || []) {
+    if (!b.beatDate || b.beatDate === params.dateIST) {
+      repTargetMap.set(b.salesRepId, Number(b.targetRevenue || 18450));
+      beatByRep.set(b.salesRepId, b);
+    }
+  }
+
+  const repMap = new Map<string, string>();
+  for (const u of params.users || []) {
+    if (u.role === 'sales_rep' && u.isActive) {
+      repMap.set(u.id, u.fullName);
+    }
+  }
+  for (const o of params.orders) {
+    if (o.salesRepId && !repMap.has(o.salesRepId)) {
+      repMap.set(o.salesRepId, o.repName);
+    }
+  }
+
+  const results: RepDailyReportSummary[] = [];
+
+  for (const [repId, repName] of repMap.entries()) {
+    const repOrders = params.orders.filter(
+      (o) =>
+        (o.salesRepId === repId || o.repName === repName) &&
+        (!o.orderDate || o.orderDate === params.dateIST)
+    );
+    const bookedList = repOrders.filter(
+      (o) => o.visitOutcome === 'Order Booked' && o.dispatchStatus !== 'Cancelled'
+    );
+    const totalVisits = repOrders.length;
+    const bookedOrders = bookedList.length;
+    const oldCounterOrders = bookedList.filter((o) => Boolean(o.isRepeatOrder)).length;
+    const newCounterOrders = bookedOrders - oldCounterOrders;
+
+    const addedToday = (params.accounts || []).filter(
+      (a) => a.createdBy === repId && a.createdAt?.startsWith(params.dateIST)
+    );
+    const retailersAdded = addedToday.filter((a) => a.accountType === 'retailer').length;
+    const wholesalersAdded = addedToday.filter(
+      (a) => a.accountType === 'wholesaler' || a.accountType === 'distributor'
+    ).length;
+
+    const targetRevenue = Math.max(1, repTargetMap.get(repId) ?? 18450);
+    const achievedRevenue = Math.round(
+      bookedList.reduce((sum, o) => sum + Number(o.totalAmount || 0), 0)
+    );
+    const collectionPctNum = (achievedRevenue / targetRevenue) * 100;
+    const collectionPct = collectionPctNum.toFixed(2);
+    const orderPct = totalVisits > 0 ? Math.round((bookedOrders / totalVisits) * 100) : 0;
+
+    // Collect timestamps on dateIST to compute Opening Time, Closing Time, Positive Working
+    const tsPoints: { ms: number; iso: string }[] = [];
+    const pushTs = (iso?: string | null) => {
+      if (!iso) return;
+      const ms = new Date(iso).getTime();
+      if (!Number.isNaN(ms)) {
+        tsPoints.push({ ms, iso });
+      }
+    };
+
+    const beat = beatByRep.get(repId);
+    if (beat) {
+      pushTs(beat.reportingCheckinAt);
+      pushTs(beat.firstOutletCheckinAt);
+    }
+    for (const o of repOrders) pushTs(o.createdAt);
+    for (const a of addedToday) pushTs(a.createdAt);
+    for (const s of params.shopSamples || []) {
+      if (s.salesRepId === repId && (!s.sampleDate || s.sampleDate === params.dateIST)) {
+        pushTs(s.createdAt);
+      }
+    }
+    for (const p of params.repLocations || []) {
+      if (p.userId === repId && (!p.pingDate || p.pingDate === params.dateIST)) {
+        pushTs(p.createdAt);
+      }
+    }
+
+    tsPoints.sort((a, b) => a.ms - b.ms);
+    let openingTime = '—';
+    let closingTime = '—';
+    let positiveWorking = '—';
+    if (tsPoints.length > 0) {
+      const first = tsPoints[0];
+      const last = tsPoints[tsPoints.length - 1];
+      openingTime = formatTimeIST(first.iso);
+      closingTime = formatTimeIST(last.iso);
+      const diffMins = Math.max(0, Math.round((last.ms - first.ms) / 60000));
+      const hrs = Math.floor(diffMins / 60);
+      const mins = diffMins % 60;
+      positiveWorking = `${hrs}hrs ${pad2(mins)}min`;
+    }
+
+    const formattedText = [
+      `Date-${dateDDMMYYYY}`,
+      `Marketing ${repName}`,
+      `Orders of the day = ${pad2(bookedOrders)}`,
+      `Total no of visits = ${pad2(totalVisits)}`,
+      `Basic target collection per day = ${targetRevenue}`,
+      `Collection of the day = ${collectionPct}%`,
+      `${targetRevenue} × ${collectionPct}% = ${achievedRevenue}`,
+      `Order of the day = ${orderPct}%`,
+      `${pad2(totalVisits)} × ${orderPct}% = ${pad2(bookedOrders)}`,
+      `New counter = ${pad2(newCounterOrders)}`,
+      `Old counter = ${pad2(oldCounterOrders)}`,
+      `Retailers Added = ${pad2(retailersAdded)}`,
+      `Wholesalers Added = ${pad2(wholesalersAdded)}`,
+      `Opening time = ${openingTime}`,
+      `Closing time = ${closingTime}`,
+      `Positive working = ${positiveWorking}`,
+    ].join('\n');
+
+    results.push({
+      repId,
+      repName,
+      dateDDMMYYYY,
+      totalVisits,
+      bookedOrders,
+      newCounterOrders,
+      oldCounterOrders,
+      retailersAdded,
+      wholesalersAdded,
+      targetRevenue,
+      achievedRevenue,
+      collectionPct,
+      orderPct,
+      openingTime,
+      closingTime,
+      positiveWorking,
+      formattedText,
+    });
+  }
+
+  return results;
 }
 
 export function buildShopkeeperWhatsAppReceipt(params: {

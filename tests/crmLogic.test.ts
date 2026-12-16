@@ -15,6 +15,7 @@ import {
 import {
   amountInWordsINR,
   buildEODWhatsAppReport,
+  buildRepDailyReports,
   buildShopkeeperWhatsAppReceipt,
   formatINR,
 } from '../src/utils/istDate';
@@ -338,5 +339,172 @@ describe('Bliss CRM Core Business Logic', () => {
     expect(html).toContain('7 Outers');
     expect(html).toContain('Rupees One Thousand Two Hundred Sixty Only');
     expect(html).toContain('For A I Enterprises');
+  });
+
+  it('builds traditional rep-by-rep daily report with collection %, order %, new/old counters & positive working hours', () => {
+    const reports = buildRepDailyReports({
+      dateIST: '2026-12-16',
+      users: [
+        {
+          id: 'u-rep1',
+          uid: null,
+          email: null,
+          fullName: 'Mr. Nagori Saiffuddin',
+          role: 'sales_rep',
+          phone: '8888888888',
+          assignedZone: 'Sillod',
+          isActive: true,
+        },
+      ],
+      dailyBeats: [
+        {
+          id: 1,
+          beatDate: '2026-12-16',
+          salesRepId: 'u-rep1',
+          repName: 'Mr. Nagori Saiffuddin',
+          repPhone: '8888888888',
+          zoneName: 'Sillod',
+          targetVisits: 45,
+          targetConversions: 25,
+          targetNewShops: 10,
+          targetRevenue: 18450,
+          reportingCheckinAt: '2026-12-16T09:50:00+05:30',
+          reportingLat: null,
+          reportingLng: null,
+          firstOutletCheckinAt: '2026-12-16T10:08:00+05:30',
+          firstOutletPhotoUrl: null,
+          status: 'Approved',
+        },
+      ],
+      orders: [
+        {
+          id: 'o1',
+          orderDate: '2026-12-16',
+          accountId: 'a1',
+          accountName: 'New Shop A',
+          accountContactPerson: 'Owner',
+          accountAddress: 'Sillod',
+          accountType: 'retailer',
+          accountZone: 'Sillod',
+          accountPhone: '9999999991',
+          accountLat: null,
+          accountLng: null,
+          salesRepId: 'u-rep1',
+          repName: 'Mr. Nagori Saiffuddin',
+          visitOutcome: 'Order Booked',
+          isRepeatOrder: false,
+          paymentMode: 'Cash',
+          checkinLat: null,
+          checkinLng: null,
+          photoUrl: null,
+          remarks: null,
+          items: [],
+          totalAmount: '2000',
+          dispatchStatus: 'Pending',
+          createdAt: '2026-12-16T11:00:00+05:30',
+        },
+        {
+          id: 'o2',
+          orderDate: '2026-12-16',
+          accountId: 'a2',
+          accountName: 'Old Counter B',
+          accountContactPerson: 'Owner',
+          accountAddress: 'Sillod',
+          accountType: 'retailer',
+          accountZone: 'Sillod',
+          accountPhone: '9999999992',
+          accountLat: null,
+          accountLng: null,
+          salesRepId: 'u-rep1',
+          repName: 'Mr. Nagori Saiffuddin',
+          visitOutcome: 'Order Booked',
+          isRepeatOrder: true,
+          paymentMode: 'Cash',
+          checkinLat: null,
+          checkinLng: null,
+          photoUrl: null,
+          remarks: null,
+          items: [],
+          totalAmount: '1350',
+          dispatchStatus: 'Pending',
+          createdAt: '2026-12-16T13:47:00+05:30',
+        },
+        {
+          id: 'o3',
+          orderDate: '2026-12-16',
+          accountId: 'a3',
+          accountName: 'Visited Only C',
+          accountContactPerson: 'Owner',
+          accountAddress: 'Sillod',
+          accountType: 'retailer',
+          accountZone: 'Sillod',
+          accountPhone: '9999999993',
+          accountLat: null,
+          accountLng: null,
+          salesRepId: 'u-rep1',
+          repName: 'Mr. Nagori Saiffuddin',
+          visitOutcome: 'Follow-up Needed',
+          isRepeatOrder: false,
+          paymentMode: 'Cash',
+          checkinLat: null,
+          checkinLng: null,
+          photoUrl: null,
+          remarks: null,
+          items: [],
+          totalAmount: '0',
+          dispatchStatus: 'Pending',
+          createdAt: '2026-12-16T12:30:00+05:30',
+        },
+      ],
+      accounts: [
+        {
+          id: 'a1',
+          businessName: 'New Shop A',
+          contactPerson: 'Owner',
+          phone: '9999999991',
+          accountType: 'retailer',
+          zone: 'Sillod',
+          address: 'Sillod',
+          potentialTier: null,
+          latitude: null,
+          longitude: null,
+          isRepeatCustomer: false,
+          createdBy: 'u-rep1',
+          createdAt: '2026-12-16T10:55:00+05:30',
+        },
+        {
+          id: 'a4',
+          businessName: 'Whole Bazar D',
+          contactPerson: 'Owner',
+          phone: '9999999994',
+          accountType: 'wholesaler',
+          zone: 'Sillod',
+          address: 'Sillod',
+          potentialTier: null,
+          latitude: null,
+          longitude: null,
+          isRepeatCustomer: false,
+          createdBy: 'u-rep1',
+          createdAt: '2026-12-16T12:00:00+05:30',
+        },
+      ],
+    });
+    expect(reports).toHaveLength(1);
+    const r = reports[0];
+    expect(r.dateDDMMYYYY).toBe('16/12/2026');
+    expect(r.bookedOrders).toBe(2);
+    expect(r.totalVisits).toBe(3);
+    expect(r.newCounterOrders).toBe(1);
+    expect(r.oldCounterOrders).toBe(1);
+    expect(r.retailersAdded).toBe(1);
+    expect(r.wholesalersAdded).toBe(1);
+    expect(r.collectionPct).toBe('18.16');
+    expect(r.positiveWorking).toBe('3hrs 57min');
+    expect(r.formattedText).toContain('Date-16/12/2026');
+    expect(r.formattedText).toContain('Basic target collection per day = 18450');
+    expect(r.formattedText).toContain('New counter = 01');
+    expect(r.formattedText).toContain('Old counter = 01');
+    expect(r.formattedText).toContain('Retailers Added = 01');
+    expect(r.formattedText).toContain('Wholesalers Added = 01');
   });
 });
