@@ -111,9 +111,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
 
   const handlePrintDocument = () => {
     document.body.classList.add('printing-invoice');
-    window.requestAnimationFrame(() => {
-      window.print();
-    });
+    window.print();
   };
 
   // Payment / Credit Note Modal
@@ -2379,32 +2377,32 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
             0
           );
           const billSheetContent = (
-            <div className="space-y-3.5 text-xs text-zinc-900 bg-white">
+            <div className="space-y-2.5 text-xs text-zinc-900 bg-white">
               {/* Enterprise Brand Header */}
-              <div className="flex flex-wrap justify-between items-start gap-3 border-b-2 border-zinc-800 pb-3">
-                <div className="flex items-start gap-3">
+              <div className="flex flex-wrap justify-between items-start gap-3 border-b-2 border-zinc-800 pb-2.5">
+                <div className="flex items-start gap-2.5">
                   <img
                     src="/pwa-192x192.png"
                     alt="A I Enterprises"
-                    className="w-14 h-14 object-contain rounded-xl border border-zinc-200 bg-white p-0.5 shrink-0"
+                    className="w-12 h-12 object-contain rounded-lg border border-zinc-200 bg-white p-0.5 shrink-0"
                   />
-                  <div className="space-y-0.5">
-                    <h2 className="text-base sm:text-lg font-extrabold tracking-tight text-zinc-900 leading-tight">
+                  <div className="space-y-0.5 leading-tight">
+                    <h2 className="text-base font-extrabold tracking-tight text-zinc-900 leading-tight">
                       {overview?.settings.companyName || 'A I Enterprises'}
                     </h2>
-                    <p className="text-[11px] font-bold uppercase tracking-wider text-amber-800">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-amber-800">
                       Bliss Premium Agarbatti
                     </p>
-                    <p className="text-zinc-600 max-w-md leading-snug">
+                    <p className="text-[11px] text-zinc-600 max-w-md">
                       {overview?.settings.address ||
                         'Chhatrapati Sambhajinagar, Maharashtra (GST State Code: 27)'}
                     </p>
-                    <p className="text-zinc-600 leading-snug">
+                    <p className="text-[11px] text-zinc-600">
                       Web: aiienterprises.in · Email: sales@blisspremiumagarbatti.com
                       {overview?.settings.phone ? ` · Ph: ${overview.settings.phone}` : ''}
                     </p>
-                    <p className="text-zinc-700 font-medium leading-snug">
-                      HSN Classification: {overview?.settings.defaultHsn || '33074100'}
+                    <p className="text-[11px] text-zinc-700 font-medium">
+                      HSN: {overview?.settings.defaultHsn || '33074100'}
                       {overview?.settings.gstin ? ` · GSTIN: ${overview.settings.gstin}` : ''}
                     </p>
                   </div>
@@ -2628,12 +2626,12 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
               </div>
 
               {/* Dual Signature Row */}
-              <div className="grid grid-cols-2 gap-6 pt-6 mt-2 border-t border-zinc-200">
-                <div className="pt-6 border-t border-dashed border-zinc-400 text-zinc-600">
+              <div className="grid grid-cols-2 gap-6 pt-3 mt-1 border-t border-zinc-200">
+                <div className="pt-5 border-t border-dashed border-zinc-400 text-zinc-600">
                   <p className="font-semibold text-zinc-800">Receiver&apos;s Signature</p>
                   <p className="text-[10px] text-zinc-500">Shop Stamp / Sign with Date</p>
                 </div>
-                <div className="pt-6 border-t border-dashed border-zinc-400 text-right text-zinc-600">
+                <div className="pt-5 border-t border-dashed border-zinc-400 text-right text-zinc-600">
                   <p className="font-bold text-zinc-900">For A I Enterprises</p>
                   <p className="text-[10px] text-zinc-500">Authorised Signatory</p>
                 </div>
@@ -2645,14 +2643,14 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
             <>
               {/* Desktop/Mobile Modal with Sticky Action Header */}
               <div
-                className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 sm:p-5 print:hidden"
+                className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-2 sm:p-4 print:hidden"
                 onClick={() => setPrintDoc(null)}
               >
                 <div
                   onClick={(e) => e.stopPropagation()}
-                  className="w-full max-w-3xl max-h-[92vh] flex flex-col bg-white rounded-2xl shadow-2xl border border-zinc-200 overflow-hidden"
+                  className="w-full max-w-3xl max-h-[94vh] flex flex-col bg-white rounded-2xl shadow-2xl border border-zinc-200 overflow-hidden"
                 >
-                  <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-4 sm:px-6 py-3 bg-zinc-50 border-b border-zinc-200">
+                  <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-2.5 bg-zinc-50 border-b border-zinc-200">
                     <div>
                       <span className="text-xs font-bold text-zinc-800 block">
                         A4 Bill Preview — {printDoc.docNumber}
@@ -2682,8 +2680,8 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex-1 overflow-y-auto p-3 sm:p-5 bg-zinc-100/70">
-                    <div className="bg-white border border-zinc-200 rounded-xl p-4 sm:p-6 shadow-xs max-w-[720px] mx-auto">
+                  <div className="flex-1 overflow-y-auto p-3 sm:p-4 bg-zinc-100/70">
+                    <div className="bg-white border border-zinc-200 rounded-xl p-4 sm:p-5 shadow-xs max-w-[700px] mx-auto">
                       {billSheetContent}
                     </div>
                   </div>
