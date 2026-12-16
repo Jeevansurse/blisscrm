@@ -22,6 +22,7 @@ import type { Row, Sheet } from 'write-excel-file/browser';
 import { BootstrapPayload, OrderRecord, UserRole } from '../types';
 import { compressStorefrontPhoto } from '../utils/imageCompress';
 import { formatINR, formatTimeIST } from '../utils/istDate';
+import upiQrUrl from '../assets/upi-qr.jpg';
 import { isValidNumericDraft } from './NumInput';
 import { EditableOrderTarget, OrderRateApprovalModal } from './OrderRateApprovalModal';
 
@@ -1548,7 +1549,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                         A I Enterprises · Bliss Premium Agarbatti
                       </p>
                       <img
-                        src="/upi-qr.jpg"
+                        src={upiQrUrl}
                         alt="A I Enterprises UPI Payment QR"
                         className="w-44 h-44 mx-auto object-contain rounded-lg border border-zinc-100"
                       />

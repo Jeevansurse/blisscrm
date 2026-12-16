@@ -1,3 +1,5 @@
+import companyLogoUrl from '../assets/company-logo.png';
+import upiQrUrl from '../assets/upi-qr.jpg';
 import { BillingSettings, DocType, InvoiceRecord } from '../types';
 import { amountInWordsINR, formatINR } from './istDate';
 
@@ -39,8 +41,10 @@ export function buildInvoicePrintHtml(
   assets?: { logoUrl?: string | null; qrUrl?: string | null }
 ): string {
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
-  const logoSrc = assets?.logoUrl || `${origin}/pwa-192x192.png`;
-  const qrSrc = assets?.qrUrl || `${origin}/upi-qr.jpg`;
+  const resolveUrl = (u: string) =>
+    u.startsWith('data:') || u.startsWith('http') ? u : `${origin}${u.startsWith('/') ? '' : '/'}${u}`;
+  const logoSrc = assets?.logoUrl || resolveUrl(companyLogoUrl);
+  const qrSrc = assets?.qrUrl || resolveUrl(upiQrUrl);
 
   const badgeText =
     inv.docType === 'TAX_INVOICE'
@@ -479,21 +483,61 @@ export function buildInvoicePrintHtml(
 </html>`;
 }
 
-export function printInvoiceViaIframe(
+async function waitForIframeImagesAndPaint(doc: Document, win: Window): Promise<void> {
+  const imgs = Array.from(doc.images || []);
+  await Promise.race([
+    Promise.all(
+      imgs.map(
+        (img) =>
+          new Promise<void>((resolve) => {
+            const done = () => {
+              if (typeof img.decode === 'function') {
+                img.decode().catch(() => {}).finally(resolve);
+              } else {
+                resolve();
+              }
+            };
+            if (img.complete && img.naturalWidth > 0) {
+              done();
+            } else {
+              img.addEventListener('load', done, { once: true });
+              img.addEventListener('error', () => resolve(), { once: true });
+            }
+          })
+      )
+    ),
+    new Promise<void>((resolve) => window.setTimeout(resolve, 1500)),
+  ]);
+
+  await new Promise<void>((resolve) => {
+    win.requestAnimationFrame(() => {
+      win.requestAnimationFrame(() => resolve());
+    });
+  });
+}
+
+export async function printInvoiceViaIframe(
   inv: InvoiceRecord,
   settings?: BillingSettings | null,
   assets?: { logoUrl?: string | null; qrUrl?: string | null }
-): void {
-  const html = buildInvoicePrintHtml(inv, settings, assets);
+): Promise<void> {
+  const [resolvedLogo, resolvedQr] = await Promise.all([
+    assets?.logoUrl ? Promise.resolve(assets.logoUrl) : fetchImageAsDataUrl(companyLogoUrl),
+    assets?.qrUrl ? Promise.resolve(assets.qrUrl) : fetchImageAsDataUrl(upiQrUrl),
+  ]);
+
+  const html = buildInvoicePrintHtml(inv, settings, {
+    logoUrl: resolvedLogo,
+    qrUrl: resolvedQr,
+  });
   const iframe = document.createElement('iframe');
   iframe.setAttribute('aria-hidden', 'true');
   iframe.style.position = 'fixed';
-  iframe.style.right = '0';
-  iframe.style.bottom = '0';
-  iframe.style.width = '0';
-  iframe.style.height = '0';
+  iframe.style.left = '-9999px';
+  iframe.style.top = '0';
+  iframe.style.width = '794px';
+  iframe.style.height = '1123px';
   iframe.style.border = '0';
-  iframe.style.opacity = '0';
   iframe.style.pointerEvents = 'none';
   document.body.appendChild(iframe);
 
@@ -508,6 +552,8 @@ export function printInvoiceViaIframe(
   doc.open();
   doc.write(html);
   doc.close();
+
+  await waitForIframeImagesAndPaint(doc, win);
 
   const cleanup = () => {
     window.setTimeout(() => {

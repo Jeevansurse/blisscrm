@@ -36,6 +36,8 @@ import { compressStorefrontPhoto } from '../utils/imageCompress';
 import { isValidNumericDraft, NumInput } from './NumInput';
 import { amountInWordsINR, formatINR } from '../utils/istDate';
 import { fetchImageAsDataUrl, printInvoiceViaIframe } from '../utils/printInvoice';
+import companyLogoUrl from '../assets/company-logo.png';
+import upiQrUrl from '../assets/upi-qr.jpg';
 import { EditableOrderTarget, OrderRateApprovalModal } from './OrderRateApprovalModal';
 
 interface AccountingViewProps {
@@ -97,16 +99,16 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
   const qrDataUrlRef = useRef<string | null>(null);
 
   useEffect(() => {
-    fetchImageAsDataUrl('/pwa-192x192.png').then((d) => {
+    fetchImageAsDataUrl(companyLogoUrl).then((d) => {
       logoDataUrlRef.current = d;
     });
-    fetchImageAsDataUrl('/upi-qr.jpg').then((d) => {
+    fetchImageAsDataUrl(upiQrUrl).then((d) => {
       qrDataUrlRef.current = d;
     });
   }, []);
 
   const handleDirectPrintBill = (inv: InvoiceRecord) => {
-    printInvoiceViaIframe(inv, overview?.settings, {
+    void printInvoiceViaIframe(inv, overview?.settings, {
       logoUrl: logoDataUrlRef.current,
       qrUrl: qrDataUrlRef.current,
     });
@@ -2743,7 +2745,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
               <div className="flex flex-wrap justify-between items-start gap-3 border-b-2 border-zinc-800 pb-2.5">
                 <div className="flex items-start gap-2.5">
                   <img
-                    src="/pwa-192x192.png"
+                    src={companyLogoUrl}
                     alt="A I Enterprises"
                     className="w-12 h-12 object-contain rounded-lg border border-zinc-200 bg-white p-0.5 shrink-0"
                   />
@@ -2909,7 +2911,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                 <div className="flex items-start gap-3 max-w-md">
                   <div className="border border-zinc-300 rounded-xl p-1.5 bg-white text-center shrink-0">
                     <img
-                      src="/upi-qr.jpg"
+                      src={upiQrUrl}
                       alt="A I Enterprises UPI Payment QR"
                       className="w-20 h-20 object-contain"
                     />
