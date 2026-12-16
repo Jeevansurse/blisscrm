@@ -220,6 +220,7 @@ export interface DailyBeat {
   targetVisits: number;
   targetConversions: number;
   targetNewShops: number;
+  targetRevenue?: number;
   reportingCheckinAt: string | null;
   reportingLat: number | null;
   reportingLng: number | null;
@@ -374,6 +375,7 @@ export interface InvoiceRecord {
   docDate: string;
   dueDate: string | null;
   orderId: string | null;
+  orderRef?: string | null;
   accountId: string;
   partyName: string;
   partyGstin: string;
@@ -381,6 +383,7 @@ export interface InvoiceRecord {
   partyAddress: string;
   partyZone: string;
   partyTier: string;
+  bookedByName?: string | null;
   taxMode: TaxMode;
   subtotal: number;
   discountAmount: number;

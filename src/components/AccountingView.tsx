@@ -33,7 +33,7 @@ import {
 import { calculateInvoiceTotals, InvoiceLineInput } from '../utils/crmLogic';
 import { compressStorefrontPhoto } from '../utils/imageCompress';
 import { isValidNumericDraft, NumInput } from './NumInput';
-import { formatINR } from '../utils/istDate';
+import { amountInWordsINR, formatINR } from '../utils/istDate';
 import { EditableOrderTarget, OrderRateApprovalModal } from './OrderRateApprovalModal';
 
 interface AccountingViewProps {
@@ -77,6 +77,8 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
     taxMode: TaxMode;
     accountId: string;
     orderId: string | null;
+    orderRef?: string | null;
+    bookedByName?: string | null;
     convertFromEstimateId: string | null;
     docDate: string;
     dueDate: string;
@@ -133,6 +135,11 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
     (activeRole === 'superadmin' ||
       activeRole === 'accountant' ||
       activeRole === 'marketing_coordinator');
+  const canManageInvoices =
+    activeRole === 'owner' ||
+    activeRole === 'superadmin' ||
+    activeRole === 'accountant' ||
+    activeRole === 'marketing_coordinator';
 
   const fetchOverview = useCallback(async () => {
     const token = getToken();
@@ -165,16 +172,25 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
     return res;
   };
 
+  const buildOrderRefFromDate = (orderDate: string, orderId: string) => {
+    const clean = orderDate.replace(/[^0-9]/g, '');
+    const ddmmyy = clean.length >= 8 ? `${clean.slice(6, 8)}${clean.slice(4, 6)}` : 'ORD';
+    return `REF-${ddmmyy}-${orderId.replace(/[^a-zA-Z0-9]/g, '').slice(-4).toUpperCase() || '0001'}`;
+  };
+
   const openOrderToDocument = (ord: BillableOrderSummary, docType: DocType) => {
     const settings = overview?.settings;
-    const taxMode: TaxMode = docType === 'TAX_INVOICE' ? 'CGST_SGST' : 'NONE';
+    // Default ALL bills to Non-GST (Exclusive of GST); authorised roles can toggle GST ON in modal
+    const taxMode: TaxMode = 'NONE';
     const defHsn = settings?.defaultHsn || '33074100';
-    const defGst = taxMode === 'NONE' ? 0 : settings?.defaultGstPct ?? 5;
+    const defGst = 0;
     setDraftModal({
       docType,
       taxMode,
       accountId: ord.accountId,
       orderId: ord.orderId,
+      orderRef: buildOrderRefFromDate(ord.orderDate, ord.orderId),
+      bookedByName: ord.repName,
       convertFromEstimateId: null,
       docDate: overview?.dateIST || bootstrapData.dateIST,
       dueDate: '',
@@ -197,9 +213,10 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
 
   const openCustomDocument = (docType: DocType) => {
     const settings = overview?.settings;
-    const taxMode: TaxMode = docType === 'TAX_INVOICE' ? 'CGST_SGST' : 'NONE';
+    const taxMode: TaxMode = 'NONE';
     const firstAcc = overview?.partyLedgers[0] || bootstrapData.accounts[0];
     const firstProd = bootstrapData.products[0];
+    const nowTag = String(Date.now()).slice(-4);
     setDraftModal({
       docType,
       taxMode,
@@ -210,6 +227,8 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
           ? firstAcc.id
           : '',
       orderId: null,
+      orderRef: `DIR-${nowTag}`,
+      bookedByName: bootstrapData.currentUser.fullName,
       convertFromEstimateId: null,
       docDate: overview?.dateIST || bootstrapData.dateIST,
       dueDate: '',
@@ -226,7 +245,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
           unitLabel: 'Outer',
           rate: Number(firstProd?.mrp || 0),
           schemeApplied: firstProd?.schemeLabel || 'Standard',
-          gstPct: taxMode === 'NONE' ? 0 : settings?.defaultGstPct ?? 5,
+          gstPct: 0,
         },
       ],
     });
@@ -234,12 +253,15 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
 
   const openConvertEstimate = (est: InvoiceRecord) => {
     const settings = overview?.settings;
-    const defGst = settings?.defaultGstPct ?? 5;
+    const taxMode: TaxMode = est.taxMode && est.taxMode !== 'NONE' ? est.taxMode : 'NONE';
+    const defGst = taxMode === 'NONE' ? 0 : settings?.defaultGstPct ?? 5;
     setDraftModal({
       docType: 'TAX_INVOICE',
-      taxMode: 'CGST_SGST',
+      taxMode,
       accountId: est.accountId,
       orderId: est.orderId,
+      orderRef: est.orderRef || null,
+      bookedByName: est.bookedByName || null,
       convertFromEstimateId: est.id,
       docDate: overview?.dateIST || bootstrapData.dateIST,
       dueDate: '',
@@ -255,7 +277,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
         unitLabel: it.unitLabel || 'Outer',
         rate: it.rate,
         schemeApplied: it.schemeApplied,
-        gstPct: it.gstPct > 0 ? it.gstPct : defGst,
+        gstPct: taxMode === 'NONE' ? 0 : it.gstPct > 0 ? it.gstPct : defGst,
       })),
     });
   };
@@ -399,6 +421,38 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
       return true;
     });
   }, [partyLedgers, overdueOnly, ledgerSearch]);
+
+  const todayInvoices = useMemo(
+    () =>
+      invoices.filter(
+        (inv) =>
+          inv.docDate === todayDateStr &&
+          inv.docType === 'TAX_INVOICE' &&
+          inv.status !== 'Cancelled'
+      ),
+    [invoices, todayDateStr]
+  );
+
+  const todayInvoicesGrandTotal = useMemo(
+    () => todayInvoices.reduce((s, inv) => s + Number(inv.grandTotal || 0), 0),
+    [todayInvoices]
+  );
+
+  const todayBillableOrders = useMemo(
+    () => billableOrders.filter((o) => o.orderDate === todayDateStr),
+    [billableOrders, todayDateStr]
+  );
+
+  const todayApprovedUnbilledCount = useMemo(
+    () =>
+      todayBillableOrders.filter((o) => o.approvalStatus === 'Approved' && !o.hasTaxInvoice).length,
+    [todayBillableOrders]
+  );
+
+  const todayPendingApprovalBillableCount = useMemo(
+    () => todayBillableOrders.filter((o) => o.approvalStatus !== 'Approved').length,
+    [todayBillableOrders]
+  );
 
   const exportGstRegisterXlsx = async () => {
     if (exportingExcel) return;
@@ -799,15 +853,127 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
             </section>
           )}
 
-          {canEditAccounting && (
+          {/* Total Invoices Today Summary */}
+          <section className="bg-gradient-to-br from-emerald-50/90 via-white to-amber-50/70 border border-emerald-200 rounded-2xl p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="font-display text-sm sm:text-base font-bold text-zinc-900 flex items-center gap-2">
+                  <FileText className="w-4 h-4 text-emerald-700" />
+                  Total Invoices Today ({todayDateStr})
+                </h3>
+                <p className="text-xs text-zinc-600 mt-0.5">
+                  Reflects final Sales Manager-approved order amounts. Bills default to{' '}
+                  <span className="font-semibold text-zinc-900">Non-GST (Exclusive of GST)</span>
+                  ; authorised roles can toggle 5% GST when required.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="rounded-xl border border-emerald-200 bg-white px-3.5 py-2 text-right">
+                  <p className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold">
+                    Today&apos;s Bills ({todayInvoices.length})
+                  </p>
+                  <p className="font-mono-num text-base font-bold text-emerald-800">
+                    {formatINR(todayInvoicesGrandTotal)}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-zinc-200 bg-white px-3.5 py-2 text-right">
+                  <p className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold">
+                    Approved Ready to Bill
+                  </p>
+                  <p className="font-mono-num text-base font-bold text-zinc-900">
+                    {todayApprovedUnbilledCount}
+                  </p>
+                </div>
+                {todayPendingApprovalBillableCount > 0 && (
+                  <div className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-right">
+                    <p className="text-[10px] uppercase tracking-wider text-amber-800 font-semibold">
+                      Locked (Pending Approval)
+                    </p>
+                    <p className="font-mono-num text-base font-bold text-amber-900">
+                      {todayPendingApprovalBillableCount}
+                    </p>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {todayInvoices.length > 0 ? (
+              <div className="overflow-x-auto bg-white rounded-xl border border-emerald-200/70 px-3">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-zinc-200 text-zinc-500">
+                      <th className="py-2 pr-3 font-medium">Bill No &amp; Ref</th>
+                      <th className="py-2 pr-3 font-medium">Party &amp; Booked By</th>
+                      <th className="py-2 pr-3 font-medium">Tax</th>
+                      <th className="py-2 pr-3 font-medium text-right">Approved Bill Total</th>
+                      <th className="py-2 font-medium text-right">Print PDF</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-100">
+                    {todayInvoices.map((inv) => (
+                      <tr key={inv.id} className="hover:bg-zinc-50/70">
+                        <td className="py-2.5 pr-3">
+                          <span className="font-mono-num font-bold text-zinc-900">
+                            {inv.docNumber}
+                          </span>
+                          {inv.orderRef && (
+                            <span className="block text-[10px] font-mono-num text-zinc-500">
+                              Ref: {inv.orderRef}
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2.5 pr-3">
+                          <span className="font-semibold text-zinc-900">{inv.partyName}</span>
+                          <span className="block text-[11px] text-zinc-500">
+                            {inv.partyZone}
+                            {inv.bookedByName ? ` · Booked by ${inv.bookedByName}` : ''}
+                          </span>
+                        </td>
+                        <td className="py-2.5 pr-3">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                              inv.taxMode === 'NONE'
+                                ? 'bg-zinc-100 text-zinc-700'
+                                : 'bg-amber-100 text-amber-900'
+                            }`}
+                          >
+                            {inv.taxMode === 'NONE' ? 'Ex-GST (Non-GST)' : '5% GST Included'}
+                          </span>
+                        </td>
+                        <td className="py-2.5 pr-3 text-right font-mono-num font-bold text-zinc-900">
+                          {formatINR(inv.grandTotal)}
+                        </td>
+                        <td className="py-2.5 text-right">
+                          <button
+                            type="button"
+                            onClick={() => setPrintDoc(inv)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-[11px] font-semibold cursor-pointer"
+                          >
+                            <Printer className="w-3 h-3" />
+                            Print / PDF
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <p className="text-xs text-zinc-500 bg-white/80 border border-emerald-100 rounded-xl px-4 py-3">
+                No bills generated yet for {todayDateStr}. Approved orders below can be converted to Non-GST or GST invoices in one click.
+              </p>
+            )}
+          </section>
+
+          {canManageInvoices && (
             <section className="bg-white border border-zinc-200 rounded-2xl p-5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h3 className="font-display text-sm font-semibold text-zinc-900">
-                    1-Click Convert Booked Orders or Create Custom Document
+                    1-Click Generate Bills from Sales Manager-Approved Orders
                   </h3>
                   <p className="text-xs text-zinc-500">
-                    Pick a booked CRM order below to generate an Estimate, Tax Invoice, or Delivery Challan without re-typing items.
+                    Unapproved orders stay locked until Sales Manager approves rates. Generated bills default to Non-GST (Exclusive of GST).
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -825,7 +991,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                     className="px-3 py-1.5 rounded-xl bg-amber-800 hover:bg-amber-900 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    New Tax Invoice
+                    New Bill / Invoice
                   </button>
                 </div>
               </div>
@@ -837,94 +1003,112 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                       <tr className="border-b border-zinc-200 text-zinc-500">
                         <th className="py-2 pr-3 font-medium">Order Date</th>
                         <th className="py-2 pr-3 font-medium">Party &amp; Zone</th>
-                        <th className="py-2 pr-3 font-medium">Rep · Status</th>
+                        <th className="py-2 pr-3 font-medium">Rep · Approval</th>
                         <th className="py-2 pr-3 font-medium text-right">Order Value</th>
-                        <th className="py-2 font-medium text-right">Convert To</th>
+                        <th className="py-2 font-medium text-right">Generate / Convert</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-zinc-100">
                       {billableOrders
                         .filter((o) => !o.hasTaxInvoice)
-                        .slice(0, 12)
-                        .map((o) => (
-                          <tr key={o.orderId} className="hover:bg-zinc-50/70">
-                            <td className="py-2.5 pr-3 font-mono-num text-zinc-600">{o.orderDate}</td>
-                            <td className="py-2.5 pr-3">
-                              <span className="font-semibold text-zinc-900">{o.accountName}</span>{' '}
-                              <span className="text-zinc-500 capitalize">({o.accountZone} · {o.accountType})</span>
-                            </td>
-                            <td className="py-2.5 pr-3 text-zinc-600">
-                              {o.repName} · <strong>{o.dispatchStatus}</strong>
-                              {o.approvalStatus === 'Pending Approval' && (
-                                <span className="ml-1.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-semibold">
-                                  Pending Rate
-                                </span>
-                              )}
-                            </td>
-                            <td className="py-2.5 pr-3 text-right font-mono-num font-semibold text-zinc-900">
-                              {formatINR(o.totalAmount)}
-                            </td>
-                            <td className="py-2.5 text-right whitespace-nowrap">
-                              <div className="inline-flex gap-1.5">
-                                {canEditOrderRates &&
-                                  (o.dispatchStatus === 'Pending' ||
-                                    o.dispatchStatus === 'Dispatched') && (
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setEditingOrderTarget({
-                                          orderId: o.orderId,
-                                          orderDate: o.orderDate,
-                                          accountName: o.accountName,
-                                          accountZone: o.accountZone,
-                                          accountType: o.accountType,
-                                          repName: o.repName,
-                                          dispatchStatus: o.dispatchStatus,
-                                          approvalStatus: o.approvalStatus,
-                                          remarks: o.remarks || '',
-                                          originalTotalAmount: o.originalTotalAmount ?? o.totalAmount,
-                                          currentTotalAmount: o.totalAmount,
-                                          rateChangeReason: o.rateChangeReason || '',
-                                          items: o.items.map((it) => ({
-                                            productId: it.productId,
-                                            productName: it.productName,
-                                            fragrance: it.fragrance,
-                                            qtyOuters: it.qtyOuters,
-                                            appliedRate: Number(it.appliedRate),
-                                            schemeApplied: it.schemeApplied,
-                                          })),
-                                        })
-                                      }
-                                      className="px-2.5 py-1 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 font-semibold cursor-pointer"
-                                    >
-                                      Rates
-                                    </button>
+                        .slice(0, 20)
+                        .map((o) => {
+                          const isApproved = o.approvalStatus === 'Approved';
+                          return (
+                            <tr key={o.orderId} className="hover:bg-zinc-50/70">
+                              <td className="py-2.5 pr-3 font-mono-num text-zinc-600">{o.orderDate}</td>
+                              <td className="py-2.5 pr-3">
+                                <span className="font-semibold text-zinc-900">{o.accountName}</span>{' '}
+                                <span className="text-zinc-500 capitalize">({o.accountZone} · {o.accountType})</span>
+                              </td>
+                              <td className="py-2.5 pr-3 text-zinc-600">
+                                <span>{o.repName} · <strong>{o.dispatchStatus}</strong></span>
+                                {isApproved ? (
+                                  <span className="ml-1.5 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-semibold">
+                                    <CheckCircle2 className="w-3 h-3" />
+                                    Approved
+                                  </span>
+                                ) : (
+                                  <span className="ml-1.5 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-semibold">
+                                    <Lock className="w-3 h-3" />
+                                    Approval Pending
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-2.5 pr-3 text-right font-mono-num font-semibold text-zinc-900">
+                                {formatINR(o.totalAmount)}
+                              </td>
+                              <td className="py-2.5 text-right whitespace-nowrap">
+                                <div className="inline-flex gap-1.5">
+                                  {canEditOrderRates &&
+                                    (o.dispatchStatus === 'Pending' ||
+                                      o.dispatchStatus === 'Dispatched') && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setEditingOrderTarget({
+                                            orderId: o.orderId,
+                                            orderDate: o.orderDate,
+                                            accountName: o.accountName,
+                                            accountZone: o.accountZone,
+                                            accountType: o.accountType,
+                                            repName: o.repName,
+                                            dispatchStatus: o.dispatchStatus,
+                                            approvalStatus: o.approvalStatus,
+                                            remarks: o.remarks || '',
+                                            originalTotalAmount: o.originalTotalAmount ?? o.totalAmount,
+                                            currentTotalAmount: o.totalAmount,
+                                            rateChangeReason: o.rateChangeReason || '',
+                                            items: o.items.map((it) => ({
+                                              productId: it.productId,
+                                              productName: it.productName,
+                                              fragrance: it.fragrance,
+                                              qtyOuters: it.qtyOuters,
+                                              appliedRate: Number(it.appliedRate),
+                                              schemeApplied: it.schemeApplied,
+                                            })),
+                                          })
+                                        }
+                                        className="px-2.5 py-1 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 font-semibold cursor-pointer"
+                                      >
+                                        Rates
+                                      </button>
+                                    )}
+                                  {isApproved ? (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => openOrderToDocument(o, 'ESTIMATE')}
+                                        className="px-2 py-1 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-[11px] font-semibold text-zinc-700 cursor-pointer"
+                                      >
+                                        Estimate
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => openOrderToDocument(o, 'CHALLAN')}
+                                        className="px-2 py-1 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-[11px] font-semibold text-zinc-700 cursor-pointer"
+                                      >
+                                        Challan
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => openOrderToDocument(o, 'TAX_INVOICE')}
+                                        className="px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-[11px] font-semibold text-white cursor-pointer"
+                                      >
+                                        Generate Bill
+                                      </button>
+                                    </>
+                                  ) : (
+                                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-100 text-zinc-500 text-[11px] font-medium">
+                                      <Lock className="w-3 h-3" />
+                                      Wait SM Approval
+                                    </span>
                                   )}
-                                <button
-                                  type="button"
-                                  onClick={() => openOrderToDocument(o, 'ESTIMATE')}
-                                  className="px-2 py-1 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-[11px] font-semibold text-zinc-700 cursor-pointer"
-                                >
-                                  Estimate
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => openOrderToDocument(o, 'CHALLAN')}
-                                  className="px-2 py-1 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-[11px] font-semibold text-zinc-700 cursor-pointer"
-                                >
-                                  Challan
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => openOrderToDocument(o, 'TAX_INVOICE')}
-                                  className="px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-[11px] font-semibold text-white cursor-pointer"
-                                >
-                                  Tax Invoice
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        ))}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
                     </tbody>
                   </table>
                 </div>
@@ -1040,7 +1224,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                             >
                               <Copy className="w-3.5 h-3.5" />
                             </button>
-                            {canEditAccounting &&
+                            {canManageInvoices &&
                               inv.docType === 'ESTIMATE' &&
                               inv.status === 'Issued' && (
                                 <button
@@ -1051,7 +1235,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                                   Make Invoice
                                 </button>
                               )}
-                            {canEditAccounting && inv.status === 'Issued' && (
+                            {canManageInvoices && inv.status === 'Issued' && (
                               <button
                                 type="button"
                                 onClick={async () => {
@@ -1615,11 +1799,23 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
             className="w-full max-w-3xl bg-white rounded-2xl border border-zinc-200 p-5 sm:p-6 space-y-4 shadow-xl my-8"
           >
             <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <FileText className="w-5 h-5 text-amber-800" />
                 <h3 className="font-display text-base font-bold text-zinc-900">
-                  Create {DOC_TYPE_LABELS[draftModal.docType]}
+                  {draftModal.docType === 'TAX_INVOICE' && draftModal.taxMode === 'NONE'
+                    ? 'Create Invoice (Non-GST / Excl. GST)'
+                    : `Create ${DOC_TYPE_LABELS[draftModal.docType]}`}
                 </h3>
+                {draftModal.orderRef && (
+                  <span className="px-2 py-0.5 rounded bg-zinc-100 text-zinc-700 font-mono-num text-[11px] font-semibold">
+                    {draftModal.orderRef}
+                  </span>
+                )}
+                {draftModal.bookedByName && (
+                  <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 text-[11px] font-medium">
+                    Booked by {draftModal.bookedByName}
+                  </span>
+                )}
               </div>
               <button
                 type="button"
@@ -1637,29 +1833,28 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                   value={draftModal.docType}
                   onChange={(e) => {
                     const nextType = e.target.value as DocType;
-                    const nextTaxMode: TaxMode =
-                      nextType === 'TAX_INVOICE' ? 'CGST_SGST' : 'NONE';
-                    const defGst = overview?.settings.defaultGstPct ?? 5;
                     setDraftModal({
                       ...draftModal,
                       docType: nextType,
-                      taxMode: nextTaxMode,
+                      taxMode: 'NONE',
                       items: draftModal.items.map((it) => ({
                         ...it,
-                        gstPct: nextTaxMode === 'NONE' ? 0 : it.gstPct || defGst,
+                        gstPct: 0,
                       })),
                     });
                   }}
                   className="w-full min-h-[38px] border border-zinc-200 rounded-lg px-2.5 bg-zinc-50"
                 >
-                  <option value="TAX_INVOICE">Tax Invoice (GST)</option>
+                  <option value="TAX_INVOICE">Bill / Invoice (Default Ex-GST)</option>
                   <option value="ESTIMATE">Estimate / Quotation</option>
                   <option value="CHALLAN">Delivery Challan</option>
                 </select>
               </div>
 
               <div>
-                <label className="block text-[11px] text-zinc-600 mb-1">Tax Mode</label>
+                <label className="block text-[11px] text-zinc-600 mb-1">
+                  GST Toggle (Default: Exclusive)
+                </label>
                 <select
                   value={draftModal.taxMode}
                   onChange={(e) => {
@@ -1674,11 +1869,11 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                       })),
                     });
                   }}
-                  className="w-full min-h-[38px] border border-zinc-200 rounded-lg px-2.5 bg-zinc-50"
+                  className="w-full min-h-[38px] border border-zinc-200 rounded-lg px-2.5 bg-zinc-50 font-medium"
                 >
-                  <option value="CGST_SGST">CGST + SGST (Intra-State)</option>
-                  <option value="IGST">IGST (Inter-State)</option>
-                  <option value="NONE">Non-GST / Zero Tax</option>
+                  <option value="NONE">Exclusive of GST (Non-GST Default)</option>
+                  <option value="CGST_SGST">Include 5% GST (CGST + SGST)</option>
+                  <option value="IGST">Include 5% IGST (Inter-State)</option>
                 </select>
               </div>
 
@@ -2152,7 +2347,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
         </div>
       )}
 
-      {/* PRINTABLE A4 DOCUMENT MODAL */}
+      {/* PRINTABLE A4 ENTERPRISE FMCG DOCUMENT MODAL */}
       {printDoc && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 overflow-y-auto print:static print:bg-white print:p-0"
@@ -2160,17 +2355,18 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-2xl bg-white rounded-2xl p-6 sm:p-8 space-y-5 shadow-2xl print:shadow-none print:rounded-none print:max-w-none print:p-2"
+            className="w-full max-w-3xl bg-white rounded-2xl p-6 sm:p-8 space-y-4 shadow-2xl border border-zinc-200 print:border-0 print:shadow-none print:rounded-none print:max-w-none print:p-2"
           >
+            {/* Action Toolbar (hidden when printing) */}
             <div className="flex items-center justify-between gap-2 border-b border-zinc-200 pb-3 print:hidden">
               <span className="text-xs font-semibold text-zinc-500">
-                Print Preview · Use browser &ldquo;Save as PDF&rdquo; or Thermal/A4 Printer
+                Print Preview · Choose &ldquo;Save as PDF&rdquo; or A4 Printer
               </span>
               <div className="flex gap-2">
                 <button
                   type="button"
                   onClick={() => window.print()}
-                  className="px-3.5 py-1.5 rounded-lg bg-amber-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  className="px-3.5 py-1.5 rounded-lg bg-amber-800 hover:bg-amber-900 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <Printer className="w-3.5 h-3.5" />
                   Print / Save PDF
@@ -2185,75 +2381,138 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
               </div>
             </div>
 
-            <div className="flex flex-wrap justify-between gap-4 border-b border-zinc-300 pb-4 text-xs">
-              <div>
-                <h2 className="text-lg font-bold text-zinc-900">
-                  {overview?.settings.companyName || 'AI Enterprises — Bliss Premium Agarbatti'}
-                </h2>
-                {overview?.settings.address && (
-                  <p className="text-zinc-600 mt-0.5 max-w-md">{overview.settings.address}</p>
-                )}
-                <p className="text-zinc-600 mt-0.5">
-                  {overview?.settings.gstin ? `GSTIN: ${overview.settings.gstin} · ` : ''}
-                  {overview?.settings.phone ? `Phone: ${overview.settings.phone}` : ''}
-                </p>
+            {/* Enterprise Brand Header */}
+            <div className="flex flex-wrap justify-between items-start gap-4 border-b-2 border-zinc-800 pb-4 text-xs">
+              <div className="flex items-start gap-3">
+                <img
+                  src="/pwa-192x192.png"
+                  alt="A I Enterprises"
+                  className="w-16 h-16 object-contain rounded-xl border border-zinc-200 bg-white p-1 shrink-0"
+                />
+                <div className="space-y-0.5">
+                  <h2 className="text-lg font-extrabold tracking-tight text-zinc-900">
+                    {overview?.settings.companyName || 'A I Enterprises'}
+                  </h2>
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-amber-800">
+                    Bliss Premium Agarbatti
+                  </p>
+                  <p className="text-zinc-600 max-w-md">
+                    {overview?.settings.address ||
+                      'Chhatrapati Sambhajinagar, Maharashtra (GST State Code: 27)'}
+                  </p>
+                  <p className="text-zinc-600">
+                    Web: aiienterprises.in · Email: sales@blisspremiumagarbatti.com
+                    {overview?.settings.phone ? ` · Ph: ${overview.settings.phone}` : ''}
+                  </p>
+                  <p className="text-zinc-700 font-medium">
+                    HSN Classification: {overview?.settings.defaultHsn || '33074100'}
+                    {overview?.settings.gstin ? ` · GSTIN: ${overview.settings.gstin}` : ''}
+                  </p>
+                </div>
               </div>
-              <div className="text-right">
-                <span className="inline-block px-2.5 py-1 rounded bg-zinc-900 text-white font-bold uppercase tracking-wide text-[11px]">
-                  {DOC_TYPE_LABELS[printDoc.docType]}
+
+              <div className="text-right space-y-1">
+                <span
+                  className={`inline-block px-3 py-1 rounded font-bold uppercase tracking-wider text-[11px] ${
+                    printDoc.taxMode === 'NONE'
+                      ? 'bg-zinc-900 text-white'
+                      : 'bg-amber-800 text-white'
+                  }`}
+                >
+                  {printDoc.docType === 'TAX_INVOICE'
+                    ? printDoc.taxMode === 'NONE'
+                      ? 'BILL OF SUPPLY (NON-GST)'
+                      : 'TAX INVOICE (GST)'
+                    : DOC_TYPE_LABELS[printDoc.docType]}
                 </span>
-                <p className="font-mono-num font-bold text-base text-zinc-900 mt-1">
+                <p className="font-mono-num font-bold text-base text-zinc-900 pt-0.5">
                   {printDoc.docNumber}
                 </p>
-                <p className="text-zinc-600">Date: {printDoc.docDate}</p>
-                {printDoc.dueDate && <p className="text-zinc-500">Due: {printDoc.dueDate}</p>}
+                <p className="text-zinc-700 font-mono-num">
+                  <strong>Order Ref:</strong> {printDoc.orderRef || 'DIRECT'}
+                </p>
+                <p className="text-zinc-600 font-mono-num">
+                  Date: {printDoc.docDate}
+                  {printDoc.dueDate ? ` · Due: ${printDoc.dueDate}` : ''}
+                </p>
               </div>
             </div>
 
-            <div className="text-xs bg-zinc-50 p-3 rounded-xl border border-zinc-200">
-              <p className="text-[11px] uppercase tracking-wide text-zinc-500 font-semibold">
-                Bill To / Consignee
-              </p>
-              <p className="font-bold text-sm text-zinc-900 mt-0.5">{printDoc.partyName}</p>
-              {printDoc.partyAddress && <p className="text-zinc-700">{printDoc.partyAddress}</p>}
-              <p className="text-zinc-600">
-                Zone: {printDoc.partyZone} · Ph: {printDoc.partyPhone}
-                {printDoc.partyGstin ? ` · GSTIN: ${printDoc.partyGstin}` : ''}
-              </p>
+            {/* Bill To + Dispatch / Booking Strip */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs bg-zinc-50 p-3.5 rounded-xl border border-zinc-200">
+              <div className="sm:col-span-2 space-y-0.5">
+                <p className="text-[10px] uppercase tracking-wider text-zinc-500 font-bold">
+                  Bill To / Consignee
+                </p>
+                <p className="font-bold text-sm text-zinc-900">{printDoc.partyName}</p>
+                {printDoc.partyAddress && <p className="text-zinc-700">{printDoc.partyAddress}</p>}
+                <p className="text-zinc-600">
+                  Zone: {printDoc.partyZone} · Ph: {printDoc.partyPhone}
+                  {printDoc.partyGstin ? ` · GSTIN: ${printDoc.partyGstin}` : ''}
+                </p>
+              </div>
+              <div className="space-y-0.5 sm:border-l sm:border-zinc-200 sm:pl-3">
+                <p className="text-[10px] uppercase tracking-wider text-zinc-500 font-bold">
+                  Order Metadata
+                </p>
+                <p className="text-zinc-800">
+                  <strong>Booked By:</strong> {printDoc.bookedByName || 'Office / Direct'}
+                </p>
+                <p className="text-zinc-600">
+                  <strong>Place of Supply:</strong> Maharashtra (27)
+                </p>
+                <p className="text-zinc-600">
+                  <strong>Tax Regime:</strong>{' '}
+                  {printDoc.taxMode === 'NONE'
+                    ? 'Exclusive of GST (Non-GST)'
+                    : printDoc.taxMode === 'IGST'
+                    ? 'IGST (5%)'
+                    : 'CGST + SGST (2.5% + 2.5%)'}
+                </p>
+              </div>
             </div>
 
-            <table className="w-full text-left border-collapse text-xs">
+            {/* Items Table */}
+            <table className="w-full text-left border-collapse text-xs border border-zinc-300">
               <thead>
-                <tr className="border-y border-zinc-300 bg-zinc-100 text-zinc-700">
-                  <th className="py-2 px-2">#</th>
-                  <th className="py-2 px-2">Product Description</th>
-                  <th className="py-2 px-2">HSN</th>
-                  <th className="py-2 px-2 text-right">Qty</th>
-                  <th className="py-2 px-2 text-right">Rate</th>
-                  {printDoc.taxMode !== 'NONE' && <th className="py-2 px-2 text-right">GST%</th>}
-                  <th className="py-2 px-2 text-right">Amount</th>
+                <tr className="border-b border-zinc-300 bg-zinc-100 text-zinc-800">
+                  <th className="py-2 px-2.5 border-r border-zinc-200">#</th>
+                  <th className="py-2 px-2.5 border-r border-zinc-200">Product Description</th>
+                  <th className="py-2 px-2.5 border-r border-zinc-200">HSN</th>
+                  <th className="py-2 px-2.5 border-r border-zinc-200 text-right">Qty</th>
+                  <th className="py-2 px-2.5 border-r border-zinc-200 text-right">Rate</th>
+                  {printDoc.taxMode !== 'NONE' && (
+                    <th className="py-2 px-2.5 border-r border-zinc-200 text-right">GST%</th>
+                  )}
+                  <th className="py-2 px-2.5 text-right">Amount</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-200">
                 {printDoc.items.map((it, i) => (
                   <tr key={it.id}>
-                    <td className="py-2 px-2 font-mono-num">{i + 1}</td>
-                    <td className="py-2 px-2">
+                    <td className="py-2 px-2.5 border-r border-zinc-200 font-mono-num">{i + 1}</td>
+                    <td className="py-2 px-2.5 border-r border-zinc-200">
                       <span className="font-semibold text-zinc-900">{it.itemName}</span>
                       <span className="block text-[11px] text-zinc-500">
                         {it.fragrance}
                         {it.schemeApplied ? ` · ${it.schemeApplied}` : ''}
                       </span>
                     </td>
-                    <td className="py-2 px-2 font-mono-num text-zinc-600">{it.hsnCode}</td>
-                    <td className="py-2 px-2 text-right font-mono-num">
-                      {it.qty} {it.unitLabel}
+                    <td className="py-2 px-2.5 border-r border-zinc-200 font-mono-num text-zinc-600">
+                      {it.hsnCode || '33074100'}
                     </td>
-                    <td className="py-2 px-2 text-right font-mono-num">{formatINR(it.rate)}</td>
+                    <td className="py-2 px-2.5 border-r border-zinc-200 text-right font-mono-num">
+                      {it.qty} {it.unitLabel || 'Outer'}
+                    </td>
+                    <td className="py-2 px-2.5 border-r border-zinc-200 text-right font-mono-num">
+                      {formatINR(it.rate)}
+                    </td>
                     {printDoc.taxMode !== 'NONE' && (
-                      <td className="py-2 px-2 text-right font-mono-num">{it.gstPct}%</td>
+                      <td className="py-2 px-2.5 border-r border-zinc-200 text-right font-mono-num">
+                        {it.gstPct}%
+                      </td>
                     )}
-                    <td className="py-2 px-2 text-right font-mono-num font-semibold">
+                    <td className="py-2 px-2.5 text-right font-mono-num font-semibold">
                       {formatINR(it.lineTotal)}
                     </td>
                   </tr>
@@ -2261,25 +2520,62 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
               </tbody>
             </table>
 
-            <div className="flex flex-wrap justify-between gap-4 pt-3 border-t border-zinc-300 text-xs">
-              <div className="space-y-0.5 text-zinc-600 max-w-xs">
-                {overview?.settings.bankName && (
-                  <p>
-                    <strong>Bank:</strong> {overview.settings.bankName} · A/C:{' '}
-                    {overview.settings.accountNumber} · IFSC: {overview.settings.ifscCode}
-                  </p>
-                )}
-                {overview?.settings.upiId && (
-                  <p>
-                    <strong>UPI:</strong> {overview.settings.upiId}
-                  </p>
-                )}
-                {printDoc.notes && (
-                  <p>
-                    <strong>Notes:</strong> {printDoc.notes}
-                  </p>
-                )}
+            {/* Total Summary Bar: Outers Count + Amount in Words */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 rounded-xl border border-zinc-300 bg-zinc-50 px-3.5 py-2.5 text-xs">
+              <div>
+                <span className="text-[10px] uppercase tracking-wider text-zinc-500 font-bold block">
+                  Total Outers / Boxes
+                </span>
+                <span className="font-mono-num text-sm font-extrabold text-zinc-900">
+                  {printDoc.items.reduce((sum, it) => sum + Number(it.qty || 0), 0)} Outers
+                </span>
               </div>
+              <div className="sm:col-span-2 sm:text-right">
+                <span className="text-[10px] uppercase tracking-wider text-zinc-500 font-bold block">
+                  Grand Total (In Words)
+                </span>
+                <span className="font-semibold text-zinc-900">
+                  {amountInWordsINR(printDoc.grandTotal)}
+                </span>
+              </div>
+            </div>
+
+            {/* Footer Grid: UPI QR + Bank Details + Tax Totals */}
+            <div className="flex flex-wrap justify-between gap-4 pt-2 text-xs">
+              <div className="flex items-start gap-3 max-w-md">
+                <div className="border border-zinc-300 rounded-xl p-1.5 bg-white text-center shrink-0">
+                  <img
+                    src="/upi-qr.jpg"
+                    alt="A I Enterprises UPI Payment QR"
+                    className="w-24 h-24 object-contain"
+                  />
+                  <span className="block text-[9px] font-bold uppercase tracking-wider text-zinc-600 mt-1">
+                    Scan &amp; Pay UPI
+                  </span>
+                </div>
+                <div className="space-y-0.5 text-zinc-600">
+                  {overview?.settings.bankName && (
+                    <p>
+                      <strong>Bank:</strong> {overview.settings.bankName} · A/C:{' '}
+                      {overview.settings.accountNumber} · IFSC: {overview.settings.ifscCode}
+                    </p>
+                  )}
+                  {overview?.settings.upiId && (
+                    <p>
+                      <strong>UPI ID:</strong> {overview.settings.upiId}
+                    </p>
+                  )}
+                  {printDoc.notes && (
+                    <p>
+                      <strong>Notes:</strong> {printDoc.notes}
+                    </p>
+                  )}
+                  <p className="text-[10px] text-zinc-500 pt-1">
+                    Terms: Goods once sold will not be taken back. Subject to Chhatrapati Sambhajinagar jurisdiction.
+                  </p>
+                </div>
+              </div>
+
               <div className="w-56 space-y-1 text-right font-mono-num">
                 <div className="flex justify-between">
                   <span className="text-zinc-500">Subtotal:</span>
@@ -2297,19 +2593,19 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                     <span>{formatINR(printDoc.freightCharge)}</span>
                   </div>
                 )}
-                {printDoc.cgstAmount > 0 && (
+                {printDoc.taxMode !== 'NONE' && printDoc.cgstAmount > 0 && (
                   <div className="flex justify-between">
                     <span className="text-zinc-500">CGST:</span>
                     <span>{formatINR(printDoc.cgstAmount)}</span>
                   </div>
                 )}
-                {printDoc.sgstAmount > 0 && (
+                {printDoc.taxMode !== 'NONE' && printDoc.sgstAmount > 0 && (
                   <div className="flex justify-between">
                     <span className="text-zinc-500">SGST:</span>
                     <span>{formatINR(printDoc.sgstAmount)}</span>
                   </div>
                 )}
-                {printDoc.igstAmount > 0 && (
+                {printDoc.taxMode !== 'NONE' && printDoc.igstAmount > 0 && (
                   <div className="flex justify-between">
                     <span className="text-zinc-500">IGST:</span>
                     <span>{formatINR(printDoc.igstAmount)}</span>
@@ -2321,10 +2617,22 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                     <span>{printDoc.roundOff}</span>
                   </div>
                 )}
-                <div className="flex justify-between pt-1 border-t border-zinc-300 text-sm font-bold text-zinc-900">
+                <div className="flex justify-between pt-1.5 border-t-2 border-zinc-800 text-sm font-extrabold text-zinc-900">
                   <span>Grand Total:</span>
                   <span>{formatINR(printDoc.grandTotal)}</span>
                 </div>
+              </div>
+            </div>
+
+            {/* Dual Signature Row */}
+            <div className="grid grid-cols-2 gap-6 pt-8 mt-4 border-t border-zinc-200 text-xs">
+              <div className="pt-8 border-t border-dashed border-zinc-400 text-zinc-600">
+                <p className="font-semibold text-zinc-800">Receiver&apos;s Signature</p>
+                <p className="text-[10px] text-zinc-500">Shop Stamp / Sign with Date</p>
+              </div>
+              <div className="pt-8 border-t border-dashed border-zinc-400 text-right text-zinc-600">
+                <p className="font-bold text-zinc-900">For A I Enterprises</p>
+                <p className="text-[10px] text-zinc-500">Authorised Signatory</p>
               </div>
             </div>
           </div>

@@ -885,6 +885,7 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
             'targetVisits' => (int)$b['target_visits'],
             'targetConversions' => (int)$b['target_conversions'],
             'targetNewShops' => (int)$b['target_new_shops'],
+            'targetRevenue' => isset($b['target_revenue']) ? (float)$b['target_revenue'] : 18450.0,
             'reportingCheckinAt' => iso_ist($b['reporting_checkin_at'] !== null ? (string)$b['reporting_checkin_at'] : null),
             'reportingLat' => $b['reporting_lat'] !== null ? (float)$b['reporting_lat'] : null,
             'reportingLng' => $b['reporting_lng'] !== null ? (float)$b['reporting_lng'] : null,
@@ -1661,9 +1662,9 @@ try {
                 $pdo->rollBack();
                 json_response(400, ['error' => 'Cancelled orders cannot be dispatched or delivered.']);
             }
-            if ($dispatchStatus === 'Delivered' && (string)($existing['approval_status'] ?? 'Approved') !== 'Approved') {
+            if (in_array($dispatchStatus, ['Dispatched', 'Delivered'], true) && (string)($existing['approval_status'] ?? 'Approved') !== 'Approved') {
                 $pdo->rollBack();
-                json_response(400, ['error' => 'Pending Approval: Sales Manager, Accountant, or Super Admin must review/approve order rates before marking Delivered or collecting cash.']);
+                json_response(400, ['error' => 'Approval Pending by Sales Manager: Order rates must be approved before Dispatch or Delivery actions.']);
             }
 
             $upd = $pdo->prepare('UPDATE orders SET dispatch_status = :status WHERE id = :id');
@@ -1955,6 +1956,9 @@ try {
         $targetNewShops = isset($body['targetNewShops']) && is_numeric($body['targetNewShops'])
             ? max(0, (int)$body['targetNewShops'])
             : 10;
+        $targetRevenue = isset($body['targetRevenue']) && is_numeric($body['targetRevenue'])
+            ? max(0.0, round((float)$body['targetRevenue'], 2))
+            : 18450.0;
         $status = ($body['status'] ?? '') === 'Pending' ? 'Pending' : 'Approved';
 
         $sel = $pdo->prepare('SELECT * FROM daily_beats WHERE beat_date = :d AND sales_rep_id = :r LIMIT 1');
@@ -1964,7 +1968,7 @@ try {
         if ($existing) {
             $upd = $pdo->prepare(
                 'UPDATE daily_beats
-                 SET zone_name = :zone, target_visits = :tv, target_conversions = :tc, target_new_shops = :tn, status = :st, assigned_by = :uid, assigned_at = NOW()
+                 SET zone_name = :zone, target_visits = :tv, target_conversions = :tc, target_new_shops = :tn, target_revenue = :trev, status = :st, assigned_by = :uid, assigned_at = NOW()
                  WHERE id = :id'
             );
             $upd->execute([
@@ -1972,6 +1976,7 @@ try {
                 ':tv' => $targetVisits,
                 ':tc' => $targetConversions,
                 ':tn' => $targetNewShops,
+                ':trev' => number_format($targetRevenue, 2, '.', ''),
                 ':st' => $status,
                 ':uid' => $user['id'],
                 ':id' => $existing['id'],
@@ -1979,8 +1984,8 @@ try {
             $beatId = (int)$existing['id'];
         } else {
             $ins = $pdo->prepare(
-                'INSERT INTO daily_beats (beat_date, sales_rep_id, zone_name, target_visits, target_conversions, target_new_shops, status, assigned_by, assigned_at)
-                 VALUES (:d, :r, :zone, :tv, :tc, :tn, :st, :uid, NOW())'
+                'INSERT INTO daily_beats (beat_date, sales_rep_id, zone_name, target_visits, target_conversions, target_new_shops, target_revenue, status, assigned_by, assigned_at)
+                 VALUES (:d, :r, :zone, :tv, :tc, :tn, :trev, :st, :uid, NOW())'
             );
             $ins->execute([
                 ':d' => $beatDate,
@@ -1989,6 +1994,7 @@ try {
                 ':tv' => $targetVisits,
                 ':tc' => $targetConversions,
                 ':tn' => $targetNewShops,
+                ':trev' => number_format($targetRevenue, 2, '.', ''),
                 ':st' => $status,
                 ':uid' => $user['id'],
             ]);

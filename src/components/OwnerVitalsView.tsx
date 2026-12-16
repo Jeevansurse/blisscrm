@@ -80,6 +80,7 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
       targetVisits: existingBeat?.targetVisits ?? 45,
       targetConversions: existingBeat?.targetConversions ?? 25,
       targetNewShops: existingBeat?.targetNewShops ?? 10,
+      targetRevenue: existingBeat?.targetRevenue ?? 18450,
       status: existingBeat?.status === 'Pending' ? 'Pending' : 'Approved',
     };
   });
@@ -159,6 +160,7 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
       targetVisits: existing?.targetVisits ?? 45,
       targetConversions: existing?.targetConversions ?? 25,
       targetNewShops: existing?.targetNewShops ?? 10,
+      targetRevenue: existing?.targetRevenue ?? 18450,
       status: existing?.status === 'Pending' ? 'Pending' : 'Approved',
     });
   };
@@ -176,6 +178,7 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
         targetVisits: existing?.targetVisits ?? 45,
         targetConversions: existing?.targetConversions ?? 25,
         targetNewShops: existing?.targetNewShops ?? 10,
+        targetRevenue: existing?.targetRevenue ?? 18450,
         status: existing?.status === 'Pending' ? 'Pending' : 'Approved',
       };
     });
@@ -223,6 +226,13 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
     data.dailyBeats.length > 0
       ? data.dailyBeats.reduce((sum, b) => sum + b.targetNewShops, 0)
       : 10;
+  const targetRevenue = useMemo(() => {
+    if (salesReps.length === 0) return 18450;
+    return salesReps.reduce((sum, rep) => {
+      const beat = data.dailyBeats.find((b) => b.salesRepId === rep.id);
+      return sum + Number(beat?.targetRevenue ?? 18450);
+    }, 0);
+  }, [salesReps, data.dailyBeats]);
 
   const repChartData = useMemo(() => {
     return salesReps.map((rep) => {
@@ -305,6 +315,7 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
         targetVisits,
         targetConversions,
         targetNewShops,
+        targetRevenue,
         repeatPct,
         totalRevenue,
         activeLeads: data.leads.filter((l) => l.stage !== 'Lost' && l.stage !== 'Converted').length,
@@ -312,6 +323,7 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
         orders: data.orders,
         accounts: data.accounts,
         users: data.users,
+        dailyBeats: data.dailyBeats,
       }),
     [
       data.dateIST,
@@ -321,6 +333,7 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
       targetVisits,
       targetConversions,
       targetNewShops,
+      targetRevenue,
       repeatPct,
       totalRevenue,
       data.leads,
@@ -328,6 +341,7 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
       data.orders,
       data.accounts,
       data.users,
+      data.dailyBeats,
     ]
   );
 
@@ -909,7 +923,7 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
                 ))}
               </select>
             </div>
-            <div className="sm:col-span-3">
+            <div className="sm:col-span-2">
               <label className="block text-[11px] font-medium text-zinc-500 mb-1">
                 Daily Beat Zone
               </label>
@@ -955,6 +969,15 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
               />
             </div>
             <div className="sm:col-span-1">
+              <label className="block text-[11px] font-medium text-zinc-500 mb-1">Target ₹</label>
+              <NumInput
+                min={0}
+                value={beatForm.targetRevenue}
+                onValueChange={(v) => setBeatForm({ ...beatForm, targetRevenue: v })}
+                className="w-full min-h-[40px] border border-zinc-200 rounded-lg px-2 text-xs font-mono-num bg-white"
+              />
+            </div>
+            <div className="sm:col-span-1">
               <button
                 type="submit"
                 disabled={savingBeat}
@@ -973,6 +996,7 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
                 <th className="py-2.5 pr-4 font-medium">Sales Rep</th>
                 <th className="py-2.5 pr-4 font-medium">Daily Beat Zone ({data.dateIST})</th>
                 <th className="py-2.5 pr-4 font-medium text-right">Targets (V / O / New)</th>
+                <th className="py-2.5 pr-4 font-medium text-right">Booking Achieved / Target</th>
                 <th className="py-2.5 pr-4 font-medium">7:45 AM Office</th>
                 <th className="py-2.5 pr-4 font-medium">9:30 AM First Outlet</th>
                 <th className="py-2.5 pr-4 font-medium">Plan Status</th>
@@ -982,6 +1006,11 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
             <tbody className="divide-y divide-zinc-100">
               {salesReps.map((rep) => {
                 const beat = data.dailyBeats.find((b) => b.salesRepId === rep.id);
+                const repTargetRev = Number(beat?.targetRevenue ?? 18450);
+                const repAchievedRev = bookedOrders
+                  .filter((o) => o.salesRepId === rep.id)
+                  .reduce((s, o) => s + Number(o.totalAmount || 0), 0);
+                const repPct = repTargetRev > 0 ? Math.round((repAchievedRev / repTargetRev) * 100) : 0;
                 return (
                   <tr key={rep.id} className="hover:bg-zinc-50/70">
                     <td className="py-3 pr-4 font-semibold text-zinc-900">{rep.fullName}</td>
@@ -996,6 +1025,21 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
                     </td>
                     <td className="py-3 pr-4 text-right font-mono-num text-zinc-700">
                       {beat ? `${beat.targetVisits} / ${beat.targetConversions} / ${beat.targetNewShops}` : '45 / 25 / 10'}
+                    </td>
+                    <td className="py-3 pr-4 text-right font-mono-num whitespace-nowrap">
+                      <span className="font-bold text-zinc-900">{formatINR(repAchievedRev)}</span>
+                      <span className="text-zinc-400"> / {formatINR(repTargetRev)}</span>{' '}
+                      <span
+                        className={`inline-block px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                          repPct >= 100
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : repPct >= 60
+                            ? 'bg-amber-100 text-amber-900'
+                            : 'bg-zinc-100 text-zinc-700'
+                        }`}
+                      >
+                        {repPct}%
+                      </span>
                     </td>
                     <td className="py-3 pr-4 font-mono-num">
                       {beat?.reportingCheckinAt ? (

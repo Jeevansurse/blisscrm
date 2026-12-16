@@ -13,6 +13,7 @@ import {
   parseCSVText,
 } from '../src/utils/crmLogic';
 import {
+  amountInWordsINR,
   buildEODWhatsAppReport,
   buildShopkeeperWhatsAppReceipt,
   formatINR,
@@ -261,13 +262,21 @@ describe('Bliss CRM Core Business Logic', () => {
       ],
     });
     expect(report).toContain('New Shops Added:* 2 / 10 Target');
-    expect(report).toContain('Kartik Pimprikar: 1 visits, 1 orders, 1 new shops');
-    expect(report).toContain('Mr. Nagori Saiffuddin: 0 visits, 0 orders, 1 new shops');
+    expect(report).toContain('Kartik Pimprikar: 1 visits, 1 orders, 1 new shops | ₹2,400 / ₹18,450 (13%)');
+    expect(report).toContain('Mr. Nagori Saiffuddin: 0 visits, 0 orders, 1 new shops | ₹0 / ₹18,450 (0%)');
+    expect(report).toContain('*Daily Booking Target:* ₹36,900 | *Achieved:* ₹2,400 (7%)');
+    expect(report).toContain('*Team / Rep Achievement %:* 7% overall (Kartik 13% · Mr. 0%)');
 
     expect(isValidNumericDraft('', true)).toBe(true);
     expect(isValidNumericDraft('125.50', true)).toBe(true);
     expect(isValidNumericDraft('12.5.1', true)).toBe(false);
     expect(isValidNumericDraft('abc', false)).toBe(false);
     expect(isValidNumericDraft('24', false)).toBe(true);
+  });
+
+  it('converts INR totals into Indian Rupees words accurately', () => {
+    expect(amountInWordsINR(0)).toBe('Rupees Zero Only');
+    expect(amountInWordsINR(18450)).toBe('Rupees Eighteen Thousand Four Hundred Fifty Only');
+    expect(amountInWordsINR(125430)).toBe('Rupees One Lakh Twenty Five Thousand Four Hundred Thirty Only');
   });
 });

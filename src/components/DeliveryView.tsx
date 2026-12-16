@@ -12,6 +12,7 @@ import {
   MapPin,
   Package,
   Phone,
+  QrCode,
   Search,
   Table2,
   Truck,
@@ -75,6 +76,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
   const [exporting, setExporting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [showUpiQr, setShowUpiQr] = useState(false);
 
   useEffect(() => {
     setSelectedDate(data.dateIST);
@@ -1064,14 +1066,23 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                           {o.dispatchStatus !== 'Cancelled' && (
                             <div>
                               <span
-                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold ${
                                   isPendingApproval
                                     ? 'bg-amber-100 text-amber-950 border border-amber-300'
-                                    : 'bg-emerald-50 text-emerald-800'
+                                    : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
                                 }`}
                               >
-                                {isPendingApproval && <Lock className="w-2.5 h-2.5" />}
-                                {isPendingApproval ? 'Pending Rate Approval' : 'Rate Approved'}
+                                {isPendingApproval ? (
+                                  <>
+                                    <Lock className="w-2.5 h-2.5" />
+                                    Approval Pending by Sales Manager
+                                  </>
+                                ) : (
+                                  <>
+                                    <CheckCircle2 className="w-3 h-3 text-emerald-700" />
+                                    Approved
+                                  </>
+                                )}
                               </span>
                             </div>
                           )}
@@ -1136,11 +1147,23 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                               {canMarkDispatched && o.dispatchStatus === 'Pending' && (
                                 <button
                                   type="button"
-                                  disabled={busyId === o.id}
+                                  disabled={busyId === o.id || isPendingApproval}
                                   onClick={() => handleStatusUpdate(o, 'Dispatched')}
-                                  className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 disabled:opacity-50 text-zinc-800 font-semibold cursor-pointer"
+                                  title={
+                                    isPendingApproval
+                                      ? 'Locked: Approval Pending by Sales Manager'
+                                      : 'Mark order Dispatched'
+                                  }
+                                  className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 disabled:bg-zinc-100 disabled:text-zinc-500 disabled:border-zinc-200 text-zinc-800 font-semibold inline-flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed"
                                 >
-                                  Dispatch
+                                  {isPendingApproval ? (
+                                    <>
+                                      <Lock className="w-3 h-3" />
+                                      Approval Pending
+                                    </>
+                                  ) : (
+                                    'Dispatch'
+                                  )}
                                 </button>
                               )}
                               {canMarkDelivered &&
@@ -1152,7 +1175,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                                     onClick={() => openDeliverPrompt(o)}
                                     title={
                                       isPendingApproval
-                                        ? 'Locked until Sales Manager / Accountant / Super Admin approves order rates'
+                                        ? 'Locked: Approval Pending by Sales Manager'
                                         : 'Mark order Delivered & record collection'
                                     }
                                     className="px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:bg-zinc-300 disabled:text-zinc-600 text-white font-semibold inline-flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed"
@@ -1160,7 +1183,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                                     {isPendingApproval ? (
                                       <>
                                         <Lock className="w-3.5 h-3.5" />
-                                        Approval Locked
+                                        Approval Pending
                                       </>
                                     ) : (
                                       <>
@@ -1226,19 +1249,42 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                         {o.accountContactPerson ? ` · ${o.accountContactPerson}` : ''}
                       </p>
                     </div>
-                    <span
-                      className={`px-2 py-0.5 rounded-md font-semibold shrink-0 ${
-                        o.dispatchStatus === 'Delivered'
-                          ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                          : o.dispatchStatus === 'Dispatched'
-                          ? 'bg-blue-50 text-blue-800 border border-blue-200'
-                          : o.dispatchStatus === 'Cancelled'
-                          ? 'bg-red-50 text-red-700 border border-red-200'
-                          : 'bg-amber-50 text-amber-900 border border-amber-200'
-                      }`}
-                    >
-                      {o.dispatchStatus}
-                    </span>
+                    <div className="flex flex-col items-end gap-1 shrink-0">
+                      <span
+                        className={`px-2 py-0.5 rounded-md font-semibold ${
+                          o.dispatchStatus === 'Delivered'
+                            ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                            : o.dispatchStatus === 'Dispatched'
+                            ? 'bg-blue-50 text-blue-800 border border-blue-200'
+                            : o.dispatchStatus === 'Cancelled'
+                            ? 'bg-red-50 text-red-700 border border-red-200'
+                            : 'bg-amber-50 text-amber-900 border border-amber-200'
+                        }`}
+                      >
+                        {o.dispatchStatus}
+                      </span>
+                      {o.dispatchStatus !== 'Cancelled' && (
+                        <span
+                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                            o.approvalStatus === 'Pending Approval'
+                              ? 'bg-amber-100 text-amber-950 border border-amber-300'
+                              : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                          }`}
+                        >
+                          {o.approvalStatus === 'Pending Approval' ? (
+                            <>
+                              <Lock className="w-2.5 h-2.5" />
+                              Approval Pending by Sales Manager
+                            </>
+                          ) : (
+                            <>
+                              <CheckCircle2 className="w-3 h-3 text-emerald-700" />
+                              Approved
+                            </>
+                          )}
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   <div className="p-2.5 rounded-lg bg-white border border-zinc-200/80 space-y-1">
@@ -1336,12 +1382,26 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                         {canMarkDispatched && o.dispatchStatus === 'Pending' && (
                           <button
                             type="button"
-                            disabled={busyId === o.id}
+                            disabled={busyId === o.id || o.approvalStatus === 'Pending Approval'}
                             onClick={() => handleStatusUpdate(o, 'Dispatched')}
-                            className="px-3 py-1.5 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-800 font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            title={
+                              o.approvalStatus === 'Pending Approval'
+                                ? 'Locked: Approval Pending by Sales Manager'
+                                : 'Mark order Dispatched'
+                            }
+                            className="px-3 py-1.5 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 disabled:bg-zinc-100 disabled:text-zinc-500 text-zinc-800 font-semibold inline-flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed"
                           >
-                            <Truck className="w-3.5 h-3.5" />
-                            Dispatch
+                            {o.approvalStatus === 'Pending Approval' ? (
+                              <>
+                                <Lock className="w-3.5 h-3.5" />
+                                Approval Pending
+                              </>
+                            ) : (
+                              <>
+                                <Truck className="w-3.5 h-3.5" />
+                                Dispatch
+                              </>
+                            )}
                           </button>
                         )}
                         {canMarkDelivered &&
@@ -1358,7 +1418,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                               {o.approvalStatus === 'Pending Approval' ? (
                                 <>
                                   <Lock className="w-3.5 h-3.5" />
-                                  Approval Locked
+                                  Approval Pending
                                 </>
                               ) : (
                                 <>
@@ -1381,7 +1441,10 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
       {deliverModalOrder && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
-          onClick={() => setDeliverModalOrder(null)}
+          onClick={() => {
+            setDeliverModalOrder(null);
+            setShowUpiQr(false);
+          }}
         >
           <form
             onClick={(e) => e.stopPropagation()}
@@ -1402,7 +1465,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                   : undefined
               );
             }}
-            className="w-full max-w-md bg-white rounded-2xl border border-zinc-200 p-5 space-y-4 shadow-xl"
+            className="w-full max-w-md bg-white rounded-2xl border border-zinc-200 p-5 space-y-4 shadow-xl max-h-[92vh] overflow-y-auto"
           >
             <div className="flex items-start justify-between gap-3">
               <div>
@@ -1415,7 +1478,10 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
               </div>
               <button
                 type="button"
-                onClick={() => setDeliverModalOrder(null)}
+                onClick={() => {
+                  setDeliverModalOrder(null);
+                  setShowUpiQr(false);
+                }}
                 className="p-1.5 text-zinc-500 hover:bg-zinc-100 rounded-lg cursor-pointer"
                 aria-label="Close"
               >
@@ -1468,6 +1534,29 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
               />
               {collectedMode === 'UPI' && (
                 <div className="space-y-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowUpiQr((v) => !v)}
+                    className="w-full min-h-[38px] px-3 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-xs font-semibold text-amber-950 flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <QrCode className="w-4 h-4 text-amber-800" />
+                    {showUpiQr ? 'Hide Payment QR Code' : 'View A I Enterprises UPI QR Code'}
+                  </button>
+                  {showUpiQr && (
+                    <div className="rounded-xl border border-zinc-200 bg-white p-3 text-center space-y-1.5">
+                      <p className="text-[11px] font-bold text-zinc-900">
+                        A I Enterprises · Bliss Premium Agarbatti
+                      </p>
+                      <img
+                        src="/upi-qr.jpg"
+                        alt="A I Enterprises UPI Payment QR"
+                        className="w-44 h-44 mx-auto object-contain rounded-lg border border-zinc-100"
+                      />
+                      <p className="text-[11px] text-zinc-600 font-mono-num">
+                        Collect: <strong>{formatINR(deliverModalOrder.totalAmount)}</strong> · Ask shopkeeper to scan &amp; pay
+                      </p>
+                    </div>
+                  )}
                   <label className="w-full min-h-[38px] px-3 rounded-lg border border-dashed border-amber-300 bg-white hover:bg-amber-50/40 text-xs font-medium text-zinc-700 flex items-center justify-center gap-2 cursor-pointer">
                     <Camera className="w-4 h-4 text-amber-800" />
                     <span>
@@ -1523,7 +1612,10 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
             <div className="flex gap-2">
               <button
                 type="button"
-                onClick={() => setDeliverModalOrder(null)}
+                onClick={() => {
+                  setDeliverModalOrder(null);
+                  setShowUpiQr(false);
+                }}
                 className="flex-1 min-h-[42px] rounded-xl border border-zinc-200 text-xs font-semibold text-zinc-700 cursor-pointer"
               >
                 Cancel

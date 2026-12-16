@@ -1,7 +1,7 @@
 <?php
 /**
  * Accounting & Billing routes for Bliss Premium Agarbatti CRM.
- * Role access: superadmin, accountant, marketing_coordinator (full write) | owner, admin (read-only).
+ * Role access: superadmin, accountant, marketing_coordinator (full write) | owner (can create/print invoices & toggle GST) | admin (read-only).
  * Blocked for sales_manager, sales_rep, production, dispatch, and delivery.
  */
 declare(strict_types=1);
@@ -102,6 +102,9 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
                 'docDate' => (string)$inv['doc_date'],
                 'dueDate' => $inv['due_date'] !== null ? (string)$inv['due_date'] : null,
                 'orderId' => $inv['order_id'] !== null ? (string)$inv['order_id'] : null,
+                'orderRef' => !empty($inv['order_ref'])
+                    ? (string)$inv['order_ref']
+                    : ('ORD-' . date('dmHi', strtotime((string)$inv['created_at'])) . '-' . strtoupper(substr($inv['order_id'] ?? $id, 0, 4))),
                 'accountId' => (string)$inv['account_id'],
                 'partyName' => (string)$inv['party_name'],
                 'partyGstin' => $inv['party_gstin'] !== null ? (string)$inv['party_gstin'] : '',
@@ -109,6 +112,7 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
                 'partyAddress' => $inv['party_address'] !== null ? (string)$inv['party_address'] : '',
                 'partyZone' => (string)$inv['party_zone'],
                 'partyTier' => (string)$inv['party_tier'],
+                'bookedByName' => !empty($inv['booked_by_name']) ? (string)$inv['booked_by_name'] : null,
                 'taxMode' => (string)$inv['tax_mode'],
                 'subtotal' => (float)$inv['subtotal'],
                 'discountAmount' => (float)$inv['discount_amount'],
@@ -332,10 +336,10 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
         json_response(200, ['settings' => format_billing_settings(ensure_billing_settings($pdo))]);
     }
 
-    // POST /api/accounting/invoices (Create Tax Invoice, Estimate, or Delivery Challan)
+    // POST /api/accounting/invoices (Create Bill/Tax Invoice, Estimate, or Delivery Challan — Ex-GST NONE default)
     if ($method === 'POST' && $route === '/accounting/invoices') {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'accountant', 'marketing_coordinator']);
+        require_roles($user, ['superadmin', 'accountant', 'owner', 'marketing_coordinator']);
         ensure_billing_settings($pdo);
 
         $body = read_json_body();
@@ -343,7 +347,7 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
         if (!in_array($docType, VALID_DOC_TYPES, true)) {
             json_response(400, ['error' => 'Invalid document type.']);
         }
-        $taxMode = (string)($body['taxMode'] ?? ($docType === 'TAX_INVOICE' ? 'CGST_SGST' : 'NONE'));
+        $taxMode = (string)($body['taxMode'] ?? 'NONE');
         if (!in_array($taxMode, VALID_TAX_MODES, true)) {
             json_response(400, ['error' => 'Invalid tax mode.']);
         }
@@ -363,6 +367,39 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
         $acc = $accStmt->fetch();
         if (!$acc) {
             json_response(404, ['error' => 'Customer account not found.']);
+        }
+
+        $istTz = new DateTimeZone('Asia/Kolkata');
+        $bookedByName = isset($body['bookedByName']) && is_string($body['bookedByName']) && trim($body['bookedByName']) !== ''
+            ? substr(trim($body['bookedByName']), 0, 120)
+            : null;
+        $orderRef = isset($body['orderRef']) && is_string($body['orderRef']) && trim($body['orderRef']) !== ''
+            ? substr(trim($body['orderRef']), 0, 64)
+            : null;
+
+        if ($orderId !== null) {
+            $ordStmt = $pdo->prepare('SELECT o.*, u.full_name AS rep_name FROM orders o LEFT JOIN users u ON u.id = o.sales_rep_id WHERE o.id = :oid LIMIT 1');
+            $ordStmt->execute([':oid' => $orderId]);
+            $ordRow = $ordStmt->fetch();
+            if ($ordRow) {
+                if ((string)($ordRow['approval_status'] ?? 'Approved') !== 'Approved') {
+                    json_response(400, ['error' => 'Approval Pending: Sales Manager or Chairman must approve the order rates before generating this bill.']);
+                }
+                if ($bookedByName === null && !empty($ordRow['rep_name'])) {
+                    $bookedByName = (string)$ordRow['rep_name'];
+                }
+                if ($orderRef === null) {
+                    $dtOrd = new DateTimeImmutable((string)$ordRow['created_at'], $istTz);
+                    $orderRef = 'ORD-' . $dtOrd->format('dmHi') . '-' . strtoupper(substr($orderId, 0, 4));
+                }
+            }
+        }
+        if ($orderRef === null) {
+            $nowIst = new DateTimeImmutable('now', $istTz);
+            $orderRef = 'REF-' . $nowIst->format('dmHi') . '-' . strtoupper(bin2hex(random_bytes(2)));
+        }
+        if ($bookedByName === null) {
+            $bookedByName = (string)($user['full_name'] ?? 'Direct Office');
         }
 
         $rawItems = is_array($body['items'] ?? null) ? $body['items'] : [];
@@ -432,9 +469,9 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
 
             $insInv = $pdo->prepare(
                 'INSERT INTO invoices
-                 (id, doc_type, doc_number, doc_date, due_date, order_id, account_id, party_name, party_gstin, party_phone, party_address, party_zone, party_tier, tax_mode, subtotal, discount_amount, freight_charge, taxable_amount, cgst_amount, sgst_amount, igst_amount, round_off, grand_total, status, notes, created_by)
+                 (id, doc_type, doc_number, doc_date, due_date, order_id, order_ref, account_id, party_name, party_gstin, party_phone, party_address, party_zone, party_tier, booked_by_name, tax_mode, subtotal, discount_amount, freight_charge, taxable_amount, cgst_amount, sgst_amount, igst_amount, round_off, grand_total, status, notes, created_by)
                  VALUES
-                 (:id, :dtype, :dnum, :ddate, :due, :oid, :aid, :pname, :pgstin, :pphone, :paddr, :pzone, :ptier, :tmode, :sub, :disc, :frt, :taxable, :cgst, :sgst, :igst, :rnd, :grand, "Issued", :notes, :uid)'
+                 (:id, :dtype, :dnum, :ddate, :due, :oid, :oref, :aid, :pname, :pgstin, :pphone, :paddr, :pzone, :ptier, :bby, :tmode, :sub, :disc, :frt, :taxable, :cgst, :sgst, :igst, :rnd, :grand, "Issued", :notes, :uid)'
             );
             $insInv->execute([
                 ':id' => $invId,
@@ -443,6 +480,7 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
                 ':ddate' => $docDate,
                 ':due' => $docType === 'TAX_INVOICE' ? $dueDate : null,
                 ':oid' => $orderId,
+                ':oref' => $orderRef,
                 ':aid' => $accountId,
                 ':pname' => (string)$acc['business_name'],
                 ':pgstin' => isset($acc['gstin']) && $acc['gstin'] !== null ? (string)$acc['gstin'] : null,
@@ -450,6 +488,7 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
                 ':paddr' => $acc['address'] !== null ? (string)$acc['address'] : null,
                 ':pzone' => (string)$acc['zone'],
                 ':ptier' => (string)$acc['account_type'],
+                ':bby' => $bookedByName,
                 ':tmode' => $taxMode,
                 ':sub' => number_format($totals['subtotal'], 2, '.', ''),
                 ':disc' => number_format($totals['discountAmount'], 2, '.', ''),
@@ -504,7 +543,7 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
     // PATCH /api/accounting/invoices/:id (Cancel invoice/estimate/challan)
     if ($method === 'PATCH' && preg_match('#^/accounting/invoices/([^/]+)$#', $route, $m)) {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'accountant', 'marketing_coordinator']);
+        require_roles($user, ['superadmin', 'accountant', 'owner', 'marketing_coordinator']);
         $invId = $m[1];
         if (!preg_match(UUID_RE, $invId)) {
             json_response(400, ['error' => 'Invalid invoice ID.']);
