@@ -499,7 +499,7 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
 
     // Role-scoped orders queries
     $dayOrders = [];
-    if ($isAdminOrManager || $isAccountant) {
+    if ($isAdminOrManager) {
         $ordersStmt = $pdo->prepare('SELECT * FROM orders WHERE order_date = :d ORDER BY created_at DESC');
         $ordersStmt->execute([':d' => $dateIST]);
         $dayOrders = $ordersStmt->fetchAll();
@@ -562,7 +562,7 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
     $formattedAccounts = [];
     $listedAccountsRows = [];
 
-    if ($isAdminOrManager || $isAccountant) {
+    if ($isAdminOrManager) {
         $listedAccountsRows = $pdo->query('SELECT * FROM accounts ORDER BY created_at DESC LIMIT 500')->fetchAll();
     } elseif ($isRep) {
         $repZones = [];
@@ -596,7 +596,7 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
         $accountMap[(string)$a['id']] = $a;
     }
     $shopSamplesRows = [];
-    if ($isAdminOrManager || $isAccountant) {
+    if ($isAdminOrManager) {
         $shopSamplesRows = $pdo->query('SELECT * FROM shop_samples ORDER BY sample_date DESC, id DESC LIMIT 400')->fetchAll();
     } elseif ($isRep) {
         $ssStmt = $pdo->prepare('SELECT * FROM shop_samples WHERE sales_rep_id = :uid AND sample_date = :d ORDER BY created_at DESC, id DESC');
@@ -928,7 +928,7 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
     }, $batchRows);
 
     $formattedOrderAuditLogs = [];
-    if ($isAdminOrManager || $isAccountant) {
+    if ($isAdminOrManager) {
         $auditRows = $pdo->query(
             'SELECT l.*, o.order_date, u.full_name AS actor_name, u.role AS actor_role, a.business_name AS account_name, r.full_name AS booked_by_name
              FROM (

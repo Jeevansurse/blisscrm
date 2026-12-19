@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Calendar,
@@ -18,6 +18,7 @@ import { BootstrapPayload, Lead, LeadStage, UserRole } from '../types';
 import { formatINR } from '../utils/istDate';
 import { mapSpreadsheetRows, parseCSVText, type ParsedImportRow } from '../utils/crmLogic';
 import { isValidNumericDraft, NumInput } from './NumInput';
+import { PaginationBar } from './PaginationBar';
 
 interface LeadsAndSurveysViewProps {
   data: BootstrapPayload;
@@ -85,6 +86,7 @@ export const LeadsAndSurveysView: React.FC<LeadsAndSurveysViewProps> = ({
   const [sourceFilter, setSourceFilter] = useState<string>('All');
   const [stageFilter, setStageFilter] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [leadPage, setLeadPage] = useState<number>(1);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -165,6 +167,16 @@ export const LeadsAndSurveysView: React.FC<LeadsAndSurveysViewProps> = ({
       return true;
     });
   }, [data.leads, sourceFilter, stageFilter, searchQuery, data.dateIST]);
+
+  useEffect(() => {
+    setLeadPage(1);
+  }, [sourceFilter, stageFilter, searchQuery, data.leads.length]);
+
+  const LEADS_PAGE_SIZE = 15;
+  const paginatedLeads = useMemo(
+    () => filteredLeads.slice((leadPage - 1) * LEADS_PAGE_SIZE, leadPage * LEADS_PAGE_SIZE),
+    [filteredLeads, leadPage]
+  );
 
   const sourceCounts = useMemo(() => {
     const counts: Record<string, number> = { All: data.leads.length };
@@ -731,7 +743,7 @@ export const LeadsAndSurveysView: React.FC<LeadsAndSurveysViewProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-100">
-                    {filteredLeads.map((lead) => {
+                    {paginatedLeads.map((lead) => {
                       const stageIdx = STAGES.indexOf(lead.stage);
                       const nextStage = stageIdx >= 0 && stageIdx < 4 ? STAGES[stageIdx + 1] : null;
                       const isOverdue =
@@ -873,6 +885,13 @@ export const LeadsAndSurveysView: React.FC<LeadsAndSurveysViewProps> = ({
                   </tbody>
                 </table>
               )}
+              <PaginationBar
+                page={leadPage}
+                pageSize={LEADS_PAGE_SIZE}
+                totalItems={filteredLeads.length}
+                onPageChange={setLeadPage}
+                label="leads"
+              />
             </div>
           ) : (
             /* 6-Stage Kanban Pipeline Board */

@@ -12,15 +12,6 @@ import {
   Send,
   X,
 } from 'lucide-react';
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
 import type { Row, Sheet } from 'write-excel-file/browser';
 import { BootstrapPayload, UserRole } from '../types';
 import {
@@ -34,6 +25,9 @@ import { PaginationBar } from './PaginationBar';
 import { EditableOrderTarget, OrderRateApprovalModal } from './OrderRateApprovalModal';
 const LiveRepMap = lazy(() =>
   import('./LiveRepMap').then((m) => ({ default: m.LiveRepMap }))
+);
+const RepActivityBarChart = lazy(() =>
+  import('./RepActivityBarChart').then((m) => ({ default: m.RepActivityBarChart }))
 );
 
 interface OwnerVitalsViewProps {
@@ -68,6 +62,7 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
   const [approvingOrderId, setApprovingOrderId] = useState<string | null>(null);
   const [sampleDateFilter, setSampleDateFilter] = useState<'today' | 'all'>('today');
   const [sampleRepFilter, setSampleRepFilter] = useState<string>('All');
+  const [samplePage, setSamplePage] = useState(1);
   const [exportingSamples, setExportingSamples] = useState(false);
   const [beatError, setBeatError] = useState<string | null>(null);
   const [beatNotice, setBeatNotice] = useState<string | null>(null);
@@ -460,6 +455,20 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
     [allShopSamples, sampleDateFilter, sampleRepFilter, data.dateIST]
   );
 
+  useEffect(() => {
+    setSamplePage(1);
+  }, [sampleDateFilter, sampleRepFilter, allShopSamples.length]);
+
+  const SAMPLE_PAGE_SIZE = 10;
+  const paginatedShopSamples = useMemo(
+    () =>
+      filteredShopSamples.slice(
+        (samplePage - 1) * SAMPLE_PAGE_SIZE,
+        samplePage * SAMPLE_PAGE_SIZE
+      ),
+    [filteredShopSamples, samplePage]
+  );
+
   const repSampleSummary = useMemo(() => {
     const map = new Map<string, { repId: string; repName: string; drops: number; totalPieces: number }>();
     for (const s of filteredShopSamples) {
@@ -767,23 +776,15 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
             </button>
           </div>
           <div className="flex-1 min-h-[240px]">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={repChartData} margin={{ top: 8, right: 12, left: -16, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#e4e4e7" vertical={false} />
-                <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#52525b' }} axisLine={false} tickLine={false} />
-                <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: '#71717a' }} axisLine={false} tickLine={false} />
-                <Tooltip
-                  contentStyle={{
-                    borderRadius: '12px',
-                    border: '1px solid #e4e4e7',
-                    fontSize: '12px',
-                  }}
-                />
-                <Bar dataKey="visits" name="Shop Visits" fill="#d97706" radius={[6, 6, 0, 0]} maxBarSize={32} />
-                <Bar dataKey="orders" name="Orders Booked" fill="#15803d" radius={[6, 6, 0, 0]} maxBarSize={32} />
-                <Bar dataKey="newShops" name="New Shops" fill="#7c3aed" radius={[6, 6, 0, 0]} maxBarSize={32} />
-              </BarChart>
-            </ResponsiveContainer>
+            <Suspense
+              fallback={
+                <div className="h-[240px] rounded-xl bg-zinc-50 border border-zinc-200 flex items-center justify-center text-xs text-zinc-500">
+                  Loading rep activity chart...
+                </div>
+              }
+            >
+              <RepActivityBarChart data={repChartData} />
+            </Suspense>
           </div>
         </div>
 
@@ -1413,6 +1414,13 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
                 })}
               </tbody>
             </table>
+            <PaginationBar
+              page={samplePage}
+              pageSize={SAMPLE_PAGE_SIZE}
+              totalItems={filteredShopSamples.length}
+              onPageChange={setSamplePage}
+              label="sample drops"
+            />
           </div>
         )}
         <PaginationBar
@@ -1531,7 +1539,7 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-100">
-                {filteredShopSamples.map((s) => (
+                {paginatedShopSamples.map((s) => (
                   <tr key={s.id} className="hover:bg-zinc-50/70">
                     <td className="py-2.5 pr-3 font-mono-num text-zinc-600 whitespace-nowrap">
                       {s.sampleDate} · {formatTimeIST(s.createdAt)}
@@ -1565,6 +1573,13 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
                 ))}
               </tbody>
             </table>
+            <PaginationBar
+              page={samplePage}
+              pageSize={SAMPLE_PAGE_SIZE}
+              totalItems={filteredShopSamples.length}
+              onPageChange={setSamplePage}
+              label="sample drops"
+            />
           </div>
         )}
       </section>

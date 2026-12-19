@@ -24,6 +24,7 @@ import { compressStorefrontPhoto } from '../utils/imageCompress';
 import { formatINR, formatTimeIST } from '../utils/istDate';
 import upiQrUrl from '../assets/upi-qr.jpg';
 import { isValidNumericDraft } from './NumInput';
+import { PaginationBar } from './PaginationBar';
 import { EditableOrderTarget, OrderRateApprovalModal } from './OrderRateApprovalModal';
 
 interface DeliveryViewProps {
@@ -78,6 +79,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [showUpiQr, setShowUpiQr] = useState(false);
+  const [orderPage, setOrderPage] = useState(1);
 
   useEffect(() => {
     setSelectedDate(data.dateIST);
@@ -208,6 +210,20 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
     (o) => o.dispatchStatus === 'Pending' || o.dispatchStatus === 'Dispatched'
   ).length;
   const deliveredCount = filteredOrders.filter((o) => o.dispatchStatus === 'Delivered').length;
+
+  useEffect(() => {
+    setOrderPage(1);
+  }, [zoneFilter, statusFilter, repFilter, searchQuery, sortBy, selectedDate]);
+
+  const DELIVERY_PAGE_SIZE = 15;
+  const paginatedOrders = useMemo(
+    () =>
+      filteredOrders.slice(
+        (orderPage - 1) * DELIVERY_PAGE_SIZE,
+        orderPage * DELIVERY_PAGE_SIZE
+      ),
+    [filteredOrders, orderPage]
+  );
 
   const packingSummary = useMemo(() => {
     const map = new Map<
@@ -976,7 +992,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                       Loading route orders for {selectedDate}...
                     </td>
                   </tr>
-                ) : filteredOrders.map((o) => {
+                ) : paginatedOrders.map((o) => {
                   const mapUrl = getMapUrl(o);
                   const outers = o.items.reduce((s, it) => s + Number(it.qtyOuters || 0), 0);
                   const isExpanded = expandedOrderId === o.id;
@@ -1234,7 +1250,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {filteredOrders.map((o) => {
+            {paginatedOrders.map((o) => {
               const mapUrl = getMapUrl(o);
               const outers = o.items.reduce((s, it) => s + Number(it.qtyOuters || 0), 0);
               return (
@@ -1437,6 +1453,13 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
             })}
           </div>
         )}
+        <PaginationBar
+          page={orderPage}
+          pageSize={DELIVERY_PAGE_SIZE}
+          totalItems={filteredOrders.length}
+          onPageChange={setOrderPage}
+          label="orders"
+        />
       </section>
 
       {deliverModalOrder && (

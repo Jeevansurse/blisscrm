@@ -222,6 +222,19 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
             ];
         }
 
+        // Prioritize parties with open receivables / overdue balances first
+        usort($partyLedgers, static function (array $a, array $b): int {
+            $aDue = ($a['balanceDue'] > 0.01) ? 1 : 0;
+            $bDue = ($b['balanceDue'] > 0.01) ? 1 : 0;
+            if ($aDue !== $bDue) {
+                return $bDue <=> $aDue;
+            }
+            if ($aDue === 1 && abs($a['balanceDue'] - $b['balanceDue']) > 0.01) {
+                return $b['balanceDue'] <=> $a['balanceDue'];
+            }
+            return strcasecmp((string)$a['businessName'], (string)$b['businessName']);
+        });
+
         // Booked orders ready to convert into Estimate / Tax Invoice / Delivery Challan
         $ordRows = $pdo->query(
             "SELECT * FROM orders

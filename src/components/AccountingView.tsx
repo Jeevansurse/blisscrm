@@ -34,6 +34,7 @@ import {
 import { calculateInvoiceTotals, InvoiceLineInput } from '../utils/crmLogic';
 import { compressStorefrontPhoto } from '../utils/imageCompress';
 import { isValidNumericDraft, NumInput } from './NumInput';
+import { PaginationBar } from './PaginationBar';
 import { amountInWordsINR, formatINR } from '../utils/istDate';
 import { fetchImageAsDataUrl, printInvoiceViaIframe } from '../utils/printInvoice';
 import companyLogoUrl from '../assets/company-logo.png';
@@ -72,8 +73,11 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
 
   const [docTypeFilter, setDocTypeFilter] = useState<'ALL' | DocType>('ALL');
   const [docSearch, setDocSearch] = useState('');
+  const [docPage, setDocPage] = useState(1);
   const [ledgerSearch, setLedgerSearch] = useState('');
   const [overdueOnly, setOverdueOnly] = useState(false);
+  const [ledgerPage, setLedgerPage] = useState(1);
+  const [paymentPage, setPaymentPage] = useState(1);
 
   // Invoice/Estimate/Challan Draft Modal
   const [draftModal, setDraftModal] = useState<{
@@ -452,6 +456,32 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
       return true;
     });
   }, [partyLedgers, overdueOnly, ledgerSearch]);
+
+  useEffect(() => {
+    setDocPage(1);
+  }, [docTypeFilter, docSearch, invoices.length]);
+
+  useEffect(() => {
+    setLedgerPage(1);
+  }, [overdueOnly, ledgerSearch, partyLedgers.length]);
+
+  useEffect(() => {
+    setPaymentPage(1);
+  }, [payments.length]);
+
+  const PAGE_SIZE = 15;
+  const paginatedInvoices = useMemo(
+    () => filteredInvoices.slice((docPage - 1) * PAGE_SIZE, docPage * PAGE_SIZE),
+    [filteredInvoices, docPage]
+  );
+  const paginatedLedgers = useMemo(
+    () => filteredLedgers.slice((ledgerPage - 1) * PAGE_SIZE, ledgerPage * PAGE_SIZE),
+    [filteredLedgers, ledgerPage]
+  );
+  const paginatedPayments = useMemo(
+    () => payments.slice((paymentPage - 1) * PAGE_SIZE, paymentPage * PAGE_SIZE),
+    [payments, paymentPage]
+  );
 
   const todayInvoices = useMemo(
     () =>
@@ -1363,79 +1393,83 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
             </div>
 
             <div className="md:hidden space-y-2.5">
-              {filteredLedgers.map((r: PartyLedgerRow) => (
+              {paginatedInvoices.map((inv) => (
                 <div
-                  key={r.accountId}
+                  key={inv.id}
                   className="rounded-xl border border-zinc-200 bg-zinc-50/60 p-3.5 space-y-2 text-xs"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="font-semibold text-zinc-900 truncate">{r.businessName}</p>
-                      <p className="text-[11px] text-zinc-500 capitalize">
-                        {r.zone} · {r.accountType}
-                        {r.gstin ? ` · GSTIN ${r.gstin}` : ''}
+                      <span className="font-mono-num font-bold text-zinc-900">
+                        {inv.docNumber}
+                      </span>
+                      <span className="ml-1.5 text-[11px] text-zinc-500">
+                        {DOC_TYPE_LABELS[inv.docType]}
+                      </span>
+                      <p className="font-semibold text-zinc-900 truncate mt-0.5">
+                        {inv.partyName}
+                      </p>
+                      <p className="text-[11px] text-zinc-500">
+                        {inv.docDate} · {inv.partyZone}
                       </p>
                     </div>
                     <div className="text-right shrink-0">
-                      <p
-                        className={`font-mono-num font-bold text-sm ${
-                          r.isOverdue || r.overCreditLimit
-                            ? 'text-red-700'
-                            : r.balanceDue > 0
-                            ? 'text-amber-900'
-                            : 'text-emerald-700'
+                      <p className="font-mono-num font-bold text-sm text-zinc-900">
+                        {formatINR(inv.grandTotal)}
+                      </p>
+                      <span
+                        className={`inline-block mt-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                          inv.status === 'Cancelled'
+                            ? 'bg-red-100 text-red-700'
+                            : inv.status === 'Converted'
+                            ? 'bg-blue-100 text-blue-800'
+                            : 'bg-emerald-100 text-emerald-800'
                         }`}
                       >
-                        {formatINR(r.balanceDue)}
-                      </p>
-                      <p className="text-[10px] text-zinc-500">
-                        Paid {formatINR(r.paidVerified)} · {r.creditDays}d
-                      </p>
+                        {inv.status}
+                      </span>
                     </div>
                   </div>
-                  {canEditAccounting && (
-                    <div className="flex gap-1.5 pt-1 border-t border-zinc-200/70">
+                  <div className="flex flex-wrap gap-1.5 pt-1 border-t border-zinc-200/70">
+                    <button
+                      type="button"
+                      onClick={() => openPreviewBill(inv)}
+                      className="flex-1 min-h-[34px] inline-flex items-center justify-center gap-1 rounded-lg border border-zinc-200 bg-white text-zinc-700 font-semibold cursor-pointer"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      View
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDirectPrintBill(inv)}
+                      className="flex-1 min-h-[34px] inline-flex items-center justify-center gap-1 rounded-lg bg-zinc-900 text-white font-semibold cursor-pointer"
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      Print / PDF
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => copyWhatsAppBill(inv)}
+                      className="px-2.5 min-h-[34px] rounded-lg border border-zinc-200 bg-white text-zinc-700 cursor-pointer"
+                      title="Copy WhatsApp summary"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                    </button>
+                    {canManageInvoices && inv.docType === 'ESTIMATE' && inv.status === 'Issued' && (
                       <button
                         type="button"
-                        onClick={() =>
-                          setPayModal({
-                            accountId: r.accountId,
-                            partyName: r.businessName,
-                            entryType: 'PAYMENT',
-                            paymentMode: 'Cash',
-                            amount: r.balanceDue > 0 ? String(Math.round(r.balanceDue)) : '',
-                            paymentDate: overview?.dateIST || bootstrapData.dateIST,
-                            referenceNo: '',
-                            notes: '',
-                          })
-                        }
-                        className="flex-1 min-h-[34px] px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
+                        onClick={() => openConvertEstimate(inv)}
+                        className="px-2.5 min-h-[34px] rounded-lg bg-emerald-700 text-white font-semibold cursor-pointer"
                       >
-                        <IndianRupee className="w-3 h-3" />
-                        Receive / Credit
+                        Make Invoice
                       </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setCreditModal({
-                            accountId: r.accountId,
-                            businessName: r.businessName,
-                            gstin: r.gstin,
-                            creditLimit: r.creditLimit !== null ? String(r.creditLimit) : '',
-                            creditDays: String(r.creditDays),
-                          })
-                        }
-                        className="px-2.5 min-h-[34px] rounded-lg border border-zinc-200 bg-white text-zinc-700 text-[11px] font-medium cursor-pointer"
-                      >
-                        GSTIN / Limit
-                      </button>
-                    </div>
-                  )}
+                    )}
+                  </div>
                 </div>
               ))}
-              {filteredLedgers.length === 0 && (
+              {filteredInvoices.length === 0 && (
                 <p className="py-6 text-center text-xs text-zinc-500">
-                  No outlets match your filter.
+                  No invoices, estimates, or delivery challans yet.
                 </p>
               )}
             </div>
@@ -1455,7 +1489,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-zinc-100">
-                  {filteredInvoices.map((inv) => {
+                  {paginatedInvoices.map((inv) => {
                     const gstTotal = inv.cgstAmount + inv.sgstAmount + inv.igstAmount;
                     return (
                       <tr key={inv.id} className="hover:bg-zinc-50/70">
@@ -1569,6 +1603,13 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                 </tbody>
               </table>
             </div>
+            <PaginationBar
+              page={docPage}
+              pageSize={PAGE_SIZE}
+              totalItems={filteredInvoices.length}
+              onPageChange={setDocPage}
+              label="documents"
+            />
           </section>
         </div>
       )}
@@ -1738,7 +1779,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
             </div>
 
             <div className="md:hidden space-y-2.5">
-              {filteredLedgers.map((r: PartyLedgerRow) => (
+              {paginatedLedgers.map((r: PartyLedgerRow) => (
                 <div
                   key={r.accountId}
                   className="rounded-xl border border-zinc-200 bg-zinc-50/60 p-3.5 space-y-2 text-xs"
@@ -1829,7 +1870,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-zinc-100">
-                  {filteredLedgers.map((r: PartyLedgerRow) => (
+                  {paginatedLedgers.map((r: PartyLedgerRow) => (
                     <tr key={r.accountId} className="hover:bg-zinc-50/70">
                       <td className="py-3 pr-3">
                         <p className="font-semibold text-zinc-900">{r.businessName}</p>
@@ -1918,6 +1959,13 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                 </tbody>
               </table>
             </div>
+            <PaginationBar
+              page={ledgerPage}
+              pageSize={PAGE_SIZE}
+              totalItems={filteredLedgers.length}
+              onPageChange={setLedgerPage}
+              label="parties"
+            />
           </section>
 
           {/* Payment & Credit Note History */}
@@ -1938,7 +1986,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-zinc-100">
-                  {payments.slice(0, 60).map((p) => (
+                  {paginatedPayments.map((p) => (
                     <tr key={p.id}>
                       <td className="py-2.5 pr-3 font-mono-num text-zinc-600">{p.paymentDate}</td>
                       <td className="py-2.5 pr-3 font-semibold text-zinc-900">{p.partyName}</td>
@@ -2012,6 +2060,13 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                 </tbody>
               </table>
             </div>
+            <PaginationBar
+              page={paymentPage}
+              pageSize={PAGE_SIZE}
+              totalItems={payments.length}
+              onPageChange={setPaymentPage}
+              label="entries"
+            />
           </section>
         </div>
       )}
