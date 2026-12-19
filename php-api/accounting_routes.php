@@ -1,7 +1,7 @@
 <?php
 /**
  * Accounting & Billing routes for Bliss Premium Agarbatti CRM.
- * Role access: superadmin, accountant, marketing_coordinator (full write) | owner (can create/print invoices & toggle GST) | admin (read-only).
+ * Role access: superadmin, accountant, marketing_coordinator (full write) | owner (can create/print invoices, toggle GST, verify Cash/UPI collections) | admin (read-only).
  * Blocked for sales_manager, sales_rep, production, dispatch, and delivery.
  */
 declare(strict_types=1);
@@ -608,10 +608,10 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
         json_response(201, ['id' => (int)$pdo->lastInsertId()]);
     }
 
-    // PATCH /api/accounting/payments/:id/verify (Accountant / Super Admin verifies Delivery Cash/UPI collection)
+    // PATCH /api/accounting/payments/:id/verify (Accountant / Super Admin / Coordinator / Chairman verifies Delivery Cash/UPI collection)
     if ($method === 'PATCH' && preg_match('#^/accounting/payments/(\d+)/verify$#', $route, $m)) {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'accountant', 'marketing_coordinator']);
+        require_roles($user, ['superadmin', 'accountant', 'marketing_coordinator', 'owner']);
         $payId = (int)$m[1];
         $body = read_json_body();
         $action = (string)($body['action'] ?? 'verify');

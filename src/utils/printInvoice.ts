@@ -64,16 +64,18 @@ export function buildInvoicePrintHtml(
       ? 'IGST (5%)'
       : 'CGST + SGST (2.5% + 2.5%)';
 
+  const isCompactList = inv.items.length > 5;
+
   const itemsHtml = inv.items
     .map(
       (it, idx) => `
       <tr>
         <td class="num center">${idx + 1}</td>
         <td>
-          <div class="item-name">${escapeHtml(it.itemName)}</div>
-          <div class="item-sub">${escapeHtml(it.fragrance)}${
-        it.schemeApplied ? ` &middot; ${escapeHtml(it.schemeApplied)}` : ''
-      }</div>
+          <span class="item-name">${escapeHtml(it.itemName)}</span>
+          <span class="item-sub"> &middot; ${escapeHtml(it.fragrance)}${
+        it.schemeApplied ? ` (${escapeHtml(it.schemeApplied)})` : ''
+      }</span>
         </td>
         <td class="num">${escapeHtml(it.hsnCode || '33074100')}</td>
         <td class="num right">${escapeHtml(it.qty)} ${escapeHtml(it.unitLabel || 'Outer')}</td>
@@ -84,238 +86,8 @@ export function buildInvoicePrintHtml(
     )
     .join('');
 
-  return `<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <title>${escapeHtml(inv.docNumber)} - ${escapeHtml(inv.partyName)}</title>
-  <style>
-    @page { size: A4 portrait; margin: 10mm; }
-    * { box-sizing: border-box; }
-    html, body {
-      margin: 0;
-      padding: 0;
-      background: #ffffff;
-      color: #18181b;
-      font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
-      font-size: 12px;
-      line-height: 1.4;
-      -webkit-print-color-adjust: exact;
-      print-color-adjust: exact;
-    }
-    .sheet {
-      width: 100%;
-      max-width: 760px;
-      margin: 0 auto;
-    }
-    .num {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      font-variant-numeric: tabular-nums;
-    }
-    .right { text-align: right; }
-    .center { text-align: center; }
-    .bold { font-weight: 700; }
-    .header {
-      display: flex;
-      justify-content: space-between;
-      align-items: flex-start;
-      gap: 16px;
-      border-bottom: 2px solid #27272a;
-      padding-bottom: 12px;
-      margin-bottom: 12px;
-    }
-    .brand-wrap {
-      display: flex;
-      align-items: flex-start;
-      gap: 12px;
-    }
-    .logo {
-      width: 58px;
-      height: 58px;
-      object-fit: contain;
-      border: 1px solid #e4e4e7;
-      border-radius: 10px;
-      padding: 2px;
-      background: #ffffff;
-      flex-shrink: 0;
-    }
-    .company-name {
-      margin: 0;
-      font-size: 18px;
-      font-weight: 800;
-      letter-spacing: -0.02em;
-      color: #18181b;
-    }
-    .brand-sub {
-      margin: 1px 0 3px;
-      font-size: 11px;
-      font-weight: 700;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
-      color: #92400e;
-    }
-    .meta-line {
-      margin: 1px 0;
-      font-size: 11px;
-      color: #52525b;
-    }
-    .doc-box {
-      text-align: right;
-      flex-shrink: 0;
-    }
-    .badge {
-      display: inline-block;
-      padding: 4px 10px;
-      border-radius: 5px;
-      background: ${badgeBg};
-      color: #ffffff;
-      font-size: 10px;
-      font-weight: 700;
-      letter-spacing: 0.05em;
-      text-transform: uppercase;
-    }
-    .doc-no {
-      margin: 5px 0 2px;
-      font-size: 16px;
-      font-weight: 800;
-      color: #18181b;
-    }
-    .bill-grid {
-      display: flex;
-      justify-content: space-between;
-      gap: 14px;
-      background: #fafafa;
-      border: 1px solid #e4e4e7;
-      border-radius: 10px;
-      padding: 10px 12px;
-      margin-bottom: 12px;
-    }
-    .bill-left { flex: 1.8; }
-    .bill-right {
-      flex: 1;
-      border-left: 1px solid #e4e4e7;
-      padding-left: 12px;
-    }
-    .box-label {
-      margin: 0 0 3px;
-      font-size: 10px;
-      font-weight: 700;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
-      color: #71717a;
-    }
-    .party-title {
-      margin: 0 0 2px;
-      font-size: 14px;
-      font-weight: 700;
-      color: #18181b;
-    }
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      border: 1px solid #d4d4d8;
-      margin-bottom: 10px;
-    }
-    th, td {
-      padding: 7px 8px;
-      border-bottom: 1px solid #e4e4e7;
-      border-right: 1px solid #e4e4e7;
-      vertical-align: top;
-      font-size: 11.5px;
-    }
-    th:last-child, td:last-child { border-right: none; }
-    thead tr {
-      background: #f4f4f5;
-      border-bottom: 1px solid #d4d4d8;
-      color: #27272a;
-      font-weight: 700;
-    }
-    .item-name { font-weight: 600; color: #18181b; }
-    .item-sub { font-size: 10.5px; color: #71717a; }
-    .summary-bar {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 12px;
-      background: #fafafa;
-      border: 1px solid #d4d4d8;
-      border-radius: 10px;
-      padding: 8px 12px;
-      margin-bottom: 12px;
-    }
-    .footer-row {
-      display: flex;
-      justify-content: space-between;
-      align-items: flex-start;
-      gap: 16px;
-      margin-bottom: 18px;
-    }
-    .qr-area {
-      display: flex;
-      align-items: flex-start;
-      gap: 12px;
-      flex: 1.5;
-    }
-    .qr-card {
-      border: 1px solid #d4d4d8;
-      border-radius: 10px;
-      padding: 5px;
-      text-align: center;
-      background: #ffffff;
-      flex-shrink: 0;
-    }
-    .qr-img {
-      width: 84px;
-      height: 84px;
-      object-fit: contain;
-      display: block;
-    }
-    .qr-cap {
-      display: block;
-      margin-top: 3px;
-      font-size: 9px;
-      font-weight: 700;
-      letter-spacing: 0.04em;
-      text-transform: uppercase;
-      color: #52525b;
-    }
-    .totals {
-      width: 220px;
-      flex-shrink: 0;
-    }
-    .tot-line {
-      display: flex;
-      justify-content: space-between;
-      padding: 2px 0;
-      font-size: 11.5px;
-    }
-    .tot-grand {
-      display: flex;
-      justify-content: space-between;
-      margin-top: 5px;
-      padding-top: 6px;
-      border-top: 2px solid #27272a;
-      font-size: 14px;
-      font-weight: 800;
-      color: #18181b;
-    }
-    .sign-row {
-      display: flex;
-      justify-content: space-between;
-      gap: 24px;
-      padding-top: 14px;
-      border-top: 1px solid #e4e4e7;
-    }
-    .sign-box {
-      flex: 1;
-      padding-top: 28px;
-      border-top: 1px dashed #a1a1aa;
-    }
-    .sign-box.right { text-align: right; }
-  </style>
-</head>
-<body>
-  <div class="sheet">
+  const renderCopy = (copyTitle: 'CUSTOMER COPY' | 'OFFICE COPY') => `
+  <section class="copy-block">
     <div class="header">
       <div class="brand-wrap">
         <img class="logo" src="${escapeHtml(logoSrc)}" alt="A I Enterprises" />
@@ -328,15 +100,18 @@ export function buildInvoicePrintHtml(
           <p class="meta-line">Web: aiienterprises.in &middot; Email: sales@blisspremiumagarbatti.com${
             settings?.phone ? ` &middot; Ph: ${escapeHtml(settings.phone)}` : ''
           }</p>
-          <p class="meta-line bold" style="color:#27272a">HSN Classification: ${escapeHtml(
+          <p class="meta-line bold" style="color:#27272a">HSN: ${escapeHtml(
             settings?.defaultHsn || '33074100'
           )}${settings?.gstin ? ` &middot; GSTIN: ${escapeHtml(settings.gstin)}` : ''}</p>
         </div>
       </div>
       <div class="doc-box">
-        <span class="badge">${escapeHtml(badgeText)}</span>
+        <div class="badge-row">
+          <span class="copy-pill">${copyTitle}</span>
+          <span class="badge">${escapeHtml(badgeText)}</span>
+        </div>
         <div class="doc-no num">${escapeHtml(inv.docNumber)}</div>
-        <div class="meta-line num"><strong>Order Ref:</strong> ${escapeHtml(inv.orderRef || 'DIRECT')}</div>
+        <div class="meta-line num"><strong>Ref:</strong> ${escapeHtml(inv.orderRef || 'DIRECT')}</div>
         <div class="meta-line num">Date: ${escapeHtml(inv.docDate)}${
     inv.dueDate ? ` &middot; Due: ${escapeHtml(inv.dueDate)}` : ''
   }</div>
@@ -345,33 +120,32 @@ export function buildInvoicePrintHtml(
 
     <div class="bill-grid">
       <div class="bill-left">
-        <p class="box-label">Bill To / Consignee</p>
-        <p class="party-title">${escapeHtml(inv.partyName)}</p>
-        ${inv.partyAddress ? `<p class="meta-line" style="color:#3f3f46">${escapeHtml(inv.partyAddress)}</p>` : ''}
-        <p class="meta-line">Zone: ${escapeHtml(inv.partyZone)} &middot; Ph: ${escapeHtml(inv.partyPhone)}${
+        <span class="box-label">Bill To / Consignee:</span>
+        <span class="party-title">${escapeHtml(inv.partyName)}</span>
+        <p class="meta-line">${
+          inv.partyAddress ? `${escapeHtml(inv.partyAddress)} &middot; ` : ''
+        }Zone: ${escapeHtml(inv.partyZone)} &middot; Ph: ${escapeHtml(inv.partyPhone)}${
     inv.partyGstin ? ` &middot; GSTIN: ${escapeHtml(inv.partyGstin)}` : ''
   }</p>
       </div>
       <div class="bill-right">
-        <p class="box-label">Order Metadata</p>
         <p class="meta-line" style="color:#18181b"><strong>Booked By:</strong> ${escapeHtml(
           inv.bookedByName || 'Office / Direct'
         )}</p>
-        <p class="meta-line"><strong>Place of Supply:</strong> Maharashtra (27)</p>
-        <p class="meta-line"><strong>Tax Regime:</strong> ${escapeHtml(taxRegimeText)}</p>
+        <p class="meta-line"><strong>Supply:</strong> Maharashtra (27) &middot; ${escapeHtml(taxRegimeText)}</p>
       </div>
     </div>
 
     <table>
       <thead>
         <tr>
-          <th class="center" style="width:34px">#</th>
+          <th class="center" style="width:26px">#</th>
           <th>Product Description</th>
-          <th style="width:76px">HSN</th>
-          <th class="right" style="width:82px">Qty</th>
-          <th class="right" style="width:76px">Rate</th>
-          ${showGstCol ? `<th class="right" style="width:52px">GST%</th>` : ''}
-          <th class="right" style="width:88px">Amount</th>
+          <th style="width:62px">HSN</th>
+          <th class="right" style="width:68px">Qty</th>
+          <th class="right" style="width:60px">Rate</th>
+          ${showGstCol ? `<th class="right" style="width:42px">GST%</th>` : ''}
+          <th class="right" style="width:72px">Amount</th>
         </tr>
       </thead>
       <tbody>
@@ -381,12 +155,14 @@ export function buildInvoicePrintHtml(
 
     <div class="summary-bar">
       <div>
-        <div class="box-label" style="margin-bottom:1px">Total Outers / Boxes</div>
-        <div class="num bold" style="font-size:14px">${escapeHtml(totalOuters)} Outers</div>
+        <span class="box-label">Total Outers:</span>
+        <span class="num bold" style="font-size:11px;margin-left:4px">${escapeHtml(totalOuters)} Outers</span>
       </div>
       <div class="right">
-        <div class="box-label" style="margin-bottom:1px">Grand Total (In Words)</div>
-        <div class="bold" style="font-size:12px">${escapeHtml(amountInWordsINR(inv.grandTotal))}</div>
+        <span class="box-label">In Words:</span>
+        <span class="bold" style="font-size:10px;margin-left:4px">${escapeHtml(
+          amountInWordsINR(inv.grandTotal)
+        )}</span>
       </div>
     </div>
 
@@ -394,7 +170,7 @@ export function buildInvoicePrintHtml(
       <div class="qr-area">
         <div class="qr-card">
           <img class="qr-img" src="${escapeHtml(qrSrc)}" alt="A I Enterprises UPI QR" />
-          <span class="qr-cap">Scan &amp; Pay UPI</span>
+          <span class="qr-cap">Scan &amp; Pay</span>
         </div>
         <div>
           ${
@@ -410,7 +186,7 @@ export function buildInvoicePrintHtml(
               : ''
           }
           ${inv.notes ? `<p class="meta-line"><strong>Notes:</strong> ${escapeHtml(inv.notes)}</p>` : ''}
-          <p class="meta-line" style="font-size:10px;color:#71717a;margin-top:4px">
+          <p class="meta-line" style="font-size:8.5px;color:#71717a;margin-top:2px">
             Terms: Goods once sold will not be taken back. Subject to Chhatrapati Sambhajinagar jurisdiction.
           </p>
         </div>
@@ -470,14 +246,289 @@ export function buildInvoicePrintHtml(
 
     <div class="sign-row">
       <div class="sign-box">
-        <div class="bold" style="color:#27272a">Receiver's Signature</div>
-        <div style="font-size:10px;color:#71717a">Shop Stamp / Sign with Date</div>
+        <div class="bold" style="color:#27272a;font-size:9.5px">Receiver's Signature</div>
+        <div style="font-size:8.5px;color:#71717a">Shop Stamp / Sign with Date</div>
       </div>
       <div class="sign-box right">
-        <div class="bold" style="color:#18181b">For A I Enterprises</div>
-        <div style="font-size:10px;color:#71717a">Authorised Signatory</div>
+        <div class="bold" style="color:#18181b;font-size:9.5px">For A I Enterprises</div>
+        <div style="font-size:8.5px;color:#71717a">Authorised Signatory</div>
       </div>
     </div>
+  </section>`;
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>${escapeHtml(inv.docNumber)} - ${escapeHtml(inv.partyName)}</title>
+  <style>
+    @page { size: A4 portrait; margin: 6mm 8mm; }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: #ffffff;
+      color: #18181b;
+      font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
+      font-size: ${isCompactList ? '9px' : '10px'};
+      line-height: 1.28;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    .sheet {
+      width: 100%;
+      max-width: 760px;
+      margin: 0 auto;
+    }
+    .copy-block {
+      break-inside: avoid;
+      page-break-inside: avoid;
+      padding: 4px 0;
+    }
+    .tear-divider {
+      margin: 8px 0;
+      border-top: 1.5px dashed #52525b;
+      text-align: center;
+      height: 8px;
+      position: relative;
+    }
+    .tear-divider span {
+      position: relative;
+      top: -8px;
+      background: #ffffff;
+      padding: 0 10px;
+      font-size: 8.5px;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      color: #52525b;
+    }
+    .num {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    .right { text-align: right; }
+    .center { text-align: center; }
+    .bold { font-weight: 700; }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 10px;
+      border-bottom: 1.5px solid #27272a;
+      padding-bottom: 6px;
+      margin-bottom: 6px;
+    }
+    .brand-wrap {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+    }
+    .logo {
+      width: 40px;
+      height: 40px;
+      object-fit: contain;
+      border: 1px solid #e4e4e7;
+      border-radius: 7px;
+      padding: 2px;
+      background: #ffffff;
+      flex-shrink: 0;
+    }
+    .company-name {
+      margin: 0;
+      font-size: 13.5px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      color: #18181b;
+    }
+    .brand-sub {
+      margin: 0 0 1px;
+      font-size: 9px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: #92400e;
+    }
+    .meta-line {
+      margin: 0;
+      font-size: 9.2px;
+      color: #52525b;
+      line-height: 1.3;
+    }
+    .doc-box {
+      text-align: right;
+      flex-shrink: 0;
+    }
+    .badge-row {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .copy-pill {
+      display: inline-block;
+      padding: 2px 6px;
+      border-radius: 4px;
+      border: 1px solid #27272a;
+      background: #f4f4f5;
+      color: #18181b;
+      font-size: 8.5px;
+      font-weight: 800;
+      letter-spacing: 0.05em;
+    }
+    .badge {
+      display: inline-block;
+      padding: 2.5px 7px;
+      border-radius: 4px;
+      background: ${badgeBg};
+      color: #ffffff;
+      font-size: 8.5px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+    .doc-no {
+      margin: 2px 0 1px;
+      font-size: 12.5px;
+      font-weight: 800;
+      color: #18181b;
+    }
+    .bill-grid {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      background: #fafafa;
+      border: 1px solid #e4e4e7;
+      border-radius: 6px;
+      padding: 5px 8px;
+      margin-bottom: 6px;
+    }
+    .bill-left { flex: 1.7; }
+    .bill-right {
+      flex: 1;
+      border-left: 1px solid #e4e4e7;
+      padding-left: 8px;
+    }
+    .box-label {
+      font-size: 8.5px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: #71717a;
+    }
+    .party-title {
+      font-size: 11px;
+      font-weight: 700;
+      color: #18181b;
+      margin-left: 4px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      border: 1px solid #d4d4d8;
+      margin-bottom: 5px;
+    }
+    th, td {
+      padding: ${isCompactList ? '2.5px 5px' : '3.5px 6px'};
+      border-bottom: 1px solid #e4e4e7;
+      border-right: 1px solid #e4e4e7;
+      vertical-align: middle;
+      font-size: ${isCompactList ? '9px' : '9.5px'};
+    }
+    th:last-child, td:last-child { border-right: none; }
+    thead tr {
+      background: #f4f4f5;
+      border-bottom: 1px solid #d4d4d8;
+      color: #27272a;
+      font-weight: 700;
+    }
+    .item-name { font-weight: 600; color: #18181b; }
+    .item-sub { font-size: 8.5px; color: #71717a; }
+    .summary-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      background: #fafafa;
+      border: 1px solid #d4d4d8;
+      border-radius: 6px;
+      padding: 4px 8px;
+      margin-bottom: 6px;
+    }
+    .footer-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      margin-bottom: 6px;
+    }
+    .qr-area {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      flex: 1.5;
+    }
+    .qr-card {
+      border: 1px solid #d4d4d8;
+      border-radius: 6px;
+      padding: 3px;
+      text-align: center;
+      background: #ffffff;
+      flex-shrink: 0;
+    }
+    .qr-img {
+      width: 54px;
+      height: 54px;
+      object-fit: contain;
+      display: block;
+    }
+    .qr-cap {
+      display: block;
+      margin-top: 1px;
+      font-size: 7.5px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: #52525b;
+    }
+    .totals {
+      width: 185px;
+      flex-shrink: 0;
+    }
+    .tot-line {
+      display: flex;
+      justify-content: space-between;
+      padding: 1px 0;
+      font-size: 9.5px;
+    }
+    .tot-grand {
+      display: flex;
+      justify-content: space-between;
+      margin-top: 3px;
+      padding-top: 3px;
+      border-top: 1.5px solid #27272a;
+      font-size: 11.5px;
+      font-weight: 800;
+      color: #18181b;
+    }
+    .sign-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 20px;
+      padding-top: 14px;
+      margin-top: 2px;
+    }
+    .sign-box {
+      flex: 1;
+      padding-top: 4px;
+      border-top: 1px dashed #a1a1aa;
+    }
+    .sign-box.right { text-align: right; }
+  </style>
+</head>
+<body>
+  <div class="sheet">
+    ${renderCopy('CUSTOMER COPY')}
+    <div class="tear-divider"><span>- - - - - - - - - - - - CUT HERE - - - - - - - - - - - -</span></div>
+    ${renderCopy('OFFICE COPY')}
   </div>
 </body>
 </html>`;

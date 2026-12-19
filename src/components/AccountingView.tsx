@@ -166,6 +166,11 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
     activeRole === 'superadmin' ||
     activeRole === 'accountant' ||
     activeRole === 'marketing_coordinator';
+  const canVerifyPayments =
+    activeRole === 'owner' ||
+    activeRole === 'superadmin' ||
+    activeRole === 'accountant' ||
+    activeRole === 'marketing_coordinator';
 
   const fetchOverview = useCallback(async () => {
     const token = getToken();
@@ -1358,83 +1363,79 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
             </div>
 
             <div className="md:hidden space-y-2.5">
-              {filteredInvoices.map((inv) => (
+              {filteredLedgers.map((r: PartyLedgerRow) => (
                 <div
-                  key={inv.id}
+                  key={r.accountId}
                   className="rounded-xl border border-zinc-200 bg-zinc-50/60 p-3.5 space-y-2 text-xs"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <span className="font-mono-num font-bold text-zinc-900">
-                        {inv.docNumber}
-                      </span>
-                      <span className="ml-1.5 text-[11px] text-zinc-500">
-                        {DOC_TYPE_LABELS[inv.docType]}
-                      </span>
-                      <p className="font-semibold text-zinc-900 truncate mt-0.5">
-                        {inv.partyName}
-                      </p>
-                      <p className="text-[11px] text-zinc-500">
-                        {inv.docDate} · {inv.partyZone}
+                      <p className="font-semibold text-zinc-900 truncate">{r.businessName}</p>
+                      <p className="text-[11px] text-zinc-500 capitalize">
+                        {r.zone} · {r.accountType}
+                        {r.gstin ? ` · GSTIN ${r.gstin}` : ''}
                       </p>
                     </div>
                     <div className="text-right shrink-0">
-                      <p className="font-mono-num font-bold text-sm text-zinc-900">
-                        {formatINR(inv.grandTotal)}
-                      </p>
-                      <span
-                        className={`inline-block mt-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                          inv.status === 'Cancelled'
-                            ? 'bg-red-100 text-red-700'
-                            : inv.status === 'Converted'
-                            ? 'bg-blue-100 text-blue-800'
-                            : 'bg-emerald-100 text-emerald-800'
+                      <p
+                        className={`font-mono-num font-bold text-sm ${
+                          r.isOverdue || r.overCreditLimit
+                            ? 'text-red-700'
+                            : r.balanceDue > 0
+                            ? 'text-amber-900'
+                            : 'text-emerald-700'
                         }`}
                       >
-                        {inv.status}
-                      </span>
+                        {formatINR(r.balanceDue)}
+                      </p>
+                      <p className="text-[10px] text-zinc-500">
+                        Paid {formatINR(r.paidVerified)} · {r.creditDays}d
+                      </p>
                     </div>
                   </div>
-                  <div className="flex flex-wrap gap-1.5 pt-1 border-t border-zinc-200/70">
-                    <button
-                      type="button"
-                      onClick={() => openPreviewBill(inv)}
-                      className="flex-1 min-h-[34px] inline-flex items-center justify-center gap-1 rounded-lg border border-zinc-200 bg-white text-zinc-700 font-semibold cursor-pointer"
-                    >
-                      <Eye className="w-3.5 h-3.5" />
-                      View
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDirectPrintBill(inv)}
-                      className="flex-1 min-h-[34px] inline-flex items-center justify-center gap-1 rounded-lg bg-zinc-900 text-white font-semibold cursor-pointer"
-                    >
-                      <Printer className="w-3.5 h-3.5" />
-                      Print / PDF
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => copyWhatsAppBill(inv)}
-                      className="px-2.5 min-h-[34px] rounded-lg border border-zinc-200 bg-white text-zinc-700 cursor-pointer"
-                      title="Copy WhatsApp summary"
-                    >
-                      <Copy className="w-3.5 h-3.5" />
-                    </button>
-                    {canManageInvoices && inv.docType === 'ESTIMATE' && inv.status === 'Issued' && (
+                  {canEditAccounting && (
+                    <div className="flex gap-1.5 pt-1 border-t border-zinc-200/70">
                       <button
                         type="button"
-                        onClick={() => openConvertEstimate(inv)}
-                        className="px-2.5 min-h-[34px] rounded-lg bg-emerald-700 text-white font-semibold cursor-pointer"
+                        onClick={() =>
+                          setPayModal({
+                            accountId: r.accountId,
+                            partyName: r.businessName,
+                            entryType: 'PAYMENT',
+                            paymentMode: 'Cash',
+                            amount: r.balanceDue > 0 ? String(Math.round(r.balanceDue)) : '',
+                            paymentDate: overview?.dateIST || bootstrapData.dateIST,
+                            referenceNo: '',
+                            notes: '',
+                          })
+                        }
+                        className="flex-1 min-h-[34px] px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
                       >
-                        Make Invoice
+                        <IndianRupee className="w-3 h-3" />
+                        Receive / Credit
                       </button>
-                    )}
-                  </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCreditModal({
+                            accountId: r.accountId,
+                            businessName: r.businessName,
+                            gstin: r.gstin,
+                            creditLimit: r.creditLimit !== null ? String(r.creditLimit) : '',
+                            creditDays: String(r.creditDays),
+                          })
+                        }
+                        className="px-2.5 min-h-[34px] rounded-lg border border-zinc-200 bg-white text-zinc-700 text-[11px] font-medium cursor-pointer"
+                      >
+                        GSTIN / Limit
+                      </button>
+                    </div>
+                  )}
                 </div>
               ))}
-              {filteredInvoices.length === 0 && (
+              {filteredLedgers.length === 0 && (
                 <p className="py-6 text-center text-xs text-zinc-500">
-                  No invoices, estimates, or delivery challans yet.
+                  No outlets match your filter.
                 </p>
               )}
             </div>
@@ -1667,7 +1668,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                           View UPI Screenshot
                         </button>
                       )}
-                      {canEditAccounting && (
+                      {canVerifyPayments && (
                         <>
                           <button
                             type="button"
@@ -1737,83 +1738,79 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
             </div>
 
             <div className="md:hidden space-y-2.5">
-              {filteredInvoices.map((inv) => (
+              {filteredLedgers.map((r: PartyLedgerRow) => (
                 <div
-                  key={inv.id}
+                  key={r.accountId}
                   className="rounded-xl border border-zinc-200 bg-zinc-50/60 p-3.5 space-y-2 text-xs"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <span className="font-mono-num font-bold text-zinc-900">
-                        {inv.docNumber}
-                      </span>
-                      <span className="ml-1.5 text-[11px] text-zinc-500">
-                        {DOC_TYPE_LABELS[inv.docType]}
-                      </span>
-                      <p className="font-semibold text-zinc-900 truncate mt-0.5">
-                        {inv.partyName}
-                      </p>
-                      <p className="text-[11px] text-zinc-500">
-                        {inv.docDate} · {inv.partyZone}
+                      <p className="font-semibold text-zinc-900 truncate">{r.businessName}</p>
+                      <p className="text-[11px] text-zinc-500 capitalize">
+                        {r.zone} · {r.accountType}
+                        {r.gstin ? ` · GSTIN ${r.gstin}` : ''}
                       </p>
                     </div>
                     <div className="text-right shrink-0">
-                      <p className="font-mono-num font-bold text-sm text-zinc-900">
-                        {formatINR(inv.grandTotal)}
-                      </p>
-                      <span
-                        className={`inline-block mt-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                          inv.status === 'Cancelled'
-                            ? 'bg-red-100 text-red-700'
-                            : inv.status === 'Converted'
-                            ? 'bg-blue-100 text-blue-800'
-                            : 'bg-emerald-100 text-emerald-800'
+                      <p
+                        className={`font-mono-num font-bold text-sm ${
+                          r.isOverdue || r.overCreditLimit
+                            ? 'text-red-700'
+                            : r.balanceDue > 0
+                            ? 'text-amber-900'
+                            : 'text-emerald-700'
                         }`}
                       >
-                        {inv.status}
-                      </span>
+                        {formatINR(r.balanceDue)}
+                      </p>
+                      <p className="text-[10px] text-zinc-500">
+                        Paid {formatINR(r.paidVerified)} · {r.creditDays}d
+                      </p>
                     </div>
                   </div>
-                  <div className="flex flex-wrap gap-1.5 pt-1 border-t border-zinc-200/70">
-                    <button
-                      type="button"
-                      onClick={() => openPreviewBill(inv)}
-                      className="flex-1 min-h-[34px] inline-flex items-center justify-center gap-1 rounded-lg border border-zinc-200 bg-white text-zinc-700 font-semibold cursor-pointer"
-                    >
-                      <Eye className="w-3.5 h-3.5" />
-                      View
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDirectPrintBill(inv)}
-                      className="flex-1 min-h-[34px] inline-flex items-center justify-center gap-1 rounded-lg bg-zinc-900 text-white font-semibold cursor-pointer"
-                    >
-                      <Printer className="w-3.5 h-3.5" />
-                      Print / PDF
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => copyWhatsAppBill(inv)}
-                      className="px-2.5 min-h-[34px] rounded-lg border border-zinc-200 bg-white text-zinc-700 cursor-pointer"
-                      title="Copy WhatsApp summary"
-                    >
-                      <Copy className="w-3.5 h-3.5" />
-                    </button>
-                    {canManageInvoices && inv.docType === 'ESTIMATE' && inv.status === 'Issued' && (
+                  {canEditAccounting && (
+                    <div className="flex gap-1.5 pt-1 border-t border-zinc-200/70">
                       <button
                         type="button"
-                        onClick={() => openConvertEstimate(inv)}
-                        className="px-2.5 min-h-[34px] rounded-lg bg-emerald-700 text-white font-semibold cursor-pointer"
+                        onClick={() =>
+                          setPayModal({
+                            accountId: r.accountId,
+                            partyName: r.businessName,
+                            entryType: 'PAYMENT',
+                            paymentMode: 'Cash',
+                            amount: r.balanceDue > 0 ? String(Math.round(r.balanceDue)) : '',
+                            paymentDate: overview?.dateIST || bootstrapData.dateIST,
+                            referenceNo: '',
+                            notes: '',
+                          })
+                        }
+                        className="flex-1 min-h-[34px] px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
                       >
-                        Make Invoice
+                        <IndianRupee className="w-3 h-3" />
+                        Receive / Credit
                       </button>
-                    )}
-                  </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCreditModal({
+                            accountId: r.accountId,
+                            businessName: r.businessName,
+                            gstin: r.gstin,
+                            creditLimit: r.creditLimit !== null ? String(r.creditLimit) : '',
+                            creditDays: String(r.creditDays),
+                          })
+                        }
+                        className="px-2.5 min-h-[34px] rounded-lg border border-zinc-200 bg-white text-zinc-700 text-[11px] font-medium cursor-pointer"
+                      >
+                        GSTIN / Limit
+                      </button>
+                    </div>
+                  )}
                 </div>
               ))}
-              {filteredInvoices.length === 0 && (
+              {filteredLedgers.length === 0 && (
                 <p className="py-6 text-center text-xs text-zinc-500">
-                  No invoices, estimates, or delivery challans yet.
+                  No outlets match your filter.
                 </p>
               )}
             </div>
@@ -1979,6 +1976,34 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                             >
                               Screenshot
                             </button>
+                          )}
+                          {canVerifyPayments && p.verificationStatus === 'Pending Verification' && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await callAccounting(`/api/accounting/payments/${p.id}/verify`, 'PATCH', {
+                                    action: 'verify',
+                                  });
+                                  setNotice(`Verified ${p.paymentMode} receipt of ${formatINR(p.amount)} from ${p.partyName}.`);
+                                }}
+                                className="px-2 py-0.5 rounded bg-emerald-700 text-white text-[10px] font-semibold cursor-pointer"
+                              >
+                                Approve
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await callAccounting(`/api/accounting/payments/${p.id}/verify`, 'PATCH', {
+                                    action: 'reject',
+                                  });
+                                  setNotice(`Marked pending collection from ${p.partyName} as Rejected.`);
+                                }}
+                                className="px-2 py-0.5 rounded border border-red-200 text-red-700 text-[10px] font-semibold cursor-pointer"
+                              >
+                                Reject
+                              </button>
+                            </>
                           )}
                         </div>
                       </td>
@@ -2739,18 +2764,18 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
             (sum, it) => sum + Number(it.qty || 0),
             0
           );
-          const billSheetContent = (
-            <div className="space-y-2.5 text-xs text-zinc-900 bg-white">
+          const renderBillCopy = (copyLabel: 'CUSTOMER COPY' | 'OFFICE COPY') => (
+            <div className="space-y-2 text-xs text-zinc-900 bg-white">
               {/* Enterprise Brand Header */}
-              <div className="flex flex-wrap justify-between items-start gap-3 border-b-2 border-zinc-800 pb-2.5">
+              <div className="flex flex-wrap justify-between items-start gap-3 border-b-2 border-zinc-800 pb-2">
                 <div className="flex items-start gap-2.5">
                   <img
                     src={companyLogoUrl}
                     alt="A I Enterprises"
-                    className="w-12 h-12 object-contain rounded-lg border border-zinc-200 bg-white p-0.5 shrink-0"
+                    className="w-11 h-11 object-contain rounded-lg border border-zinc-200 bg-white p-0.5 shrink-0"
                   />
                   <div className="space-y-0.5 leading-tight">
-                    <h2 className="text-base font-extrabold tracking-tight text-zinc-900 leading-tight">
+                    <h2 className="text-sm sm:text-base font-extrabold tracking-tight text-zinc-900 leading-tight">
                       {overview?.settings.companyName || 'A I Enterprises'}
                     </h2>
                     <p className="text-[10px] font-bold uppercase tracking-wider text-amber-800">
@@ -2772,26 +2797,31 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                 </div>
 
                 <div className="text-right space-y-0.5">
-                  <span
-                    className={`inline-block px-2.5 py-1 rounded font-bold uppercase tracking-wider text-[10px] ${
-                      printDoc.taxMode === 'NONE'
-                        ? 'bg-zinc-900 text-white'
-                        : 'bg-amber-800 text-white'
-                    }`}
-                  >
-                    {printDoc.docType === 'TAX_INVOICE'
-                      ? printDoc.taxMode === 'NONE'
-                        ? 'BILL OF SUPPLY (NON-GST)'
-                        : 'TAX INVOICE (GST)'
-                      : DOC_TYPE_LABELS[printDoc.docType]}
-                  </span>
-                  <p className="font-mono-num font-bold text-sm sm:text-base text-zinc-900 pt-0.5">
+                  <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                    <span className="px-2 py-0.5 rounded border border-zinc-800 bg-zinc-100 text-zinc-900 font-extrabold uppercase tracking-wider text-[10px]">
+                      {copyLabel}
+                    </span>
+                    <span
+                      className={`inline-block px-2 py-0.5 rounded font-bold uppercase tracking-wider text-[10px] ${
+                        printDoc.taxMode === 'NONE'
+                          ? 'bg-zinc-900 text-white'
+                          : 'bg-amber-800 text-white'
+                      }`}
+                    >
+                      {printDoc.docType === 'TAX_INVOICE'
+                        ? printDoc.taxMode === 'NONE'
+                          ? 'BILL OF SUPPLY (NON-GST)'
+                          : 'TAX INVOICE (GST)'
+                        : DOC_TYPE_LABELS[printDoc.docType]}
+                    </span>
+                  </div>
+                  <p className="font-mono-num font-bold text-sm text-zinc-900 pt-0.5">
                     {printDoc.docNumber}
                   </p>
-                  <p className="text-zinc-700 font-mono-num">
+                  <p className="text-[11px] text-zinc-700 font-mono-num">
                     <strong>Order Ref:</strong> {printDoc.orderRef || 'DIRECT'}
                   </p>
-                  <p className="text-zinc-600 font-mono-num">
+                  <p className="text-[11px] text-zinc-600 font-mono-num">
                     Date: {printDoc.docDate}
                     {printDoc.dueDate ? ` · Due: ${printDoc.dueDate}` : ''}
                   </p>
@@ -3043,11 +3073,18 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                   </div>
                 </div>
 
-                <div className="flex-1 overflow-y-auto p-2.5 sm:p-4 bg-zinc-100/70">
-                  <div className="bg-white border border-zinc-200 rounded-xl p-3.5 sm:p-5 shadow-xs max-w-[700px] mx-auto">
-                    {billSheetContent}
-                  </div>
-                </div>
+                    <div className="flex-1 overflow-y-auto p-2.5 sm:p-4 bg-zinc-100/70">
+                      <div className="bg-white border border-zinc-200 rounded-xl p-3.5 sm:p-5 shadow-xs max-w-[700px] mx-auto space-y-4">
+                        {renderBillCopy('CUSTOMER COPY')}
+                        <div className="relative py-2 flex items-center justify-center">
+                          <div className="w-full border-t-2 border-dashed border-zinc-400" />
+                          <span className="absolute bg-white px-3 text-[10px] font-bold tracking-widest text-zinc-500 uppercase">
+                            ------ Cut Here ------
+                          </span>
+                        </div>
+                        {renderBillCopy('OFFICE COPY')}
+                      </div>
+                    </div>
               </div>
             </div>
           );

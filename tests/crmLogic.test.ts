@@ -333,6 +333,9 @@ describe('Bliss CRM Core Business Logic', () => {
       ],
     });
     expect(html).toContain('BILL OF SUPPLY (NON-GST)');
+    expect(html).toContain('CUSTOMER COPY');
+    expect(html).toContain('OFFICE COPY');
+    expect(html).toContain('CUT HERE');
     expect(html).toContain('INV-0004');
     expect(html).toContain('REF-1612-7E69');
     expect(html).toContain('Mr. Nagori Saiffuddin');
