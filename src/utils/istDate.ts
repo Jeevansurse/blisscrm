@@ -278,41 +278,61 @@ export function buildRepDailyReports(params: {
     const collectionPct = collectionPctNum.toFixed(2);
     const orderPct = totalVisits > 0 ? Math.round((bookedOrders / totalVisits) * 100) : 0;
 
-    // Collect timestamps on dateIST to compute Opening Time, Closing Time, Positive Working
-    const tsPoints: { ms: number; iso: string }[] = [];
-    const pushTs = (iso?: string | null) => {
-      if (!iso) return;
+    // Collect timestamps on dateIST to compute Opening Time, Closing Time, Positive Working.
+    // Working time is anchored to the rep's first storefront photo time (not reporting check-in or early GPS pings).
+    const parsePoint = (iso?: string | null): { ms: number; iso: string } | null => {
+      if (!iso) return null;
       const ms = new Date(iso).getTime();
-      if (!Number.isNaN(ms)) {
-        tsPoints.push({ ms, iso });
+      return Number.isNaN(ms) ? null : { ms, iso };
+    };
+
+    const storefrontPhotoPoints: { ms: number; iso: string }[] = [];
+    const fieldActionPoints: { ms: number; iso: string }[] = [];
+    const closingCandidates: { ms: number; iso: string }[] = [];
+
+    const addPoint = (target: { ms: number; iso: string }[], iso?: string | null) => {
+      const pt = parsePoint(iso);
+      if (pt) {
+        target.push(pt);
+        closingCandidates.push(pt);
       }
     };
 
     const beat = beatByRep.get(repId);
     if (beat) {
-      pushTs(beat.reportingCheckinAt);
-      pushTs(beat.firstOutletCheckinAt);
+      addPoint(storefrontPhotoPoints, beat.firstOutletCheckinAt);
     }
-    for (const o of repOrders) pushTs(o.createdAt);
-    for (const a of addedToday) pushTs(a.createdAt);
+    for (const o of repOrders) {
+      if (o.photoUrl) {
+        addPoint(storefrontPhotoPoints, o.createdAt);
+      } else {
+        addPoint(fieldActionPoints, o.createdAt);
+      }
+    }
+    for (const a of addedToday) addPoint(fieldActionPoints, a.createdAt);
     for (const s of params.shopSamples || []) {
       if (s.salesRepId === repId && (!s.sampleDate || s.sampleDate === params.dateIST)) {
-        pushTs(s.createdAt);
+        addPoint(fieldActionPoints, s.createdAt);
       }
     }
     for (const p of params.repLocations || []) {
       if (p.userId === repId && (!p.pingDate || p.pingDate === params.dateIST)) {
-        pushTs(p.createdAt);
+        const pt = parsePoint(p.createdAt);
+        if (pt) closingCandidates.push(pt);
       }
     }
 
-    tsPoints.sort((a, b) => a.ms - b.ms);
+    const startCandidates = storefrontPhotoPoints.length > 0 ? storefrontPhotoPoints : fieldActionPoints;
+    startCandidates.sort((a, b) => a.ms - b.ms);
     let openingTime = '—';
     let closingTime = '—';
     let positiveWorking = '—';
-    if (tsPoints.length > 0) {
-      const first = tsPoints[0];
-      const last = tsPoints[tsPoints.length - 1];
+    if (startCandidates.length > 0) {
+      const first = startCandidates[0];
+      const validClosing = closingCandidates
+        .filter((pt) => pt.ms >= first.ms)
+        .sort((a, b) => a.ms - b.ms);
+      const last = validClosing[validClosing.length - 1] ?? first;
       openingTime = formatTimeIST(first.iso);
       closingTime = formatTimeIST(last.iso);
       const diffMins = Math.max(0, Math.round((last.ms - first.ms) / 60000));

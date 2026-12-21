@@ -491,6 +491,20 @@ describe('Bliss CRM Core Business Logic', () => {
           createdAt: '2026-12-16T12:00:00+05:30',
         },
       ],
+      repLocations: [
+        {
+          id: 1,
+          userId: 'u-rep1',
+          repName: 'Mr. Nagori Saiffuddin',
+          pingDate: '2026-12-16',
+          lat: 20.305,
+          lng: 75.652,
+          accuracyM: null,
+          source: 'heartbeat',
+          note: null,
+          createdAt: '2026-12-16T09:52:00+05:30',
+        },
+      ],
     });
     expect(reports).toHaveLength(1);
     const r = reports[0];
@@ -502,12 +516,58 @@ describe('Bliss CRM Core Business Logic', () => {
     expect(r.retailersAdded).toBe(1);
     expect(r.wholesalersAdded).toBe(1);
     expect(r.collectionPct).toBe('18.16');
-    expect(r.positiveWorking).toBe('3hrs 57min');
+    expect(r.openingTime).toMatch(/10:08\s?AM/i);
+    expect(r.closingTime).toMatch(/0?1:47\s?PM/i);
+    expect(r.positiveWorking).toBe('3hrs 39min');
     expect(r.formattedText).toContain('Date-16/12/2026');
     expect(r.formattedText).toContain('Basic target collection per day = 18450');
     expect(r.formattedText).toContain('New counter = 01');
     expect(r.formattedText).toContain('Old counter = 01');
     expect(r.formattedText).toContain('Retailers Added = 01');
     expect(r.formattedText).toContain('Wholesalers Added = 01');
+  });
+
+  it('ignores reporting check-in when no storefront photo or field action exists', () => {
+    const reports = buildRepDailyReports({
+      dateIST: '2026-12-16',
+      users: [
+        {
+          id: 'u-rep2',
+          uid: null,
+          email: null,
+          fullName: 'Kartik Pimprikar',
+          role: 'sales_rep',
+          phone: '7777777777',
+          assignedZone: 'Jalna',
+          isActive: true,
+        },
+      ],
+      dailyBeats: [
+        {
+          id: 2,
+          beatDate: '2026-12-16',
+          salesRepId: 'u-rep2',
+          repName: 'Kartik Pimprikar',
+          repPhone: '7777777777',
+          zoneName: 'Jalna',
+          targetVisits: 45,
+          targetConversions: 25,
+          targetNewShops: 10,
+          targetRevenue: 18450,
+          reportingCheckinAt: '2026-12-16T08:00:00+05:30',
+          reportingLat: 19.83,
+          reportingLng: 75.88,
+          firstOutletCheckinAt: null,
+          firstOutletPhotoUrl: null,
+          status: 'Approved',
+        },
+      ],
+      orders: [],
+      accounts: [],
+    });
+    expect(reports).toHaveLength(1);
+    expect(reports[0].openingTime).toBe('—');
+    expect(reports[0].closingTime).toBe('—');
+    expect(reports[0].positiveWorking).toBe('—');
   });
 });
