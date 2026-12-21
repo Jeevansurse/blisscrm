@@ -1,5 +1,9 @@
 DirectoryIndex index.html index.php
 
+<IfModule mod_mime.c>
+  AddType application/manifest+json .webmanifest
+</IfModule>
+
 <IfModule mod_headers.c>
   <FilesMatch "^(sw.*\.js|workbox-.*\.js|index\.html|manifest\.webmanifest)$">
     Header set Cache-Control "no-cache, no-store, must-revalidate"
