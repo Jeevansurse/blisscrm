@@ -66,6 +66,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
   const [overview, setOverview] = useState<AccountingOverviewPayload | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [showUnbilledDeliveredOnly, setShowUnbilledDeliveredOnly] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [inspectProofUrl, setInspectProofUrl] = useState<string | null>(null);
   const [editingOrderTarget, setEditingOrderTarget] = useState<EditableOrderTarget | null>(null);
@@ -1132,13 +1133,46 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                 </div>
               </div>
 
-              {billableOrders.filter((o) => !o.hasTaxInvoice).length > 0 && (
-                <>
-                  <div className="md:hidden space-y-2.5 pt-2 border-t border-zinc-100">
-                    {billableOrders
-                      .filter((o) => !o.hasTaxInvoice)
-                      .slice(0, 20)
-                      .map((o) => {
+              {(() => {
+                const unbilledAll = billableOrders.filter((o) => !o.hasTaxInvoice);
+                const unbilledDelivered = unbilledAll.filter(
+                  (o) => o.dispatchStatus === 'Delivered'
+                );
+                const displayedUnbilled = showUnbilledDeliveredOnly ? unbilledDelivered : unbilledAll;
+                const unbilledDeliveredAmt = unbilledDelivered.reduce(
+                  (sum, o) => sum + Number(o.totalAmount || 0),
+                  0
+                );
+                if (unbilledAll.length === 0) return null;
+                return (
+                  <>
+                    {unbilledDelivered.length > 0 && (
+                      <div className="rounded-xl border border-red-200 bg-red-50/80 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div className="text-red-900">
+                          <strong>{unbilledDelivered.length} Delivered Order(s)</strong> (
+                          <span className="font-mono-num font-bold">
+                            {formatINR(unbilledDeliveredAmt)}
+                          </span>
+                          ) do not have a Tax Invoice/Bill yet — generate their bill so Party Udhar
+                          reflects delivered goods.
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setShowUnbilledDeliveredOnly((v) => !v)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                            showUnbilledDeliveredOnly
+                              ? 'bg-red-800 text-white border-red-800'
+                              : 'bg-white text-red-800 border-red-300 hover:bg-red-100'
+                          }`}
+                        >
+                          {showUnbilledDeliveredOnly
+                            ? 'Show All Ready Orders'
+                            : `Filter Delivered Unbilled (${unbilledDelivered.length})`}
+                        </button>
+                      </div>
+                    )}
+                    <div className="md:hidden space-y-2.5 pt-2 border-t border-zinc-100">
+                      {displayedUnbilled.slice(0, 20).map((o) => {
                         const isApproved = o.approvalStatus === 'Approved';
                         return (
                           <div
@@ -1254,8 +1288,12 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-zinc-100">
-                      {billableOrders
-                        .filter((o) => !o.hasTaxInvoice)
+                      {(showUnbilledDeliveredOnly
+                        ? billableOrders.filter(
+                            (o) => !o.hasTaxInvoice && o.dispatchStatus === 'Delivered'
+                          )
+                        : billableOrders.filter((o) => !o.hasTaxInvoice)
+                      )
                         .slice(0, 20)
                         .map((o) => {
                           const isApproved = o.approvalStatus === 'Approved';
@@ -1358,8 +1396,9 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                   </table>
                   </div>
                 </>
-              )}
-            </section>
+                  );
+                })()}
+              </section>
           )}
 
           {/* Documents Register */}

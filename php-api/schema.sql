@@ -234,6 +234,8 @@ CREATE TABLE IF NOT EXISTS orders (
   photo_url MEDIUMTEXT NULL,
   remarks TEXT NULL,
   rate_change_reason TEXT NULL,
+  dispatch_reason TEXT NULL,
+  rescheduled_date DATE NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   INDEX idx_orders_date (order_date),
   CONSTRAINT fk_orders_rep FOREIGN KEY (sales_rep_id) REFERENCES users(id),

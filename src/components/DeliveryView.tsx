@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
+  CalendarClock,
   Camera,
   CheckCircle2,
   ChevronDown,
@@ -17,6 +19,7 @@ import {
   Table2,
   Truck,
   X,
+  XCircle,
 } from 'lucide-react';
 import type { Row, Sheet } from 'write-excel-file/browser';
 import { BootstrapPayload, OrderRecord, UserRole } from '../types';
@@ -27,26 +30,38 @@ import { isValidNumericDraft } from './NumInput';
 import { PaginationBar } from './PaginationBar';
 import { EditableOrderTarget, OrderRateApprovalModal } from './OrderRateApprovalModal';
 
+export type DeliveryFetchQuery = string | { date?: string; dateFrom?: string; dateTo?: string };
+
 interface DeliveryViewProps {
   data: BootstrapPayload;
   activeRole: UserRole;
   actualRole: UserRole;
-  onFetchOrdersByDate?: (dateIST: string) => Promise<OrderRecord[]>;
+  onFetchOrdersByDate?: (query: DeliveryFetchQuery) => Promise<OrderRecord[]>;
   onEditOrder?: (orderId: string, payload: any) => Promise<void>;
   onApproveOrder?: (orderId: string) => Promise<void>;
   onUpdateDeliveryStatus: (
     orderId: string,
-    status: 'Dispatched' | 'Delivered',
+    status: 'Dispatched' | 'Delivered' | 'Rescheduled' | 'Cancelled',
     collection?: {
       collectedAmount?: number;
       collectedMode?: 'Cash' | 'UPI' | 'Cheque';
       collectionNote?: string;
       proofDataUrl?: string;
+      reason?: string;
+      rescheduledDate?: string;
     }
   ) => Promise<void>;
 }
 
-type SortMode = 'shop' | 'address' | 'recent';
+type SortMode = 'shop' | 'address' | 'recent' | 'date_desc';
+type PeriodMode = 'today' | 'last_week' | 'last_month' | 'custom';
+
+function shiftISTDate(dateIST: string, deltaDays: number): string {
+  const parts = dateIST.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) return dateIST;
+  const d = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + deltaDays));
+  return d.toISOString().slice(0, 10);
+}
 
 export const DeliveryView: React.FC<DeliveryViewProps> = ({
   data,
@@ -61,6 +76,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
   const [zoneFilter, setZoneFilter] = useState('All');
   const [statusFilter, setStatusFilter] = useState('All');
   const [repFilter, setRepFilter] = useState('All');
+  const [periodMode, setPeriodMode] = useState<PeriodMode>('today');
   const [selectedDate, setSelectedDate] = useState<string>(() => data.dateIST);
   const [dateOrders, setDateOrders] = useState<OrderRecord[] | null>(null);
   const [loadingDate, setLoadingDate] = useState(false);
@@ -68,12 +84,22 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
   const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
   const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [dispatchModalOrder, setDispatchModalOrder] = useState<OrderRecord | null>(null);
+  const [dispatchChecked, setDispatchChecked] = useState(false);
+  const [dispatchNote, setDispatchNote] = useState('');
   const [deliverModalOrder, setDeliverModalOrder] = useState<OrderRecord | null>(null);
+  const [collectionChoice, setCollectionChoice] = useState<'paid' | 'credit'>('paid');
   const [collectedAmount, setCollectedAmount] = useState<string>('');
   const [collectedMode, setCollectedMode] = useState<'Cash' | 'UPI' | 'Cheque'>('Cash');
   const [collectionNote, setCollectionNote] = useState<string>('');
   const [upiProof, setUpiProof] = useState<{ dataUrl: string; compressedKB: number } | null>(null);
   const [compressingProof, setCompressingProof] = useState(false);
+  const [cancelReschedTarget, setCancelReschedTarget] = useState<{
+    order: OrderRecord;
+    mode: 'Cancelled' | 'Rescheduled';
+  } | null>(null);
+  const [actionReason, setActionReason] = useState('');
+  const [rescheduledDateInput, setRescheduledDateInput] = useState(() => shiftISTDate(data.dateIST, 1));
   const [editingOrderTarget, setEditingOrderTarget] = useState<EditableOrderTarget | null>(null);
   const [exporting, setExporting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -82,14 +108,26 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
   const [orderPage, setOrderPage] = useState(1);
 
   useEffect(() => {
+    setPeriodMode('today');
     setSelectedDate(data.dateIST);
     setDateOrders(null);
   }, [data.dateIST]);
 
-  const reloadSelectedDate = async (targetDate: string) => {
-    if (!targetDate) return;
+  const activeRangeLabel = useMemo(() => {
+    if (periodMode === 'last_week') {
+      return `${shiftISTDate(data.dateIST, -6)} to ${data.dateIST} (Last 7 Days)`;
+    }
+    if (periodMode === 'last_month') {
+      return `${shiftISTDate(data.dateIST, -29)} to ${data.dateIST} (Last 30 Days)`;
+    }
+    return selectedDate;
+  }, [periodMode, selectedDate, data.dateIST]);
+
+  const loadPeriod = async (mode: PeriodMode, customDate?: string) => {
+    setPeriodMode(mode);
+    const targetDate = customDate || data.dateIST;
     setSelectedDate(targetDate);
-    if (targetDate === data.dateIST) {
+    if (mode === 'today' || (mode === 'custom' && targetDate === data.dateIST)) {
       setDateOrders(null);
       return;
     }
@@ -97,13 +135,26 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
     setLoadingDate(true);
     setErrorMsg(null);
     try {
-      const list = await onFetchOrdersByDate(targetDate);
+      const query: DeliveryFetchQuery =
+        mode === 'last_week'
+          ? { dateFrom: shiftISTDate(data.dateIST, -6), dateTo: data.dateIST }
+          : mode === 'last_month'
+          ? { dateFrom: shiftISTDate(data.dateIST, -29), dateTo: data.dateIST }
+          : targetDate;
+      const list = await onFetchOrdersByDate(query);
       setDateOrders(list);
     } catch (err: any) {
       setErrorMsg(err?.message || `Could not load orders for ${targetDate}.`);
     } finally {
       setLoadingDate(false);
     }
+  };
+
+  const reloadCurrentPeriod = async () => {
+    if (periodMode === 'today' || (periodMode === 'custom' && selectedDate === data.dateIST)) {
+      return;
+    }
+    await loadPeriod(periodMode, selectedDate);
   };
 
   const isReadOnlyMonitor =
@@ -113,27 +164,45 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
     actualRole === 'admin';
   const canMarkDispatched =
     !isReadOnlyMonitor &&
-    ['delivery', 'dispatch', 'superadmin', 'marketing_coordinator'].includes(activeRole);
+    ['dispatch', 'superadmin', 'marketing_coordinator'].includes(activeRole);
   const canMarkDelivered =
     !isReadOnlyMonitor && ['delivery', 'superadmin', 'marketing_coordinator'].includes(activeRole);
+  const canCancelOrReschedule =
+    !isReadOnlyMonitor && ['delivery', 'superadmin', 'marketing_coordinator'].includes(activeRole);
+  const canReverseDelivered = !isReadOnlyMonitor && actualRole === 'superadmin';
   const canReviewRates =
     (activeRole === 'owner' || !isReadOnlyMonitor) &&
     ['superadmin', 'marketing_coordinator', 'sales_manager', 'accountant', 'owner'].includes(
       activeRole
     );
-  const showActionColumn = canMarkDispatched || canMarkDelivered || canReviewRates;
+  const showActionColumn =
+    canMarkDispatched || canMarkDelivered || canCancelOrReschedule || canReviewRates;
 
   const baseOrders = useMemo(() => {
+    if (periodMode === 'last_week' || periodMode === 'last_month') {
+      return dateOrders ?? [];
+    }
     if (selectedDate !== data.dateIST && dateOrders !== null) {
-      return dateOrders.filter((o) => o.orderDate === selectedDate);
+      return dateOrders.filter(
+        (o) =>
+          o.orderDate === selectedDate ||
+          (o.dispatchStatus === 'Rescheduled' && o.rescheduledDate === selectedDate)
+      );
     }
     if (data.deliveryOrders && data.deliveryOrders.length > 0) {
-      return data.deliveryOrders.filter((o) => o.orderDate === selectedDate);
+      return data.deliveryOrders.filter(
+        (o) =>
+          o.orderDate === selectedDate ||
+          (o.dispatchStatus === 'Rescheduled' && o.rescheduledDate === selectedDate)
+      );
     }
     return data.orders.filter(
-      (o) => o.visitOutcome === 'Order Booked' && o.orderDate === selectedDate
+      (o) =>
+        o.visitOutcome === 'Order Booked' &&
+        (o.orderDate === selectedDate ||
+          (o.dispatchStatus === 'Rescheduled' && o.rescheduledDate === selectedDate))
     );
-  }, [selectedDate, data.dateIST, data.deliveryOrders, data.orders, dateOrders]);
+  }, [periodMode, selectedDate, data.dateIST, data.deliveryOrders, data.orders, dateOrders]);
 
   const zones = useMemo(() => {
     const s = new Set<string>(['All']);
@@ -188,9 +257,22 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
         if (addrCmp !== 0) return addrCmp;
         return a.accountName.localeCompare(b.accountName);
       }
+      if (sortBy === 'date_desc') {
+        const dCmp = b.orderDate.localeCompare(a.orderDate);
+        if (dCmp !== 0) return dCmp;
+        return b.createdAt.localeCompare(a.createdAt);
+      }
       return b.createdAt.localeCompare(a.createdAt);
     });
   }, [baseOrders, zoneFilter, statusFilter, repFilter, searchQuery, sortBy]);
+
+  const cancelledOrRescheduledOrders = useMemo(
+    () =>
+      baseOrders.filter(
+        (o) => o.dispatchStatus === 'Cancelled' || o.dispatchStatus === 'Rescheduled'
+      ),
+    [baseOrders]
+  );
 
   const totalOuters = useMemo(
     () =>
@@ -202,18 +284,24 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
   );
 
   const totalAmount = useMemo(
-    () => filteredOrders.reduce((sum, o) => sum + Number(o.totalAmount || 0), 0),
+    () =>
+      filteredOrders
+        .filter((o) => o.dispatchStatus !== 'Cancelled')
+        .reduce((sum, o) => sum + Number(o.totalAmount || 0), 0),
     [filteredOrders]
   );
 
   const readyCount = filteredOrders.filter(
-    (o) => o.dispatchStatus === 'Pending' || o.dispatchStatus === 'Dispatched'
+    (o) =>
+      o.dispatchStatus === 'Pending' ||
+      o.dispatchStatus === 'Dispatched' ||
+      o.dispatchStatus === 'Rescheduled'
   ).length;
   const deliveredCount = filteredOrders.filter((o) => o.dispatchStatus === 'Delivered').length;
 
   useEffect(() => {
     setOrderPage(1);
-  }, [zoneFilter, statusFilter, repFilter, searchQuery, sortBy, selectedDate]);
+  }, [zoneFilter, statusFilter, repFilter, searchQuery, sortBy, selectedDate, periodMode]);
 
   const DELIVERY_PAGE_SIZE = 15;
   const paginatedOrders = useMemo(
@@ -368,12 +456,14 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
 
   const handleStatusUpdate = async (
     order: OrderRecord,
-    status: 'Dispatched' | 'Delivered',
+    status: 'Dispatched' | 'Delivered' | 'Rescheduled' | 'Cancelled',
     collection?: {
       collectedAmount?: number;
       collectedMode?: 'Cash' | 'UPI' | 'Cheque';
       collectionNote?: string;
       proofDataUrl?: string;
+      reason?: string;
+      rescheduledDate?: string;
     }
   ) => {
     setBusyId(order.id);
@@ -381,19 +471,24 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
     setErrorMsg(null);
     try {
       await onUpdateDeliveryStatus(order.id, status, collection);
-      if (selectedDate !== data.dateIST) {
-        await reloadSelectedDate(selectedDate);
-      }
+      await reloadCurrentPeriod();
       setNotice(
         collection?.collectedAmount && collection.collectedAmount > 0
           ? `Order for "${order.accountName}" marked Delivered (${collection.collectedMode} ${formatINR(collection.collectedAmount)} logged for Accountant verification).`
+          : status === 'Rescheduled'
+          ? `Order for "${order.accountName}" rescheduled to ${collection?.rescheduledDate || 'next route'} (${collection?.reason}).`
+          : status === 'Cancelled'
+          ? `Order for "${order.accountName}" cancelled (${collection?.reason}).`
           : `Order for "${order.accountName}" marked as ${status}.`
       );
       setDeliverModalOrder(null);
+      setDispatchModalOrder(null);
+      setCancelReschedTarget(null);
       setCollectedAmount('');
       setCollectedMode('Cash');
       setCollectionNote('');
       setUpiProof(null);
+      setActionReason('');
     } catch (err: any) {
       setErrorMsg(err?.message || 'Could not update delivery status.');
     } finally {
@@ -401,12 +496,29 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
     }
   };
 
+  const openDispatchChecklist = (order: OrderRecord) => {
+    setDispatchModalOrder(order);
+    setDispatchChecked(false);
+    setDispatchNote('');
+    setErrorMsg(null);
+  };
+
   const openDeliverPrompt = (order: OrderRecord) => {
     setDeliverModalOrder(order);
-    setCollectedAmount('');
+    setCollectionChoice('paid');
+    setCollectedAmount(String(Math.round(Number(order.totalAmount || 0)) || ''));
     setCollectedMode('Cash');
     setCollectionNote('');
     setUpiProof(null);
+    setShowUpiQr(false);
+    setErrorMsg(null);
+  };
+
+  const openCancelOrReschedule = (order: OrderRecord, mode: 'Cancelled' | 'Rescheduled') => {
+    setCancelReschedTarget({ order, mode });
+    setActionReason('');
+    setRescheduledDateInput(shiftISTDate(data.dateIST, 1));
+    setErrorMsg(null);
   };
 
   const handleDownloadExcel = async (mode: 'shop' | 'address') => {
@@ -660,8 +772,9 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
 
       const { default: writeXlsxFile } = await import('write-excel-file/browser');
       const suffix = mode === 'address' ? 'address-wise' : 'shop-wise';
-      await writeXlsxFile(sheets).toFile(`bliss-delivery-orders-${selectedDate}-${suffix}.xlsx`);
-      setNotice(`Downloaded ${suffix} Excel sheet for ${selectedDate} (${sortedForExport.length} orders, ${totalOrderOutersAll} outers).`);
+      const fileLabel = periodMode === 'last_week' ? 'last-7-days' : periodMode === 'last_month' ? 'last-30-days' : selectedDate;
+      await writeXlsxFile(sheets).toFile(`bliss-delivery-orders-${fileLabel}-${suffix}.xlsx`);
+      setNotice(`Downloaded ${suffix} Excel sheet for ${activeRangeLabel} (${sortedForExport.length} orders, ${totalOrderOutersAll} outers).`);
     } catch (err: any) {
       setErrorMsg(err?.message || 'Could not generate Excel file.');
     } finally {
@@ -720,6 +833,83 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
         </div>
       )}
 
+      {periodMode === 'today' && (data.deliveryBacklogCount || 0) > 0 && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 text-amber-950">
+            <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
+            <span>
+              <strong>{data.deliveryBacklogCount} earlier Approved order(s)</strong> from the last 14 days are still Pending / Dispatched / Rescheduled.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => loadPeriod('last_week')}
+            className="px-3 py-1 rounded-lg bg-amber-800 hover:bg-amber-900 text-white font-semibold text-[11px] cursor-pointer"
+          >
+            View Last 7 Days
+          </button>
+        </div>
+      )}
+
+      {cancelledOrRescheduledOrders.length > 0 && (
+        <section className="bg-white border border-red-200/80 rounded-2xl p-4 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-xs font-bold uppercase tracking-wide text-red-900 flex items-center gap-1.5">
+                <XCircle className="w-4 h-4 text-red-700" />
+                Cancelled &amp; Rescheduled Orders ({cancelledOrRescheduledOrders.length}) — Cash &amp; Stock Reconciliation
+              </h3>
+              <p className="text-[11px] text-zinc-500">
+                Shows every cancelled or rescheduled order with its mandatory reason for cash tallying.
+              </p>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+            {cancelledOrRescheduledOrders.map((co) => (
+              <div
+                key={`cr-${co.id}`}
+                className={`rounded-xl border p-3 text-xs space-y-1 ${
+                  co.dispatchStatus === 'Rescheduled'
+                    ? 'border-purple-200 bg-purple-50/60'
+                    : 'border-red-200 bg-red-50/60'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="font-semibold text-zinc-900">
+                      {co.accountName}{' '}
+                      <span className="font-normal text-zinc-500">({co.accountZone})</span>
+                    </p>
+                    <p className="text-[11px] text-zinc-500">
+                      Booked {co.orderDate} · Rep: {co.repName}
+                    </p>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <span
+                      className={`inline-block px-2 py-0.5 rounded font-semibold text-[11px] ${
+                        co.dispatchStatus === 'Rescheduled'
+                          ? 'bg-purple-100 text-purple-900'
+                          : 'bg-red-100 text-red-800'
+                      }`}
+                    >
+                      {co.dispatchStatus === 'Rescheduled'
+                        ? `Rescheduled${co.rescheduledDate ? ` → ${co.rescheduledDate}` : ''}`
+                        : 'Cancelled'}
+                    </span>
+                    <p className="font-mono-num font-bold text-zinc-800 mt-0.5">
+                      {formatINR(co.totalAmount)}
+                    </p>
+                  </div>
+                </div>
+                <p className="text-[11px] text-zinc-700 bg-white/80 rounded-lg px-2.5 py-1.5 border border-zinc-200/70">
+                  <strong>Reason:</strong> {co.dispatchReason || 'Reason recorded in audit log'}
+                </p>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Filter, Sort & Excel Download Toolbar */}
       <section className="bg-white border border-zinc-200 rounded-2xl p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -728,7 +918,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
               Shop-Wise &amp; Address-Wise Delivery Orders
             </h2>
             <p className="text-xs text-zinc-500">
-              Showing bookings for <strong>{selectedDate}</strong> · Includes full address, phone, GPS &amp; SKU totals
+              Showing bookings for <strong>{activeRangeLabel}</strong> · Includes full address, phone, GPS &amp; SKU totals
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -849,35 +1039,48 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
         )}
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3">
-          <div className="relative lg:col-span-4">
+          <div className="relative lg:col-span-2">
             <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search shop, address, zone, phone, rep, or SKU..."
+              placeholder="Search shop, zone, phone, SKU..."
               className="w-full min-h-[40px] pl-9 pr-3 border border-zinc-200 rounded-xl text-xs bg-zinc-50 focus:bg-white focus:outline-none focus:border-amber-700"
             />
           </div>
 
-          <div className="lg:col-span-2 flex items-center gap-1.5">
+          <div className="lg:col-span-4 flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                ['today', 'Today'],
+                ['last_week', 'Last 7 Days'],
+                ['last_month', 'Last Month (30d)'],
+              ] as const
+            ).map(([mKey, mLabel]) => (
+              <button
+                key={mKey}
+                type="button"
+                onClick={() => loadPeriod(mKey)}
+                className={`min-h-[38px] px-2.5 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer whitespace-nowrap ${
+                  periodMode === mKey
+                    ? 'bg-amber-800 text-white border-amber-800'
+                    : 'bg-zinc-50 text-zinc-700 border-zinc-200 hover:bg-zinc-100'
+                }`}
+              >
+                {mLabel}
+              </button>
+            ))}
             <input
               type="date"
               value={selectedDate}
-              onChange={(e) => reloadSelectedDate(e.target.value || data.dateIST)}
+              onChange={(e) => {
+                const v = e.target.value || data.dateIST;
+                loadPeriod(v === data.dateIST ? 'today' : 'custom', v);
+              }}
               aria-label="Select order date"
-              className="w-full min-h-[40px] border border-zinc-200 rounded-xl px-2.5 text-xs bg-white font-mono-num"
+              className="min-h-[38px] border border-zinc-200 rounded-xl px-2.5 text-xs bg-white font-mono-num"
             />
-            {selectedDate !== data.dateIST && (
-              <button
-                type="button"
-                onClick={() => reloadSelectedDate(data.dateIST)}
-                className="px-2 py-2 rounded-lg border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 text-[11px] font-semibold text-zinc-700 cursor-pointer whitespace-nowrap"
-                title="Jump back to today IST"
-              >
-                Today
-              </button>
-            )}
           </div>
 
           <select
@@ -902,6 +1105,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
           >
             <option value="shop">Sort: Shop Name (A-Z)</option>
             <option value="address">Sort: Zone &amp; Address</option>
+            <option value="date_desc">Sort: Order Date (Latest)</option>
             <option value="recent">Sort: Newest First</option>
           </select>
 
@@ -950,7 +1154,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 overflow-x-auto">
-            {['All', 'Pending', 'Dispatched', 'Delivered', 'Cancelled'].map((st) => (
+            {['All', 'Pending', 'Dispatched', 'Delivered', 'Rescheduled', 'Cancelled'].map((st) => (
               <button
                 key={st}
                 type="button"
@@ -989,7 +1193,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                 {loadingDate ? (
                   <tr>
                     <td colSpan={showActionColumn ? 6 : 5} className="py-8 text-center text-zinc-500">
-                      Loading route orders for {selectedDate}...
+                      Loading route orders for {activeRangeLabel}...
                     </td>
                   </tr>
                 ) : paginatedOrders.map((o) => {
@@ -1000,7 +1204,9 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                     o.approvalStatus === 'Pending Approval' && o.dispatchStatus !== 'Cancelled';
                   const canAdjustThisOrder =
                     canReviewRates &&
-                    (o.dispatchStatus === 'Pending' || o.dispatchStatus === 'Dispatched');
+                    (o.dispatchStatus === 'Pending' ||
+                      o.dispatchStatus === 'Dispatched' ||
+                      o.dispatchStatus === 'Rescheduled');
                   return (
                     <React.Fragment key={o.id}>
                       <tr className="hover:bg-zinc-50/70 align-top">
@@ -1062,6 +1268,11 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                           <p className="text-zinc-500 mt-0.5">
                             Rep: {o.repName} · {o.orderDate} ({formatTimeIST(o.createdAt)})
                           </p>
+                          {o.remarks && (
+                            <p className="mt-1 px-2 py-1 rounded bg-amber-50 border border-amber-200 text-amber-950 text-[11px]">
+                              <strong>Remarks:</strong> {o.remarks}
+                            </p>
+                          )}
                         </td>
                         <td className="py-3 pr-4 text-right font-mono-num font-bold text-zinc-900 whitespace-nowrap">
                           {formatINR(o.totalAmount)}
@@ -1073,13 +1284,23 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                                 ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
                                 : o.dispatchStatus === 'Dispatched'
                                 ? 'bg-blue-50 text-blue-800 border border-blue-200'
+                                : o.dispatchStatus === 'Rescheduled'
+                                ? 'bg-purple-50 text-purple-900 border border-purple-200'
                                 : o.dispatchStatus === 'Cancelled'
                                 ? 'bg-red-50 text-red-700 border border-red-200'
                                 : 'bg-amber-50 text-amber-900 border border-amber-200'
                             }`}
                           >
-                            {o.dispatchStatus}
+                            {o.dispatchStatus === 'Rescheduled' && o.rescheduledDate
+                              ? `Rescheduled → ${o.rescheduledDate}`
+                              : o.dispatchStatus}
                           </span>
+                          {o.dispatchReason &&
+                            (o.dispatchStatus === 'Cancelled' || o.dispatchStatus === 'Rescheduled') && (
+                              <p className="text-[11px] text-red-800 max-w-[200px] whitespace-normal">
+                                {o.dispatchReason}
+                              </p>
+                            )}
                           {o.dispatchStatus !== 'Cancelled' && (
                             <div>
                               <span
@@ -1148,9 +1369,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                                     setBusyId(o.id);
                                     try {
                                       await onApproveOrder(o.id);
-                                      if (selectedDate !== data.dateIST) {
-                                        await reloadSelectedDate(selectedDate);
-                                      }
+                                      await reloadCurrentPeriod();
                                       setNotice(`Approved order rates for ${o.accountName}.`);
                                     } finally {
                                       setBusyId(null);
@@ -1161,15 +1380,17 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                                   Approve
                                 </button>
                               )}
-                              {canMarkDispatched && o.dispatchStatus === 'Pending' && (
+                              {canMarkDispatched &&
+                                (o.dispatchStatus === 'Pending' ||
+                                  o.dispatchStatus === 'Rescheduled') && (
                                 <button
                                   type="button"
                                   disabled={busyId === o.id || isPendingApproval}
-                                  onClick={() => handleStatusUpdate(o, 'Dispatched')}
+                                  onClick={() => openDispatchChecklist(o)}
                                   title={
                                     isPendingApproval
                                       ? 'Locked: Approval Pending by Sales Manager'
-                                      : 'Mark order Dispatched'
+                                      : 'Verify packing/remarks & mark Dispatched'
                                   }
                                   className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 disabled:bg-zinc-100 disabled:text-zinc-500 disabled:border-zinc-200 text-zinc-800 font-semibold inline-flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed"
                                 >
@@ -1178,6 +1399,8 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                                       <Lock className="w-3 h-3" />
                                       Approval Pending
                                     </>
+                                  ) : o.dispatchStatus === 'Rescheduled' ? (
+                                    'Re-Dispatch'
                                   ) : (
                                     'Dispatch'
                                   )}
@@ -1185,31 +1408,74 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                               )}
                               {canMarkDelivered &&
                                 (o.dispatchStatus === 'Pending' ||
-                                  o.dispatchStatus === 'Dispatched') && (
-                                  <button
-                                    type="button"
-                                    disabled={busyId === o.id || isPendingApproval}
-                                    onClick={() => openDeliverPrompt(o)}
-                                    title={
-                                      isPendingApproval
-                                        ? 'Locked: Approval Pending by Sales Manager'
-                                        : 'Mark order Delivered & record collection'
-                                    }
-                                    className="px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:bg-zinc-300 disabled:text-zinc-600 text-white font-semibold inline-flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed"
-                                  >
-                                    {isPendingApproval ? (
-                                      <>
-                                        <Lock className="w-3.5 h-3.5" />
-                                        Approval Pending
-                                      </>
-                                    ) : (
-                                      <>
-                                        <CheckCircle2 className="w-3.5 h-3.5" />
-                                        Delivered
-                                      </>
-                                    )}
-                                  </button>
+                                  o.dispatchStatus === 'Rescheduled') &&
+                                !canMarkDispatched && (
+                                  <span className="px-2 py-1 rounded-md bg-zinc-100 text-zinc-500 text-[11px] font-medium">
+                                    Wait Dispatch
+                                  </span>
                                 )}
+                              {canMarkDelivered && o.dispatchStatus === 'Dispatched' && (
+                                <button
+                                  type="button"
+                                  disabled={busyId === o.id || isPendingApproval}
+                                  onClick={() => openDeliverPrompt(o)}
+                                  title={
+                                    isPendingApproval
+                                      ? 'Locked: Approval Pending by Sales Manager'
+                                      : 'Mark order Delivered & record collection'
+                                  }
+                                  className="px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:bg-zinc-300 disabled:text-zinc-600 text-white font-semibold inline-flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed"
+                                >
+                                  {isPendingApproval ? (
+                                    <>
+                                      <Lock className="w-3.5 h-3.5" />
+                                      Approval Pending
+                                    </>
+                                  ) : (
+                                    <>
+                                      <CheckCircle2 className="w-3.5 h-3.5" />
+                                      Delivered
+                                    </>
+                                  )}
+                                </button>
+                              )}
+                              {canCancelOrReschedule &&
+                                (o.dispatchStatus === 'Dispatched' ||
+                                  o.dispatchStatus === 'Pending') && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={busyId === o.id}
+                                      onClick={() => openCancelOrReschedule(o, 'Rescheduled')}
+                                      className="px-2 py-1.5 rounded-lg border border-purple-200 bg-purple-50 hover:bg-purple-100 text-purple-900 font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                      title="Reschedule delivery with reason"
+                                    >
+                                      <CalendarClock className="w-3 h-3" />
+                                      Reschedule
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={busyId === o.id}
+                                      onClick={() => openCancelOrReschedule(o, 'Cancelled')}
+                                      className="px-2 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-800 font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                      title="Cancel order with reason"
+                                    >
+                                      <XCircle className="w-3 h-3" />
+                                      Cancel
+                                    </button>
+                                  </>
+                                )}
+                              {canReverseDelivered && o.dispatchStatus === 'Delivered' && (
+                                <button
+                                  type="button"
+                                  disabled={busyId === o.id}
+                                  onClick={() => openCancelOrReschedule(o, 'Cancelled')}
+                                  className="px-2 py-1.5 rounded-lg border border-red-300 bg-red-50 hover:bg-red-100 text-red-900 font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                  title="Super Admin: Reverse accidental Delivered mark"
+                                >
+                                  Reverse
+                                </button>
+                              )}
                             </div>
                           </td>
                         )}
@@ -1273,12 +1539,16 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                             ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
                             : o.dispatchStatus === 'Dispatched'
                             ? 'bg-blue-50 text-blue-800 border border-blue-200'
+                            : o.dispatchStatus === 'Rescheduled'
+                            ? 'bg-purple-50 text-purple-900 border border-purple-200'
                             : o.dispatchStatus === 'Cancelled'
                             ? 'bg-red-50 text-red-700 border border-red-200'
                             : 'bg-amber-50 text-amber-900 border border-amber-200'
                         }`}
                       >
-                        {o.dispatchStatus}
+                        {o.dispatchStatus === 'Rescheduled' && o.rescheduledDate
+                          ? `Rescheduled → ${o.rescheduledDate}`
+                          : o.dispatchStatus}
                       </span>
                       {o.dispatchStatus !== 'Cancelled' && (
                         <span
@@ -1349,10 +1619,16 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                       </div>
                     ))}
                     {o.remarks && (
-                      <p className="text-zinc-600 pt-1">
+                      <p className="text-amber-950 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 mt-1">
                         <strong>Remarks:</strong> {o.remarks}
                       </p>
                     )}
+                    {o.dispatchReason &&
+                      (o.dispatchStatus === 'Cancelled' || o.dispatchStatus === 'Rescheduled') && (
+                        <p className="text-red-800 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5 mt-1">
+                          <strong>{o.dispatchStatus} Reason:</strong> {o.dispatchReason}
+                        </p>
+                      )}
                   </div>
 
                   <div className="pt-2 border-t border-zinc-200 flex items-center justify-between gap-2">
@@ -1363,7 +1639,9 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                       <div className="flex flex-wrap items-center justify-end gap-2">
                         {canReviewRates &&
                           onEditOrder &&
-                          (o.dispatchStatus === 'Pending' || o.dispatchStatus === 'Dispatched') && (
+                          (o.dispatchStatus === 'Pending' ||
+                            o.dispatchStatus === 'Dispatched' ||
+                            o.dispatchStatus === 'Rescheduled') && (
                             <button
                               type="button"
                               onClick={() =>
@@ -1396,15 +1674,17 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                               Rates
                             </button>
                           )}
-                        {canMarkDispatched && o.dispatchStatus === 'Pending' && (
+                        {canMarkDispatched &&
+                          (o.dispatchStatus === 'Pending' ||
+                            o.dispatchStatus === 'Rescheduled') && (
                           <button
                             type="button"
                             disabled={busyId === o.id || o.approvalStatus === 'Pending Approval'}
-                            onClick={() => handleStatusUpdate(o, 'Dispatched')}
+                            onClick={() => openDispatchChecklist(o)}
                             title={
                               o.approvalStatus === 'Pending Approval'
                                 ? 'Locked: Approval Pending by Sales Manager'
-                                : 'Mark order Dispatched'
+                                : 'Verify packing/remarks & mark Dispatched'
                             }
                             className="px-3 py-1.5 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 disabled:bg-zinc-100 disabled:text-zinc-500 text-zinc-800 font-semibold inline-flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed"
                           >
@@ -1416,35 +1696,73 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                             ) : (
                               <>
                                 <Truck className="w-3.5 h-3.5" />
-                                Dispatch
+                                {o.dispatchStatus === 'Rescheduled' ? 'Re-Dispatch' : 'Dispatch'}
                               </>
                             )}
                           </button>
                         )}
                         {canMarkDelivered &&
                           (o.dispatchStatus === 'Pending' ||
-                            o.dispatchStatus === 'Dispatched') && (
-                            <button
-                              type="button"
-                              disabled={
-                                busyId === o.id || o.approvalStatus === 'Pending Approval'
-                              }
-                              onClick={() => openDeliverPrompt(o)}
-                              className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:bg-zinc-300 disabled:text-zinc-600 text-white font-semibold inline-flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed"
-                            >
-                              {o.approvalStatus === 'Pending Approval' ? (
-                                <>
-                                  <Lock className="w-3.5 h-3.5" />
-                                  Approval Pending
-                                </>
-                              ) : (
-                                <>
-                                  <CheckCircle2 className="w-3.5 h-3.5" />
-                                  Mark Delivered
-                                </>
-                              )}
-                            </button>
+                            o.dispatchStatus === 'Rescheduled') &&
+                          !canMarkDispatched && (
+                            <span className="px-2.5 py-1 rounded-lg bg-zinc-100 text-zinc-500 text-[11px] font-medium">
+                              Wait Dispatch
+                            </span>
                           )}
+                        {canMarkDelivered && o.dispatchStatus === 'Dispatched' && (
+                          <button
+                            type="button"
+                            disabled={busyId === o.id || o.approvalStatus === 'Pending Approval'}
+                            onClick={() => openDeliverPrompt(o)}
+                            className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:bg-zinc-300 disabled:text-zinc-600 text-white font-semibold inline-flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed"
+                          >
+                            {o.approvalStatus === 'Pending Approval' ? (
+                              <>
+                                <Lock className="w-3.5 h-3.5" />
+                                Approval Pending
+                              </>
+                            ) : (
+                              <>
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                Mark Delivered
+                              </>
+                            )}
+                          </button>
+                        )}
+                        {canCancelOrReschedule &&
+                          (o.dispatchStatus === 'Dispatched' ||
+                            o.dispatchStatus === 'Pending') && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={busyId === o.id}
+                                onClick={() => openCancelOrReschedule(o, 'Rescheduled')}
+                                className="px-2.5 py-1.5 rounded-lg border border-purple-200 bg-purple-50 text-purple-900 font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <CalendarClock className="w-3.5 h-3.5" />
+                                Reschedule
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busyId === o.id}
+                                onClick={() => openCancelOrReschedule(o, 'Cancelled')}
+                                className="px-2.5 py-1.5 rounded-lg border border-red-200 bg-red-50 text-red-800 font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <XCircle className="w-3.5 h-3.5" />
+                                Cancel
+                              </button>
+                            </>
+                          )}
+                        {canReverseDelivered && o.dispatchStatus === 'Delivered' && (
+                          <button
+                            type="button"
+                            disabled={busyId === o.id}
+                            onClick={() => openCancelOrReschedule(o, 'Cancelled')}
+                            className="px-2.5 py-1.5 rounded-lg border border-red-300 bg-red-50 text-red-900 font-semibold cursor-pointer"
+                          >
+                            Reverse
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1462,6 +1780,217 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
         />
       </section>
 
+      {dispatchModalOrder && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+          onClick={() => setDispatchModalOrder(null)}
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!dispatchChecked) {
+                setErrorMsg('Please confirm that you checked custom requirements and packing.');
+                return;
+              }
+              handleStatusUpdate(dispatchModalOrder, 'Dispatched', {
+                reason: dispatchNote.trim() || undefined,
+              });
+            }}
+            className="w-full max-w-md bg-white rounded-2xl border border-zinc-200 p-5 space-y-4 shadow-xl max-h-[92vh] overflow-y-auto"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="font-display text-base font-bold text-zinc-900">
+                  Dispatch Packing Check — {dispatchModalOrder.accountName}
+                </h3>
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  {dispatchModalOrder.accountZone} · Rep: {dispatchModalOrder.repName}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDispatchModalOrder(null)}
+                className="p-1.5 text-zinc-500 hover:bg-zinc-100 rounded-lg cursor-pointer"
+                aria-label="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 space-y-1.5 text-xs">
+              <p className="font-bold text-amber-950 uppercase tracking-wide text-[11px]">
+                Order Remarks &amp; Custom Requirements
+              </p>
+              <p className="text-zinc-900 leading-relaxed">
+                {dispatchModalOrder.remarks
+                  ? dispatchModalOrder.remarks
+                  : 'No special remarks added by sales rep — check standard items & fragrances below.'}
+              </p>
+              {dispatchModalOrder.rateChangeReason && (
+                <p className="text-[11px] text-amber-900 pt-1 border-t border-amber-200">
+                  <strong>Rate Note:</strong> {dispatchModalOrder.rateChangeReason}
+                </p>
+              )}
+            </div>
+
+            <div className="rounded-xl bg-zinc-50 border border-zinc-200 p-3 space-y-1.5 text-xs">
+              <p className="font-semibold text-zinc-800">Items to Pack:</p>
+              {dispatchModalOrder.items.map((it) => (
+                <div key={it.id} className="flex justify-between text-zinc-700 font-mono-num">
+                  <span>
+                    {it.productName} ({it.fragrance})
+                  </span>
+                  <span className="font-bold">{it.qtyOuters} Outers</span>
+                </div>
+              ))}
+            </div>
+
+            <input
+              type="text"
+              value={dispatchNote}
+              onChange={(e) => setDispatchNote(e.target.value)}
+              placeholder="Optional packing / vehicle note (e.g. Loaded on Tempo #2)"
+              className="w-full min-h-[38px] border border-zinc-200 rounded-xl px-3 text-xs bg-white"
+            />
+
+            <label className="flex items-start gap-2.5 p-3 rounded-xl border border-zinc-200 bg-white cursor-pointer text-xs">
+              <input
+                type="checkbox"
+                checked={dispatchChecked}
+                onChange={(e) => setDispatchChecked(e.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-emerald-700"
+              />
+              <span className="text-zinc-800 font-medium">
+                I have checked the remarks, custom requirements, fragrances, and packing outers before dispatching.
+              </span>
+            </label>
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setDispatchModalOrder(null)}
+                className="flex-1 min-h-[42px] rounded-xl border border-zinc-200 text-xs font-semibold text-zinc-700 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={!dispatchChecked || busyId === dispatchModalOrder.id}
+                className="flex-1 min-h-[42px] rounded-xl bg-zinc-900 hover:bg-zinc-800 disabled:opacity-40 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Truck className="w-4 h-4" />
+                {busyId === dispatchModalOrder.id ? 'Dispatching...' : 'Confirm Dispatched'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {cancelReschedTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+          onClick={() => setCancelReschedTarget(null)}
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (actionReason.trim().length < 3) {
+                setErrorMsg('Please enter a clear reason (at least 3 characters).');
+                return;
+              }
+              handleStatusUpdate(cancelReschedTarget.order, cancelReschedTarget.mode, {
+                reason: actionReason.trim(),
+                rescheduledDate:
+                  cancelReschedTarget.mode === 'Rescheduled' ? rescheduledDateInput : undefined,
+              });
+            }}
+            className="w-full max-w-md bg-white rounded-2xl border border-zinc-200 p-5 space-y-4 shadow-xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="font-display text-base font-bold text-zinc-900">
+                  {cancelReschedTarget.mode === 'Rescheduled'
+                    ? 'Reschedule Order'
+                    : 'Cancel Order'}{' '}
+                  — {cancelReschedTarget.order.accountName}
+                </h3>
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  Order Value: <strong className="font-mono-num">{formatINR(cancelReschedTarget.order.totalAmount)}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCancelReschedTarget(null)}
+                className="p-1.5 text-zinc-500 hover:bg-zinc-100 rounded-lg cursor-pointer"
+                aria-label="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {cancelReschedTarget.mode === 'Rescheduled' && (
+              <div>
+                <label className="block text-xs font-medium text-zinc-700 mb-1">
+                  Reschedule To Date
+                </label>
+                <input
+                  type="date"
+                  value={rescheduledDateInput}
+                  onChange={(e) => setRescheduledDateInput(e.target.value)}
+                  className="w-full min-h-[40px] border border-zinc-200 rounded-xl px-3 text-xs font-mono-num bg-white"
+                  required
+                />
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-medium text-zinc-700 mb-1">
+                Reason (Mandatory)
+              </label>
+              <textarea
+                rows={3}
+                value={actionReason}
+                onChange={(e) => setActionReason(e.target.value)}
+                placeholder={
+                  cancelReschedTarget.mode === 'Rescheduled'
+                    ? 'e.g. Shop closed / owner asked to deliver tomorrow morning'
+                    : 'e.g. Customer refused stock / duplicate order / wrong rate'
+                }
+                className="w-full border border-zinc-200 rounded-xl p-3 text-xs bg-white focus:outline-none focus:border-amber-700"
+                required
+              />
+            </div>
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setCancelReschedTarget(null)}
+                className="flex-1 min-h-[42px] rounded-xl border border-zinc-200 text-xs font-semibold text-zinc-700 cursor-pointer"
+              >
+                Back
+              </button>
+              <button
+                type="submit"
+                disabled={actionReason.trim().length < 3 || busyId === cancelReschedTarget.order.id}
+                className={`flex-1 min-h-[42px] rounded-xl text-white text-xs font-semibold cursor-pointer disabled:opacity-40 ${
+                  cancelReschedTarget.mode === 'Rescheduled'
+                    ? 'bg-purple-700 hover:bg-purple-800'
+                    : 'bg-red-700 hover:bg-red-800'
+                }`}
+              >
+                {busyId === cancelReschedTarget.order.id
+                  ? 'Saving...'
+                  : cancelReschedTarget.mode === 'Rescheduled'
+                  ? 'Confirm Reschedule'
+                  : 'Confirm Cancel'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {deliverModalOrder && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
@@ -1474,20 +2003,25 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
             onClick={(e) => e.stopPropagation()}
             onSubmit={(e) => {
               e.preventDefault();
+              if (collectionChoice === 'credit') {
+                handleStatusUpdate(deliverModalOrder, 'Delivered');
+                return;
+              }
               const amt = Math.max(0, Number(collectedAmount) || 0);
-              handleStatusUpdate(
-                deliverModalOrder,
-                'Delivered',
-                amt > 0
-                  ? {
-                      collectedAmount: amt,
-                      collectedMode,
-                      collectionNote: collectionNote.trim() || undefined,
-                      proofDataUrl:
-                        collectedMode === 'UPI' ? upiProof?.dataUrl || undefined : undefined,
-                    }
-                  : undefined
-              );
+              if (amt <= 0) {
+                setErrorMsg('Enter collected amount (> ₹0) or select Credit / Udhar.');
+                return;
+              }
+              if (collectedMode === 'UPI' && !upiProof?.dataUrl) {
+                setErrorMsg('UPI payment receipt screenshot is mandatory for UPI collections.');
+                return;
+              }
+              handleStatusUpdate(deliverModalOrder, 'Delivered', {
+                collectedAmount: amt,
+                collectedMode,
+                collectionNote: collectionNote.trim() || undefined,
+                proofDataUrl: collectedMode === 'UPI' ? upiProof?.dataUrl : undefined,
+              });
             }}
             className="w-full max-w-md bg-white rounded-2xl border border-zinc-200 p-5 space-y-4 shadow-xl max-h-[92vh] overflow-y-auto"
           >
@@ -1513,9 +2047,39 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
               </button>
             </div>
 
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => setCollectionChoice('paid')}
+                className={`min-h-[40px] px-3 py-2 rounded-xl border font-semibold cursor-pointer ${
+                  collectionChoice === 'paid'
+                    ? 'bg-emerald-700 text-white border-emerald-700'
+                    : 'bg-zinc-50 text-zinc-700 border-zinc-200'
+                }`}
+              >
+                Payment Collected
+              </button>
+              <button
+                type="button"
+                onClick={() => setCollectionChoice('credit')}
+                className={`min-h-[40px] px-3 py-2 rounded-xl border font-semibold cursor-pointer ${
+                  collectionChoice === 'credit'
+                    ? 'bg-amber-800 text-white border-amber-800'
+                    : 'bg-zinc-50 text-zinc-700 border-zinc-200'
+                }`}
+              >
+                Credit / Udhar (₹0)
+              </button>
+            </div>
+
+            {collectionChoice === 'credit' ? (
+              <div className="rounded-xl bg-amber-50 border border-amber-200 p-3.5 text-xs text-amber-950">
+                Order will be marked <strong>Delivered on Credit / Udhar</strong> with ₹0 collected now. Ensure Accountant converts this order into a Bill so Party Udhar updates.
+              </div>
+            ) : (
             <div className="rounded-xl bg-zinc-50 border border-zinc-200 p-3.5 space-y-3 text-xs">
               <p className="font-semibold text-zinc-800">
-                Payment Collected at Shop (Optional — leave blank if on Credit / Udhar)
+                Enter Payment Collected at Shop
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
@@ -1531,7 +2095,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                         setCollectedAmount(e.target.value);
                       }
                     }}
-                    placeholder="0 (Credit / Udhar)"
+                    placeholder="Enter amount (e.g. 540)"
                     className="w-full min-h-[40px] border border-zinc-200 rounded-lg px-3 bg-white font-mono-num text-xs"
                   />
                 </div>
@@ -1545,7 +2109,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                     className="w-full min-h-[40px] border border-zinc-200 rounded-lg px-2.5 bg-white text-xs"
                   >
                     <option value="Cash">Cash</option>
-                    <option value="UPI">UPI</option>
+                    <option value="UPI">UPI (Screenshot Mandatory)</option>
                     <option value="Cheque">Cheque</option>
                   </select>
                 </div>
@@ -1581,14 +2145,18 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                       </p>
                     </div>
                   )}
-                  <label className="w-full min-h-[38px] px-3 rounded-lg border border-dashed border-amber-300 bg-white hover:bg-amber-50/40 text-xs font-medium text-zinc-700 flex items-center justify-center gap-2 cursor-pointer">
+                  <label className={`w-full min-h-[40px] px-3 rounded-lg border border-dashed text-xs font-medium flex items-center justify-center gap-2 cursor-pointer ${
+                    upiProof
+                      ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                      : 'border-red-300 bg-white hover:bg-amber-50/40 text-zinc-800'
+                  }`}>
                     <Camera className="w-4 h-4 text-amber-800" />
                     <span>
                       {compressingProof
                         ? 'Compressing UPI screenshot...'
                         : upiProof
                         ? `UPI Screenshot Attached (${upiProof.compressedKB} KB)`
-                        : 'Upload UPI Payment Screenshot (Optional)'}
+                        : 'Upload UPI Payment Screenshot (Mandatory)'}
                     </span>
                     <input
                       type="file"
@@ -1632,6 +2200,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                 </div>
               )}
             </div>
+            )}
 
             <div className="flex gap-2">
               <button
@@ -1646,8 +2215,13 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
               </button>
               <button
                 type="submit"
-                disabled={busyId === deliverModalOrder.id}
-                className="flex-1 min-h-[42px] rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                disabled={
+                  busyId === deliverModalOrder.id ||
+                  (collectionChoice === 'paid' &&
+                    (Number(collectedAmount || 0) <= 0 ||
+                      (collectedMode === 'UPI' && !upiProof?.dataUrl)))
+                }
+                className="flex-1 min-h-[42px] rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-40 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <CheckCircle2 className="w-4 h-4" />
                 {busyId === deliverModalOrder.id ? 'Saving...' : 'Confirm Delivered'}
@@ -1663,9 +2237,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
           onClose={() => setEditingOrderTarget(null)}
           onSave={async ({ orderId, items, remarks, rateChangeReason, approve }) => {
             await onEditOrder(orderId, { items, remarks, rateChangeReason, approve });
-            if (selectedDate !== data.dateIST) {
-              await reloadSelectedDate(selectedDate);
-            }
+            await reloadCurrentPeriod();
             setNotice(
               approve
                 ? `Updated & approved rates for ${editingOrderTarget.accountName}.`

@@ -334,16 +334,19 @@ export default function App() {
   );
 
   const fetchDeliveryOrdersByDate = useCallback(
-    async (targetDate: string) => {
+    async (query: string | { date?: string; dateFrom?: string; dateTo?: string }) => {
       const token = getToken();
       if (!token) return [];
-      const res = await apiRequest<{ dateIST: string; orders: OrderRecord[] }>(
-        `/api/delivery/orders?date=${encodeURIComponent(targetDate)}`,
-        token
-      );
+      const url =
+        typeof query === 'string'
+          ? `/api/delivery/orders?date=${encodeURIComponent(query)}`
+          : query.dateFrom && query.dateTo
+          ? `/api/delivery/orders?dateFrom=${encodeURIComponent(query.dateFrom)}&dateTo=${encodeURIComponent(query.dateTo)}`
+          : `/api/delivery/orders?date=${encodeURIComponent(query.date || dateIST)}`;
+      const res = await apiRequest<{ dateIST: string; orders: OrderRecord[] }>(url, token);
       return res.orders || [];
     },
-    [getToken]
+    [getToken, dateIST]
   );
 
   const visibleNav = useMemo(
@@ -807,8 +810,11 @@ export default function App() {
                   data={data}
                   activeRole={effectiveRole}
                   actualRole={actualRole}
-                  onDispatchOrder={(orderId, dispatchStatus) =>
-                    authedCall(`/api/orders/${orderId}/dispatch`, 'PATCH', { dispatchStatus })
+                  onDispatchOrder={(orderId, dispatchStatus, reason) =>
+                    authedCall(`/api/orders/${orderId}/dispatch`, 'PATCH', {
+                      dispatchStatus,
+                      ...(reason ? { reason } : {}),
+                    })
                   }
                   onEditOrder={(orderId, payload) =>
                     authedCall(`/api/orders/${orderId}`, 'PATCH', payload)

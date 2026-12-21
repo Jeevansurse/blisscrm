@@ -99,7 +99,7 @@ export interface OrderRecord {
   totalAmount: string;
   originalTotalAmount?: string;
   paymentMode: string;
-  dispatchStatus: 'Pending' | 'Dispatched' | 'Delivered' | 'Cancelled';
+  dispatchStatus: 'Pending' | 'Dispatched' | 'Delivered' | 'Rescheduled' | 'Cancelled';
   approvalStatus?: 'Pending Approval' | 'Approved';
   approvedBy?: string | null;
   approvedByName?: string | null;
@@ -111,6 +111,8 @@ export interface OrderRecord {
   photoUrl: string | null;
   remarks: string | null;
   rateChangeReason?: string | null;
+  dispatchReason?: string | null;
+  rescheduledDate?: string | null;
   createdAt: string;
   accountName: string;
   accountContactPerson: string | null;
@@ -308,6 +310,7 @@ export interface BootstrapPayload {
   orders: OrderRecord[];
   pendingDispatchOrders: OrderRecord[];
   deliveryOrders: OrderRecord[];
+  deliveryBacklogCount?: number;
   leads: Lead[];
   leadSamples?: LeadSample[];
   shopSamples?: ShopSample[];
