@@ -431,6 +431,43 @@ function format_shop_sample_row(array $ss, array $accountMap, array $userMap): a
     ];
 }
 
+function fetch_order_payment_stats(PDO $pdo, array $orderIds): array
+{
+    if (count($orderIds) === 0) {
+        return ['payments' => [], 'invoices' => []];
+    }
+    $ph = implode(',', array_fill(0, count($orderIds), '?'));
+    $payStmt = $pdo->prepare(
+        "SELECT order_id,
+                SUM(amount) AS total_collected,
+                GROUP_CONCAT(DISTINCT payment_mode SEPARATOR '+') AS modes,
+                MAX(verification_status) AS verif_status
+         FROM party_payments
+         WHERE entry_type = 'PAYMENT' AND order_id IN ($ph)
+         GROUP BY order_id"
+    );
+    $payStmt->execute($orderIds);
+    $payments = [];
+    foreach ($payStmt->fetchAll() as $pr) {
+        $payments[(string)$pr['order_id']] = [
+            'amount' => round((float)$pr['total_collected'], 2),
+            'mode' => $pr['modes'] !== null ? (string)$pr['modes'] : null,
+            'status' => $pr['verif_status'] !== null ? (string)$pr['verif_status'] : null,
+        ];
+    }
+    $invStmt = $pdo->prepare(
+        "SELECT order_id, doc_number
+         FROM invoices
+         WHERE doc_type = 'TAX_INVOICE' AND status != 'Cancelled' AND order_id IN ($ph)"
+    );
+    $invStmt->execute($orderIds);
+    $invoices = [];
+    foreach ($invStmt->fetchAll() as $ir) {
+        $invoices[(string)$ir['order_id']] = (string)$ir['doc_number'];
+    }
+    return ['payments' => $payments, 'invoices' => $invoices];
+}
+
 function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): array
 {
     $role = (string)$currentUser['role'];
@@ -554,12 +591,14 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
     }
 
     $orderItemsRows = [];
+    $orderPaymentStats = ['payments' => [], 'invoices' => []];
     if (count($allCombinedOrders) > 0) {
         $orderIds = array_keys($allCombinedOrders);
         $placeholders = implode(',', array_fill(0, count($orderIds), '?'));
         $itemsStmt = $pdo->prepare("SELECT * FROM order_items WHERE order_id IN ($placeholders) ORDER BY id DESC");
         $itemsStmt->execute($orderIds);
         $orderItemsRows = $itemsStmt->fetchAll();
+        $orderPaymentStats = fetch_order_payment_stats($pdo, $orderIds);
     }
 
     $allProductsNameRows = $isRouteStaff ? $pdo->query('SELECT id, product_name FROM products')->fetchAll() : $productsRows;
@@ -767,7 +806,10 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
         ];
     }
 
-    $formatOrderRow = static function (array $o) use ($accountMap, $userMap, $itemsByOrder): array {
+    $formatOrderRow = static function (array $o) use ($accountMap, $userMap, $itemsByOrder, $orderPaymentStats): array {
+        $oid = (string)$o['id'];
+        $payStat = $orderPaymentStats['payments'][$oid] ?? null;
+        $invNo = $orderPaymentStats['invoices'][$oid] ?? null;
         $acc = $accountMap[$o['account_id']] ?? null;
         $rep = $userMap[$o['sales_rep_id']] ?? null;
         $accLat = ($acc && $acc['latitude'] !== null) ? (float)$acc['latitude'] : null;
@@ -815,6 +857,10 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
             'rescheduledDate' => isset($o['rescheduled_date']) && $o['rescheduled_date'] !== null
                 ? (string)$o['rescheduled_date']
                 : null,
+            'collectedAmount' => $payStat ? (float)$payStat['amount'] : 0.0,
+            'collectedMode' => $payStat ? $payStat['mode'] : null,
+            'paymentVerificationStatus' => $payStat ? $payStat['status'] : null,
+            'invoiceNumber' => $invNo,
             'createdAt' => iso_ist((string)$o['created_at']) ?? '',
             'accountName' => $acc ? (string)$acc['business_name'] : 'Unknown Outlet',
             'accountContactPerson' => ($acc && $acc['contact_person'] !== null) ? (string)$acc['contact_person'] : null,
@@ -1197,6 +1243,7 @@ try {
             if (count($rows) > 0) {
                 $oIds = array_map(static fn($r) => (string)$r['id'], $rows);
                 $ph = implode(',', array_fill(0, count($oIds), '?'));
+                $rangePaymentStats = fetch_order_payment_stats($pdo, $oIds);
                 $itemsStmt = $pdo->prepare("SELECT * FROM order_items WHERE order_id IN ($ph) ORDER BY id DESC");
                 $itemsStmt->execute($oIds);
                 $pRows = $pdo->query('SELECT id, product_name FROM products')->fetchAll();
@@ -1246,6 +1293,9 @@ try {
                         $geoDist = haversine_meters($accLat, $accLng, $chkLat, $chkLng);
                         $geoMismatch = !$isRemote && $geoDist > 300;
                     }
+                    $oid = (string)$o['id'];
+                    $payStat = $rangePaymentStats['payments'][$oid] ?? null;
+                    $invNo = $rangePaymentStats['invoices'][$oid] ?? null;
                     $orders[] = [
                         'id' => (string)$o['id'],
                         'orderDate' => (string)$o['order_date'],
@@ -1270,6 +1320,10 @@ try {
                         'rateChangeReason' => isset($o['rate_change_reason']) && $o['rate_change_reason'] !== null ? (string)$o['rate_change_reason'] : null,
                         'dispatchReason' => isset($o['dispatch_reason']) && $o['dispatch_reason'] !== null ? (string)$o['dispatch_reason'] : null,
                         'rescheduledDate' => isset($o['rescheduled_date']) && $o['rescheduled_date'] !== null ? (string)$o['rescheduled_date'] : null,
+                        'collectedAmount' => $payStat ? (float)$payStat['amount'] : 0.0,
+                        'collectedMode' => $payStat ? $payStat['mode'] : null,
+                        'paymentVerificationStatus' => $payStat ? $payStat['status'] : null,
+                        'invoiceNumber' => $invNo,
                         'createdAt' => iso_ist((string)$o['created_at']) ?? '',
                         'accountName' => $acc ? (string)$acc['business_name'] : 'Unknown Outlet',
                         'accountContactPerson' => ($acc && $acc['contact_person'] !== null) ? (string)$acc['contact_person'] : null,
@@ -1612,6 +1666,15 @@ try {
                 $pdo->rollBack();
                 json_response(400, ['error' => 'Please enter a reason note explaining why the product rate or order total is being changed.']);
             }
+            if ($ratesOrItemsChanged) {
+                $invCheck = $pdo->prepare("SELECT doc_number FROM invoices WHERE order_id = :oid AND doc_type = 'TAX_INVOICE' AND status != 'Cancelled' LIMIT 1");
+                $invCheck->execute([':oid' => $orderId]);
+                $issuedInv = $invCheck->fetch();
+                if ($issuedInv) {
+                    $pdo->rollBack();
+                    json_response(400, ['error' => "Tax Invoice {$issuedInv['doc_number']} is already issued for this order. Cancel that invoice first or issue a Credit Note for the difference."]);
+                }
+            }
 
             $shortId = substr($orderId, 0, 8);
             $ledgerType = $existing['dispatch_status'] === 'Dispatched' ? 'OUT_DISPATCH' : 'RESERVED_ORDER';
@@ -1763,7 +1826,7 @@ try {
     // PATCH /api/orders/:id/dispatch
     if ($method === 'PATCH' && preg_match('#^/orders/([^/]+)/dispatch$#', $route, $m)) {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'marketing_coordinator', 'production', 'dispatch', 'delivery']);
+        require_roles($user, ['superadmin', 'owner', 'marketing_coordinator', 'production', 'dispatch', 'delivery']);
 
         $orderId = $m[1];
         $body = read_json_body();
@@ -1772,6 +1835,9 @@ try {
             json_response(400, ['error' => 'Invalid order ID or dispatch status.']);
         }
         $role = (string)$user['role'];
+        if ($role === 'owner' && $dispatchStatus !== 'Rescheduled') {
+            json_response(403, ['error' => 'Chairman can only reschedule orders here.']);
+        }
         if ($role === 'dispatch' && $dispatchStatus !== 'Dispatched') {
             json_response(403, ['error' => 'Dispatch Person can only mark approved orders Dispatched after checking remarks & packing.']);
         }
@@ -1812,9 +1878,12 @@ try {
                 json_response(404, ['error' => 'Order not found.']);
             }
             $prevStatus = (string)$existing['dispatch_status'];
-            if ($prevStatus === 'Cancelled' && $dispatchStatus !== 'Cancelled') {
-                $pdo->rollBack();
-                json_response(400, ['error' => 'Cancelled orders cannot be re-opened for dispatch or delivery.']);
+            if ($prevStatus === 'Cancelled') {
+                $canReopenToRescheduled = in_array($role, ['superadmin', 'owner'], true) && $dispatchStatus === 'Rescheduled';
+                if (!$canReopenToRescheduled) {
+                    $pdo->rollBack();
+                    json_response(400, ['error' => 'Only Super Admin or Chairman can move a Cancelled order to Rescheduled.']);
+                }
             }
             if ($prevStatus === 'Delivered') {
                 if (!($role === 'superadmin' && $dispatchStatus === 'Cancelled')) {
@@ -1833,6 +1902,34 @@ try {
             if ($dispatchStatus === 'Delivered' && $prevStatus !== 'Dispatched') {
                 $pdo->rollBack();
                 json_response(400, ['error' => 'Order must be marked Dispatched by Dispatch Person before Delivery can mark it Delivered.']);
+            }
+            if ($dispatchStatus === 'Delivered' && $collectedAmount > 0.0) {
+                $paidStmt = $pdo->prepare("SELECT COALESCE(SUM(amount), 0) FROM party_payments WHERE order_id = :oid AND entry_type = 'PAYMENT'");
+                $paidStmt->execute([':oid' => $orderId]);
+                $alreadyPaid = (float)$paidStmt->fetchColumn();
+                $finalOrderAmt = (float)$existing['total_amount'];
+                if ($alreadyPaid + $collectedAmount > $finalOrderAmt + 1.0) {
+                    $pdo->rollBack();
+                    json_response(400, ['error' => 'Collected amount exceeds the final approved order total (Rs.' . number_format($finalOrderAmt, 2) . ').']);
+                }
+            }
+            if ($dispatchStatus === 'Cancelled' && $prevStatus !== 'Cancelled') {
+                $invCheck = $pdo->prepare("SELECT doc_number FROM invoices WHERE order_id = :oid AND doc_type = 'TAX_INVOICE' AND status != 'Cancelled' LIMIT 1");
+                $invCheck->execute([':oid' => $orderId]);
+                $invRow = $invCheck->fetch();
+                if ($invRow) {
+                    $pdo->rollBack();
+                    json_response(400, ['error' => "Order has active Tax Invoice {$invRow['doc_number']}. Cancel that invoice first in Billing & Accounts."]);
+                }
+                $verPayCheck = $pdo->prepare("SELECT COUNT(*) FROM party_payments WHERE order_id = :oid AND entry_type = 'PAYMENT' AND verification_status = 'Verified'");
+                $verPayCheck->execute([':oid' => $orderId]);
+                if ((int)$verPayCheck->fetchColumn() > 0) {
+                    $pdo->rollBack();
+                    json_response(400, ['error' => 'Order already has a Verified payment in Accounting. Resolve/adjust it in Billing & Accounts first.']);
+                }
+                // Void any unverified doorstep collection logged on a reversed/cancelled order
+                $pdo->prepare("DELETE FROM party_payments WHERE order_id = :oid AND entry_type = 'PAYMENT' AND verification_status = 'Pending Verification'")
+                    ->execute([':oid' => $orderId]);
             }
 
             $upd = $pdo->prepare(
@@ -1905,15 +2002,25 @@ try {
                             ':note' => "Re-reserved on Reschedule to {$rescheduleDate} (Order $shortId)",
                         ]);
                     }
+                } elseif ($prevStatus === 'Cancelled') {
+                    foreach ($items as $it) {
+                        $insLedger->execute([
+                            ':pid' => $it['product_id'],
+                            ':frag' => $it['fragrance'],
+                            ':mtype' => 'RESERVED_ORDER',
+                            ':qty' => (int)$it['qty_outers'],
+                            ':note' => "Re-opened from Cancelled to Rescheduled ({$rescheduleDate}, Order $shortId)",
+                        ]);
+                    }
                 }
                 $pdo->prepare(
                     'INSERT INTO order_audit_logs (order_id, action_type, before_total, after_total, reason, acted_by)
                      VALUES (:oid, "RESCHEDULED", :btot, :atot, :reason, :uid)'
                 )->execute([
                     ':oid' => $orderId,
-                    ':btot' => number_format((float)$existing['total_amount'], 2, '.', ''),
+                    ':btot' => $prevStatus === 'Cancelled' ? '0.00' : number_format((float)$existing['total_amount'], 2, '.', ''),
                     ':atot' => number_format((float)$existing['total_amount'], 2, '.', ''),
-                    ':reason' => "Rescheduled to {$rescheduleDate}: {$reason}",
+                    ':reason' => ($prevStatus === 'Cancelled' ? 'Re-opened from Cancelled & rescheduled to ' : 'Rescheduled to ') . "{$rescheduleDate}: {$reason}",
                     ':uid' => $user['id'],
                 ]);
             } elseif ($dispatchStatus === 'Cancelled' && $prevStatus !== 'Cancelled') {

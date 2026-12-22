@@ -130,7 +130,7 @@ export function buildEODWhatsAppReport(params: {
       revenue: 0,
     };
     cur.visits += 1;
-    if (o.visitOutcome === 'Order Booked') {
+    if (o.visitOutcome === 'Order Booked' && o.dispatchStatus !== 'Cancelled') {
       cur.booked += 1;
       cur.revenue += Number(o.totalAmount || 0);
     }

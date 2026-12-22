@@ -807,7 +807,9 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
     [repOrders]
   );
   const totalVisits = repOrders.length;
-  const bookedOrders = repOrders.filter((o) => o.visitOutcome === 'Order Booked');
+  const bookedOrders = repOrders.filter(
+    (o) => o.visitOutcome === 'Order Booked' && o.dispatchStatus !== 'Cancelled'
+  );
   const totalBooked = bookedOrders.length;
   const totalBookingValue = bookedOrders.reduce((s, o) => s + Number(o.totalAmount || 0), 0);
   const repeatBooked = bookedOrders.filter((o) => o.isRepeatOrder).length;
@@ -1801,7 +1803,9 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
               {paginatedCheckinReps.map((rep) => {
                 const beat = data.dailyBeats.find((b) => b.salesRepId === rep.id);
                 const rOrders = data.orders.filter((o) => o.salesRepId === rep.id);
-                const rBooked = rOrders.filter((o) => o.visitOutcome === 'Order Booked');
+                const rBooked = rOrders.filter(
+                  (o) => o.visitOutcome === 'Order Booked' && o.dispatchStatus !== 'Cancelled'
+                );
                 const rRevenue = rBooked.reduce((s, o) => s + Number(o.totalAmount || 0), 0);
                 const isFiltered = logRepFilter === rep.id;
                 return (

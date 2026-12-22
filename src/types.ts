@@ -113,6 +113,10 @@ export interface OrderRecord {
   rateChangeReason?: string | null;
   dispatchReason?: string | null;
   rescheduledDate?: string | null;
+  collectedAmount?: number;
+  collectedMode?: string | null;
+  paymentVerificationStatus?: string | null;
+  invoiceNumber?: string | null;
   createdAt: string;
   accountName: string;
   accountContactPerson: string | null;

@@ -195,8 +195,22 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
 
   const totalVisits = data.orders.length;
   const bookedOrders = useMemo(
-    () => data.orders.filter((o) => o.visitOutcome === 'Order Booked'),
+    () =>
+      data.orders.filter(
+        (o) => o.visitOutcome === 'Order Booked' && o.dispatchStatus !== 'Cancelled'
+      ),
     [data.orders]
+  );
+  const cancelledOrders = useMemo(
+    () =>
+      data.orders.filter(
+        (o) => o.visitOutcome === 'Order Booked' && o.dispatchStatus === 'Cancelled'
+      ),
+    [data.orders]
+  );
+  const cancelledRevenue = cancelledOrders.reduce(
+    (sum, o) => sum + Number(o.totalAmount || 0),
+    0
   );
   const totalConversions = bookedOrders.length;
   const repeatCount = bookedOrders.filter((o) => o.isRepeatOrder).length;
@@ -204,6 +218,11 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
     totalConversions > 0 ? Math.round((repeatCount / totalConversions) * 100) : 0;
   const totalRevenue = bookedOrders.reduce(
     (sum, o) => sum + Number(o.totalAmount || 0),
+    0
+  );
+  const rateVarianceToday = bookedOrders.reduce(
+    (sum, o) =>
+      sum + (Number(o.totalAmount || 0) - Number(o.originalTotalAmount ?? o.totalAmount ?? 0)),
     0
   );
   const newShopsToday = data.accounts.filter((a) =>
@@ -235,7 +254,9 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
   const repChartData = useMemo(() => {
     return salesReps.map((rep) => {
       const repOrders = data.orders.filter((o) => o.salesRepId === rep.id);
-      const booked = repOrders.filter((o) => o.visitOutcome === 'Order Booked');
+      const booked = repOrders.filter(
+        (o) => o.visitOutcome === 'Order Booked' && o.dispatchStatus !== 'Cancelled'
+      );
       const newShops = data.accounts.filter(
         (a) => a.createdAt?.startsWith(data.dateIST) && a.createdBy === rep.id
       ).length;
@@ -280,7 +301,7 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
     for (const o of data.orders) {
       const entry = getOrCreateZone(o.accountZone);
       entry.totalVisits += 1;
-      if (o.visitOutcome === 'Order Booked') {
+      if (o.visitOutcome === 'Order Booked' && o.dispatchStatus !== 'Cancelled') {
         entry.bookedOrders += 1;
         entry.bookingValue += Number(o.totalAmount || 0);
         if (o.isRepeatOrder) {
@@ -661,8 +682,20 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
             {formatINR(totalRevenue)}
           </p>
           <p className="mt-1 text-xs text-zinc-500">
-            {totalConversions} booked orders · IST {data.dateIST}
+            {totalConversions} active order{totalConversions === 1 ? '' : 's'} ·{' '}
+            {targetRevenue > 0 ? Math.round((totalRevenue / targetRevenue) * 100) : 0}% of {formatINR(targetRevenue)}
           </p>
+          {(cancelledOrders.length > 0 || Math.abs(rateVarianceToday) > 0.01) && (
+            <p className="mt-0.5 text-[11px] font-mono-num text-amber-800">
+              {Math.abs(rateVarianceToday) > 0.01
+                ? `Rate adj: ${rateVarianceToday >= 0 ? '+' : '-'}${formatINR(Math.abs(rateVarianceToday))}`
+                : ''}
+              {Math.abs(rateVarianceToday) > 0.01 && cancelledOrders.length > 0 ? ' · ' : ''}
+              {cancelledOrders.length > 0
+                ? `Cancelled: -${formatINR(cancelledRevenue)} (${cancelledOrders.length})`
+                : ''}
+            </p>
+          )}
         </div>
 
         <div className="bg-white border border-zinc-200 rounded-2xl p-5">

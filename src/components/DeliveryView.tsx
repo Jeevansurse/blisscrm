@@ -169,6 +169,12 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
     !isReadOnlyMonitor && ['delivery', 'superadmin', 'marketing_coordinator'].includes(activeRole);
   const canCancelOrReschedule =
     !isReadOnlyMonitor && ['delivery', 'superadmin', 'marketing_coordinator'].includes(activeRole);
+  const canReschedule =
+    canCancelOrReschedule ||
+    (activeRole === 'owner' && ['owner', 'superadmin'].includes(actualRole));
+  const canReopenCancelledToReschedule =
+    (activeRole === 'superadmin' || activeRole === 'owner') &&
+    ['superadmin', 'owner'].includes(actualRole);
   const canReverseDelivered = !isReadOnlyMonitor && actualRole === 'superadmin';
   const canReviewRates =
     (activeRole === 'owner' || !isReadOnlyMonitor) &&
@@ -176,7 +182,11 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
       activeRole
     );
   const showActionColumn =
-    canMarkDispatched || canMarkDelivered || canCancelOrReschedule || canReviewRates;
+    canMarkDispatched ||
+    canMarkDelivered ||
+    canCancelOrReschedule ||
+    canReschedule ||
+    canReviewRates;
 
   const baseOrders = useMemo(() => {
     if (periodMode === 'last_week' || periodMode === 'last_month') {
@@ -290,6 +300,54 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
         .reduce((sum, o) => sum + Number(o.totalAmount || 0), 0),
     [filteredOrders]
   );
+
+  const cashTally = useMemo(() => {
+    let deliveredValue = 0;
+    let cashCollected = 0;
+    let upiCollected = 0;
+    let chequeCollected = 0;
+    let otherCollected = 0;
+    let cancelledValue = 0;
+    let rescheduledValue = 0;
+    let rateVariance = 0;
+    for (const o of filteredOrders) {
+      const amt = Number(o.totalAmount || 0);
+      const orig = Number(o.originalTotalAmount ?? o.totalAmount ?? 0);
+      if (o.dispatchStatus === 'Cancelled') {
+        cancelledValue += amt;
+        continue;
+      }
+      rateVariance += amt - orig;
+      if (o.dispatchStatus === 'Rescheduled') {
+        rescheduledValue += amt;
+        continue;
+      }
+      if (o.dispatchStatus === 'Delivered') {
+        deliveredValue += amt;
+        const paid = Number(o.collectedAmount || 0);
+        const mode = (o.collectedMode || '').toLowerCase();
+        if (paid > 0) {
+          if (mode.includes('upi')) upiCollected += paid;
+          else if (mode.includes('cheque')) chequeCollected += paid;
+          else if (mode.includes('cash')) cashCollected += paid;
+          else otherCollected += paid;
+        }
+      }
+    }
+    const totalCollected = cashCollected + upiCollected + chequeCollected + otherCollected;
+    const creditOrPending = Math.max(0, deliveredValue - totalCollected);
+    return {
+      deliveredValue,
+      cashCollected,
+      upiCollected,
+      chequeCollected,
+      totalCollected,
+      creditOrPending,
+      cancelledValue,
+      rescheduledValue,
+      rateVariance,
+    };
+  }, [filteredOrders]);
 
   const readyCount = filteredOrders.filter(
     (o) =>
@@ -817,7 +875,55 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
           <p className="mt-2 font-mono-num text-2xl font-bold text-zinc-900">
             {formatINR(totalAmount)}
           </p>
-          <p className="mt-1 text-xs text-zinc-500">Across filtered outlets</p>
+          <p className="mt-1 text-xs text-zinc-500">Excludes Cancelled orders</p>
+        </div>
+      </section>
+
+      {/* Delivery Cash & Rate/Cancel Reconciliation Bar */}
+      <section className="rounded-2xl border border-emerald-200 bg-emerald-50/40 px-4 py-3 text-xs flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <p className="font-bold text-emerald-950">
+            Delivery Cash &amp; Collection Tally ({activeRangeLabel})
+          </p>
+          <p className="text-[11px] text-zinc-600">
+            Uses finalized Manager rates; Cancelled &amp; Rescheduled orders are excluded from cash expected.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-4 font-mono-num">
+          <div>
+            <span className="text-[10px] uppercase text-zinc-500 block">Delivered Value</span>
+            <strong className="text-zinc-900">{formatINR(cashTally.deliveredValue)}</strong>
+          </div>
+          <div>
+            <span className="text-[10px] uppercase text-zinc-500 block">Cash</span>
+            <strong className="text-emerald-800">{formatINR(cashTally.cashCollected)}</strong>
+          </div>
+          <div>
+            <span className="text-[10px] uppercase text-zinc-500 block">UPI</span>
+            <strong className="text-blue-800">{formatINR(cashTally.upiCollected)}</strong>
+          </div>
+          {cashTally.chequeCollected > 0 && (
+            <div>
+              <span className="text-[10px] uppercase text-zinc-500 block">Cheque</span>
+              <strong className="text-zinc-800">{formatINR(cashTally.chequeCollected)}</strong>
+            </div>
+          )}
+          <div>
+            <span className="text-[10px] uppercase text-zinc-500 block">Credit / Udhar</span>
+            <strong className="text-amber-800">{formatINR(cashTally.creditOrPending)}</strong>
+          </div>
+          {cashTally.cancelledValue > 0 && (
+            <div>
+              <span className="text-[10px] uppercase text-zinc-500 block">Cancelled (-)</span>
+              <strong className="text-red-700">-{formatINR(cashTally.cancelledValue)}</strong>
+            </div>
+          )}
+          {cashTally.rescheduledValue > 0 && (
+            <div>
+              <span className="text-[10px] uppercase text-zinc-500 block">Rescheduled</span>
+              <strong className="text-purple-800">{formatINR(cashTally.rescheduledValue)}</strong>
+            </div>
+          )}
         </div>
       </section>
 
@@ -904,6 +1010,19 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                 <p className="text-[11px] text-zinc-700 bg-white/80 rounded-lg px-2.5 py-1.5 border border-zinc-200/70">
                   <strong>Reason:</strong> {co.dispatchReason || 'Reason recorded in audit log'}
                 </p>
+                {co.dispatchStatus === 'Cancelled' && canReopenCancelledToReschedule && (
+                  <div className="pt-1 flex justify-end">
+                    <button
+                      type="button"
+                      disabled={busyId === co.id}
+                      onClick={() => openCancelOrReschedule(co, 'Rescheduled')}
+                      className="px-2.5 py-1 rounded-lg border border-purple-300 bg-white hover:bg-purple-100 text-purple-900 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <CalendarClock className="w-3 h-3" />
+                      Re-open &amp; Reschedule
+                    </button>
+                  </div>
+                )}
               </div>
             ))}
           </div>
@@ -1275,7 +1394,19 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                           )}
                         </td>
                         <td className="py-3 pr-4 text-right font-mono-num font-bold text-zinc-900 whitespace-nowrap">
-                          {formatINR(o.totalAmount)}
+                          <p>{formatINR(o.totalAmount)}</p>
+                          {Math.abs(Number(o.totalAmount) - Number(o.originalTotalAmount ?? o.totalAmount)) > 0.01 && (
+                            <p className="text-[10px] font-normal text-amber-800 line-through">
+                              {formatINR(o.originalTotalAmount ?? o.totalAmount)}
+                            </p>
+                          )}
+                          {o.dispatchStatus === 'Delivered' && (
+                            <p className="text-[10px] font-semibold mt-0.5 text-emerald-700">
+                              {Number(o.collectedAmount || 0) > 0
+                                ? `${o.collectedMode || 'Paid'} ${formatINR(o.collectedAmount || 0)}`
+                                : 'Credit / Udhar'}
+                            </p>
+                          )}
                         </td>
                         <td className="py-3 pr-4 whitespace-nowrap space-y-1">
                           <span
@@ -1439,31 +1570,39 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                                   )}
                                 </button>
                               )}
+                              {canReschedule &&
+                                ((o.dispatchStatus === 'Dispatched' ||
+                                  o.dispatchStatus === 'Pending') ||
+                                  (o.dispatchStatus === 'Cancelled' &&
+                                    canReopenCancelledToReschedule)) && (
+                                  <button
+                                    type="button"
+                                    disabled={busyId === o.id}
+                                    onClick={() => openCancelOrReschedule(o, 'Rescheduled')}
+                                    className="px-2 py-1.5 rounded-lg border border-purple-200 bg-purple-50 hover:bg-purple-100 text-purple-900 font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                    title={
+                                      o.dispatchStatus === 'Cancelled'
+                                        ? 'Re-open cancelled order & reschedule'
+                                        : 'Reschedule delivery with reason'
+                                    }
+                                  >
+                                    <CalendarClock className="w-3 h-3" />
+                                    {o.dispatchStatus === 'Cancelled' ? 'Re-open & Reschedule' : 'Reschedule'}
+                                  </button>
+                                )}
                               {canCancelOrReschedule &&
                                 (o.dispatchStatus === 'Dispatched' ||
                                   o.dispatchStatus === 'Pending') && (
-                                  <>
-                                    <button
-                                      type="button"
-                                      disabled={busyId === o.id}
-                                      onClick={() => openCancelOrReschedule(o, 'Rescheduled')}
-                                      className="px-2 py-1.5 rounded-lg border border-purple-200 bg-purple-50 hover:bg-purple-100 text-purple-900 font-semibold inline-flex items-center gap-1 cursor-pointer"
-                                      title="Reschedule delivery with reason"
-                                    >
-                                      <CalendarClock className="w-3 h-3" />
-                                      Reschedule
-                                    </button>
-                                    <button
-                                      type="button"
-                                      disabled={busyId === o.id}
-                                      onClick={() => openCancelOrReschedule(o, 'Cancelled')}
-                                      className="px-2 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-800 font-semibold inline-flex items-center gap-1 cursor-pointer"
-                                      title="Cancel order with reason"
-                                    >
-                                      <XCircle className="w-3 h-3" />
-                                      Cancel
-                                    </button>
-                                  </>
+                                  <button
+                                    type="button"
+                                    disabled={busyId === o.id}
+                                    onClick={() => openCancelOrReschedule(o, 'Cancelled')}
+                                    className="px-2 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-800 font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                    title="Cancel order with reason"
+                                  >
+                                    <XCircle className="w-3 h-3" />
+                                    Cancel
+                                  </button>
                                 )}
                               {canReverseDelivered && o.dispatchStatus === 'Delivered' && (
                                 <button
@@ -1729,29 +1868,33 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                             )}
                           </button>
                         )}
+                        {canReschedule &&
+                          ((o.dispatchStatus === 'Dispatched' ||
+                            o.dispatchStatus === 'Pending') ||
+                            (o.dispatchStatus === 'Cancelled' &&
+                              canReopenCancelledToReschedule)) && (
+                            <button
+                              type="button"
+                              disabled={busyId === o.id}
+                              onClick={() => openCancelOrReschedule(o, 'Rescheduled')}
+                              className="px-2.5 py-1.5 rounded-lg border border-purple-200 bg-purple-50 text-purple-900 font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <CalendarClock className="w-3.5 h-3.5" />
+                              {o.dispatchStatus === 'Cancelled' ? 'Re-open & Reschedule' : 'Reschedule'}
+                            </button>
+                          )}
                         {canCancelOrReschedule &&
                           (o.dispatchStatus === 'Dispatched' ||
                             o.dispatchStatus === 'Pending') && (
-                            <>
-                              <button
-                                type="button"
-                                disabled={busyId === o.id}
-                                onClick={() => openCancelOrReschedule(o, 'Rescheduled')}
-                                className="px-2.5 py-1.5 rounded-lg border border-purple-200 bg-purple-50 text-purple-900 font-semibold inline-flex items-center gap-1 cursor-pointer"
-                              >
-                                <CalendarClock className="w-3.5 h-3.5" />
-                                Reschedule
-                              </button>
-                              <button
-                                type="button"
-                                disabled={busyId === o.id}
-                                onClick={() => openCancelOrReschedule(o, 'Cancelled')}
-                                className="px-2.5 py-1.5 rounded-lg border border-red-200 bg-red-50 text-red-800 font-semibold inline-flex items-center gap-1 cursor-pointer"
-                              >
-                                <XCircle className="w-3.5 h-3.5" />
-                                Cancel
-                              </button>
-                            </>
+                            <button
+                              type="button"
+                              disabled={busyId === o.id}
+                              onClick={() => openCancelOrReschedule(o, 'Cancelled')}
+                              className="px-2.5 py-1.5 rounded-lg border border-red-200 bg-red-50 text-red-800 font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <XCircle className="w-3.5 h-3.5" />
+                              Cancel
+                            </button>
                           )}
                         {canReverseDelivered && o.dispatchStatus === 'Delivered' && (
                           <button
