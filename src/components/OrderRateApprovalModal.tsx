@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { CheckCircle2, Plus, Trash2, X } from 'lucide-react';
 import { Product } from '../types';
 import { formatINR } from '../utils/istDate';
-import { NumInput } from './NumInput';
+import { isValidNumericDraft, NumInput } from './NumInput';
 
 export interface EditableOrderLine {
   productId: number;
@@ -25,6 +25,7 @@ export interface EditableOrderTarget {
   remarks: string;
   originalTotalAmount?: number;
   currentTotalAmount?: number;
+  alreadyCollectedAmount?: number;
   rateChangeReason?: string | null;
   items: EditableOrderLine[];
 }
@@ -32,6 +33,7 @@ export interface EditableOrderTarget {
 interface OrderRateApprovalModalProps {
   order: EditableOrderTarget;
   products: Product[];
+  canOverrideDelivered?: boolean;
   onClose: () => void;
   onSave: (payload: {
     orderId: string;
@@ -45,12 +47,16 @@ interface OrderRateApprovalModalProps {
     remarks: string;
     rateChangeReason: string;
     approve: boolean;
+    extraCollectedAmount?: number;
+    extraCollectedMode?: 'Cash' | 'UPI' | 'Cheque';
+    verifyExtraPayment?: boolean;
   }) => Promise<void>;
 }
 
 export const OrderRateApprovalModal: React.FC<OrderRateApprovalModalProps> = ({
   order,
   products,
+  canOverrideDelivered = false,
   onClose,
   onSave,
 }) => {
@@ -59,10 +65,15 @@ export const OrderRateApprovalModal: React.FC<OrderRateApprovalModalProps> = ({
   );
   const [remarks, setRemarks] = useState<string>(order.remarks || '');
   const [rateChangeReason, setRateChangeReason] = useState<string>(order.rateChangeReason || '');
+  const [extraCashDraft, setExtraCashDraft] = useState<string>('');
+  const [extraMode, setExtraMode] = useState<'Cash' | 'UPI' | 'Cheque'>('Cash');
+  const [verifyExtraNow, setVerifyExtraNow] = useState<boolean>(true);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const isDispatchedAlready = order.dispatchStatus === 'Dispatched';
+  const isDeliveredOverride = order.dispatchStatus === 'Delivered' && canOverrideDelivered;
+  const alreadyCollected = Math.max(0, Number(order.alreadyCollectedAmount || 0));
   const initialTotal = useMemo(
     () =>
       order.currentTotalAmount !== undefined
@@ -92,12 +103,23 @@ export const OrderRateApprovalModal: React.FC<OrderRateApprovalModalProps> = ({
     });
   }, [items, order.items]);
   const varianceFromOriginal = liveTotal - originalBookedTotal;
+  const extraCashNum = isDeliveredOverride
+    ? Math.round(Math.max(0, Number(extraCashDraft) || 0) * 100) / 100
+    : 0;
+  const remainingCashDue = Math.max(0, Math.round((liveTotal - alreadyCollected) * 100) / 100);
+  const requiresReason = itemsModified || extraCashNum > 0;
 
   const submitWithApproval = async (approve: boolean) => {
     if (saving || items.length === 0) return;
-    if (itemsModified && rateChangeReason.trim().length < 3) {
+    if (requiresReason && rateChangeReason.trim().length < 3) {
       setErrorMsg(
-        'Please enter a Rate Change Reason note explaining why the price or quantity was modified.'
+        'Please enter a Reason note explaining why rates, delivered quantity, or cash was adjusted.'
+      );
+      return;
+    }
+    if (isDeliveredOverride && extraCashNum > remainingCashDue + 1) {
+      setErrorMsg(
+        `Extra cash (${formatINR(extraCashNum)}) exceeds remaining order balance (${formatINR(remainingCashDue)}). Increase delivered quantity first.`
       );
       return;
     }
@@ -116,6 +138,13 @@ export const OrderRateApprovalModal: React.FC<OrderRateApprovalModalProps> = ({
         remarks,
         rateChangeReason: rateChangeReason.trim(),
         approve,
+        ...(isDeliveredOverride && extraCashNum > 0
+          ? {
+              extraCollectedAmount: extraCashNum,
+              extraCollectedMode: extraMode,
+              verifyExtraPayment: verifyExtraNow,
+            }
+          : {}),
       });
       onClose();
     } catch (err: any) {
@@ -137,7 +166,9 @@ export const OrderRateApprovalModal: React.FC<OrderRateApprovalModalProps> = ({
         <div className="flex items-start justify-between gap-3">
           <div>
             <h3 className="font-display text-base font-semibold text-zinc-900">
-              Review Rates &amp; Approve — {order.accountName}
+              {isDeliveredOverride
+                ? `Post-Delivery Override (Qty & Cash) — ${order.accountName}`
+                : `Review Rates & Approve — ${order.accountName}`}
             </h3>
             <p className="text-xs text-zinc-500 capitalize">
               {order.orderDate} · {order.accountZone} · {order.accountType} · Rep: {order.repName} ·{' '}
@@ -162,6 +193,15 @@ export const OrderRateApprovalModal: React.FC<OrderRateApprovalModalProps> = ({
         {isDispatchedAlready && (
           <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2 text-[11px] text-zinc-700">
             Order is already marked <strong>Dispatched</strong> — you can still adjust item rates &amp; approve before Delivery marks Delivered / collects cash.
+          </div>
+        )}
+
+        {isDeliveredOverride && (
+          <div className="rounded-xl border border-purple-200 bg-purple-50 px-3.5 py-2.5 text-[11px] text-purple-950 space-y-0.5">
+            <p className="font-semibold">Post-Delivery Super Override (Super Admin / Coordinator)</p>
+            <p>
+              Editing quantities here automatically adjusts Factory Inventory (<code>OUT_DISPATCH</code>), updates Order Total &amp; Sankranti Offer, and logs a full audit entry for Chairman.
+            </p>
           </div>
         )}
 
@@ -327,14 +367,19 @@ export const OrderRateApprovalModal: React.FC<OrderRateApprovalModalProps> = ({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className="block text-[11px] text-zinc-600 mb-1">
-              Reason for Rate Change {itemsModified ? <span className="text-red-600 font-bold">* Required</span> : '(Optional)'}
+              {isDeliveredOverride ? 'Reason for Override' : 'Reason for Rate Change'}{' '}
+              {requiresReason ? <span className="text-red-600 font-bold">* Required</span> : '(Optional)'}
             </label>
             <input
               value={rateChangeReason}
               onChange={(e) => setRateChangeReason(e.target.value)}
-              placeholder="e.g. Old regular counter fixed rate ₹165"
+              placeholder={
+                isDeliveredOverride
+                  ? 'e.g. Shop took 3 outers instead of 1 at door, extra cash handed to Chairman'
+                  : 'e.g. Old regular counter fixed rate ₹165'
+              }
               className={`w-full min-h-[40px] border rounded-xl px-3 text-xs ${
-                itemsModified && rateChangeReason.trim().length < 3
+                requiresReason && rateChangeReason.trim().length < 3
                   ? 'border-red-300 bg-red-50/40'
                   : 'border-zinc-200 bg-white'
               }`}
@@ -384,6 +429,75 @@ export const OrderRateApprovalModal: React.FC<OrderRateApprovalModalProps> = ({
           </div>
         </div>
 
+        {isDeliveredOverride && (
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 space-y-2.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="font-semibold text-emerald-950">
+                  Extra Cash / Payment Adjustment (Tally Fix)
+                </p>
+                <p className="text-[11px] text-emerald-800 font-mono-num">
+                  Already Logged: <strong>{formatINR(alreadyCollected)}</strong> · Balance on Updated Order:{' '}
+                  <strong>{formatINR(remainingCashDue)}</strong>
+                </p>
+              </div>
+              {remainingCashDue > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setExtraCashDraft(String(remainingCashDue))}
+                  className="px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-semibold cursor-pointer"
+                >
+                  Fill Remaining ({formatINR(remainingCashDue)})
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] text-zinc-700 mb-1">
+                  Extra Cash / Payment Received Now (₹)
+                </label>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  value={extraCashDraft}
+                  onChange={(e) => {
+                    if (isValidNumericDraft(e.target.value, true)) {
+                      setExtraCashDraft(e.target.value);
+                    }
+                  }}
+                  placeholder="0 (leave blank if no extra payment)"
+                  className="w-full min-h-[38px] border border-zinc-200 rounded-lg px-3 bg-white font-mono-num text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-zinc-700 mb-1">Mode</label>
+                <select
+                  value={extraMode}
+                  onChange={(e) => setExtraMode(e.target.value as 'Cash' | 'UPI' | 'Cheque')}
+                  className="w-full min-h-[38px] border border-zinc-200 rounded-lg px-2.5 bg-white text-xs"
+                >
+                  <option value="Cash">Cash</option>
+                  <option value="UPI">UPI</option>
+                  <option value="Cheque">Cheque</option>
+                </select>
+              </div>
+            </div>
+            {extraCashNum > 0 && (
+              <label className="flex items-center gap-2 text-[11px] text-emerald-950 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={verifyExtraNow}
+                  onChange={(e) => setVerifyExtraNow(e.target.checked)}
+                  className="h-4 w-4 accent-emerald-700"
+                />
+                <span>
+                  Mark <strong>Verified</strong> immediately in Cash Tally (already handed over to Chairman)
+                </span>
+              </label>
+            )}
+          </div>
+        )}
+
         <div className="flex flex-wrap justify-end gap-2 pt-1">
           <button
             type="button"
@@ -392,14 +506,16 @@ export const OrderRateApprovalModal: React.FC<OrderRateApprovalModalProps> = ({
           >
             Cancel
           </button>
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => submitWithApproval(false)}
-            className="px-4 min-h-[40px] rounded-xl border border-zinc-300 bg-white hover:bg-zinc-50 text-zinc-900 text-xs font-semibold cursor-pointer disabled:opacity-50"
-          >
-            Save Rates Only
-          </button>
+          {!isDeliveredOverride && (
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => submitWithApproval(false)}
+              className="px-4 min-h-[40px] rounded-xl border border-zinc-300 bg-white hover:bg-zinc-50 text-zinc-900 text-xs font-semibold cursor-pointer disabled:opacity-50"
+            >
+              Save Rates Only
+            </button>
+          )}
           <button
             type="button"
             disabled={saving}
@@ -407,7 +523,11 @@ export const OrderRateApprovalModal: React.FC<OrderRateApprovalModalProps> = ({
             className="px-4 min-h-[40px] rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
           >
             <CheckCircle2 className="w-4 h-4" />
-            {saving ? 'Saving...' : 'Save & Approve for Delivery'}
+            {saving
+              ? 'Saving...'
+              : isDeliveredOverride
+              ? 'Save Post-Delivery Override'
+              : 'Save & Approve for Delivery'}
           </button>
         </div>
       </div>

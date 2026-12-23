@@ -427,6 +427,10 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
     ['superadmin', 'accountant', 'sales_manager', 'marketing_coordinator', 'owner'].includes(
       activeRole
     );
+  const canSuperOverrideDelivered =
+    !isReadOnlyMonitor &&
+    ['superadmin', 'marketing_coordinator'].includes(actualRole) &&
+    ['superadmin', 'marketing_coordinator'].includes(activeRole);
   const overduePartiesCount = useMemo(
     () => partyLedgers.filter((r) => r.isOverdue || r.overCreditLimit).length,
     [partyLedgers]
@@ -1223,40 +1227,42 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                               </div>
                             </div>
                             <div className="flex flex-wrap gap-1.5 pt-1 border-t border-zinc-200/70">
-                              {canEditOrderRates &&
+                              {((canEditOrderRates &&
                                 (o.dispatchStatus === 'Pending' ||
-                                  o.dispatchStatus === 'Dispatched') && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setEditingOrderTarget({
-                                        orderId: o.orderId,
-                                        orderDate: o.orderDate,
-                                        accountName: o.accountName,
-                                        accountZone: o.accountZone,
-                                        accountType: o.accountType,
-                                        repName: o.repName,
-                                        dispatchStatus: o.dispatchStatus,
-                                        approvalStatus: o.approvalStatus,
-                                        remarks: o.remarks || '',
-                                        originalTotalAmount: o.originalTotalAmount ?? o.totalAmount,
-                                        currentTotalAmount: o.totalAmount,
-                                        rateChangeReason: o.rateChangeReason || '',
-                                        items: o.items.map((it) => ({
-                                          productId: it.productId,
-                                          productName: it.productName,
-                                          fragrance: it.fragrance,
-                                          qtyOuters: it.qtyOuters,
-                                          appliedRate: Number(it.appliedRate),
-                                          schemeApplied: it.schemeApplied,
-                                        })),
-                                      })
-                                    }
-                                    className="px-2.5 py-1.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 font-semibold cursor-pointer"
-                                  >
-                                    Rates
-                                  </button>
-                                )}
+                                  o.dispatchStatus === 'Dispatched')) ||
+                                (canSuperOverrideDelivered && o.dispatchStatus === 'Delivered')) && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setEditingOrderTarget({
+                                      orderId: o.orderId,
+                                      orderDate: o.orderDate,
+                                      accountName: o.accountName,
+                                      accountZone: o.accountZone,
+                                      accountType: o.accountType,
+                                      repName: o.repName,
+                                      dispatchStatus: o.dispatchStatus,
+                                      approvalStatus: o.approvalStatus,
+                                      remarks: o.remarks || '',
+                                      originalTotalAmount: o.originalTotalAmount ?? o.totalAmount,
+                                      currentTotalAmount: o.totalAmount,
+                                      alreadyCollectedAmount: o.collectedAmount ?? 0,
+                                      rateChangeReason: o.rateChangeReason || '',
+                                      items: o.items.map((it) => ({
+                                        productId: it.productId,
+                                        productName: it.productName,
+                                        fragrance: it.fragrance,
+                                        qtyOuters: it.qtyOuters,
+                                        appliedRate: Number(it.appliedRate),
+                                        schemeApplied: it.schemeApplied,
+                                      })),
+                                    })
+                                  }
+                                  className="px-2.5 py-1.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 font-semibold cursor-pointer"
+                                >
+                                  {o.dispatchStatus === 'Delivered' ? 'Override Qty/Cash' : 'Rates'}
+                                </button>
+                              )}
                               {isApproved ? (
                                 <>
                                   <button
@@ -1352,40 +1358,42 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                               </td>
                               <td className="py-2.5 text-right whitespace-nowrap">
                                 <div className="inline-flex gap-1.5">
-                                  {canEditOrderRates &&
+                                  {((canEditOrderRates &&
                                     (o.dispatchStatus === 'Pending' ||
-                                      o.dispatchStatus === 'Dispatched') && (
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          setEditingOrderTarget({
-                                            orderId: o.orderId,
-                                            orderDate: o.orderDate,
-                                            accountName: o.accountName,
-                                            accountZone: o.accountZone,
-                                            accountType: o.accountType,
-                                            repName: o.repName,
-                                            dispatchStatus: o.dispatchStatus,
-                                            approvalStatus: o.approvalStatus,
-                                            remarks: o.remarks || '',
-                                            originalTotalAmount: o.originalTotalAmount ?? o.totalAmount,
-                                            currentTotalAmount: o.totalAmount,
-                                            rateChangeReason: o.rateChangeReason || '',
-                                            items: o.items.map((it) => ({
-                                              productId: it.productId,
-                                              productName: it.productName,
-                                              fragrance: it.fragrance,
-                                              qtyOuters: it.qtyOuters,
-                                              appliedRate: Number(it.appliedRate),
-                                              schemeApplied: it.schemeApplied,
-                                            })),
-                                          })
-                                        }
-                                        className="px-2.5 py-1 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 font-semibold cursor-pointer"
-                                      >
-                                        Rates
-                                      </button>
-                                    )}
+                                      o.dispatchStatus === 'Dispatched')) ||
+                                    (canSuperOverrideDelivered && o.dispatchStatus === 'Delivered')) && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setEditingOrderTarget({
+                                          orderId: o.orderId,
+                                          orderDate: o.orderDate,
+                                          accountName: o.accountName,
+                                          accountZone: o.accountZone,
+                                          accountType: o.accountType,
+                                          repName: o.repName,
+                                          dispatchStatus: o.dispatchStatus,
+                                          approvalStatus: o.approvalStatus,
+                                          remarks: o.remarks || '',
+                                          originalTotalAmount: o.originalTotalAmount ?? o.totalAmount,
+                                          currentTotalAmount: o.totalAmount,
+                                          alreadyCollectedAmount: o.collectedAmount ?? 0,
+                                          rateChangeReason: o.rateChangeReason || '',
+                                          items: o.items.map((it) => ({
+                                            productId: it.productId,
+                                            productName: it.productName,
+                                            fragrance: it.fragrance,
+                                            qtyOuters: it.qtyOuters,
+                                            appliedRate: Number(it.appliedRate),
+                                            schemeApplied: it.schemeApplied,
+                                          })),
+                                        })
+                                      }
+                                      className="px-2.5 py-1 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 font-semibold cursor-pointer"
+                                    >
+                                      {o.dispatchStatus === 'Delivered' ? 'Override' : 'Rates'}
+                                    </button>
+                                  )}
                                   {isApproved ? (
                                     <>
                                       <button
@@ -3217,17 +3225,32 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
         <OrderRateApprovalModal
           order={editingOrderTarget}
           products={bootstrapData.products}
+          canOverrideDelivered={canSuperOverrideDelivered}
           onClose={() => setEditingOrderTarget(null)}
-          onSave={async ({ orderId, items, remarks, rateChangeReason, approve }) => {
+          onSave={async ({
+            orderId,
+            items,
+            remarks,
+            rateChangeReason,
+            approve,
+            extraCollectedAmount,
+            extraCollectedMode,
+            verifyExtraPayment,
+          }) => {
             await callAccounting(`/api/orders/${orderId}`, 'PATCH', {
               items,
               remarks,
               rateChangeReason,
               approve,
+              extraCollectedAmount,
+              extraCollectedMode,
+              verifyExtraPayment,
             });
             await onRefreshBootstrap?.();
             setNotice(
-              approve
+              editingOrderTarget.dispatchStatus === 'Delivered'
+                ? `Post-Delivery Override saved for ${editingOrderTarget.accountName}.`
+                : approve
                 ? `Updated & approved rates for ${editingOrderTarget.accountName}.`
                 : `Updated line rates for ${editingOrderTarget.accountName}.`
             );

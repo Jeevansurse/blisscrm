@@ -465,6 +465,7 @@ export interface BillableOrderSummary {
   rateChangeReason?: string | null;
   originalTotalAmount?: number;
   totalAmount: number;
+  collectedAmount?: number;
   hasTaxInvoice: boolean;
   items: Array<{
     productId: number;

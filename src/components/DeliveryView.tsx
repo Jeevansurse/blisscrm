@@ -189,6 +189,10 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
     (activeRole === 'superadmin' || activeRole === 'owner') &&
     ['superadmin', 'owner'].includes(actualRole);
   const canReverseDelivered = !isReadOnlyMonitor && actualRole === 'superadmin';
+  const canSuperOverrideDelivered =
+    !isReadOnlyMonitor &&
+    ['superadmin', 'marketing_coordinator'].includes(actualRole) &&
+    ['superadmin', 'marketing_coordinator'].includes(activeRole);
   const canReviewRates =
     (activeRole === 'owner' || !isReadOnlyMonitor) &&
     ['superadmin', 'marketing_coordinator', 'sales_manager', 'accountant', 'owner'].includes(
@@ -199,6 +203,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
     canMarkDelivered ||
     canCancelOrReschedule ||
     canReschedule ||
+    canSuperOverrideDelivered ||
     canReviewRates;
 
   const baseOrders = useMemo(() => {
@@ -1447,10 +1452,11 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                   const isPendingApproval =
                     o.approvalStatus === 'Pending Approval' && o.dispatchStatus !== 'Cancelled';
                   const canAdjustThisOrder =
-                    canReviewRates &&
-                    (o.dispatchStatus === 'Pending' ||
-                      o.dispatchStatus === 'Dispatched' ||
-                      o.dispatchStatus === 'Rescheduled');
+                    (canReviewRates &&
+                      (o.dispatchStatus === 'Pending' ||
+                        o.dispatchStatus === 'Dispatched' ||
+                        o.dispatchStatus === 'Rescheduled')) ||
+                    (canSuperOverrideDelivered && o.dispatchStatus === 'Delivered');
                   return (
                     <React.Fragment key={o.id}>
                       <tr className="hover:bg-zinc-50/70 align-top">
@@ -1621,6 +1627,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                                       remarks: o.remarks || '',
                                       originalTotalAmount: Number(o.originalTotalAmount ?? o.totalAmount),
                                       currentTotalAmount: Number(o.totalAmount),
+                                      alreadyCollectedAmount: Number(o.collectedAmount || 0),
                                       rateChangeReason: o.rateChangeReason || '',
                                       items: o.items.map((it) => ({
                                         productId: it.productId,
@@ -1635,7 +1642,11 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                                   className="px-2 py-1.5 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-950 font-semibold inline-flex items-center gap-1 cursor-pointer"
                                 >
                                   <Edit3 className="w-3 h-3" />
-                                  {isPendingApproval ? 'Rates / Approve' : 'Edit Rates'}
+                                  {o.dispatchStatus === 'Delivered'
+                                    ? 'Override Qty / Cash'
+                                    : isPendingApproval
+                                    ? 'Rates / Approve'
+                                    : 'Edit Rates'}
                                 </button>
                               )}
                               {isPendingApproval && canAdjustThisOrder && onApproveOrder && (
@@ -1944,11 +1955,12 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                     </span>
                     {showActionColumn && (
                       <div className="flex flex-wrap items-center justify-end gap-2">
-                        {canReviewRates &&
-                          onEditOrder &&
+                        {((canReviewRates &&
                           (o.dispatchStatus === 'Pending' ||
                             o.dispatchStatus === 'Dispatched' ||
-                            o.dispatchStatus === 'Rescheduled') && (
+                            o.dispatchStatus === 'Rescheduled')) ||
+                          (canSuperOverrideDelivered && o.dispatchStatus === 'Delivered')) &&
+                          onEditOrder && (
                             <button
                               type="button"
                               onClick={() =>
@@ -1964,6 +1976,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                                   remarks: o.remarks || '',
                                   originalTotalAmount: Number(o.originalTotalAmount ?? o.totalAmount),
                                   currentTotalAmount: Number(o.totalAmount),
+                                  alreadyCollectedAmount: Number(o.collectedAmount || 0),
                                   rateChangeReason: o.rateChangeReason || '',
                                   items: o.items.map((it) => ({
                                     productId: it.productId,
@@ -1978,7 +1991,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                               className="px-2.5 py-1.5 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-950 font-semibold inline-flex items-center gap-1 cursor-pointer"
                             >
                               <Edit3 className="w-3.5 h-3.5" />
-                              Rates
+                              {o.dispatchStatus === 'Delivered' ? 'Override Qty / Cash' : 'Rates'}
                             </button>
                           )}
                         {canMarkDispatched &&
@@ -2604,12 +2617,32 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
         <OrderRateApprovalModal
           order={editingOrderTarget}
           products={data.products}
+          canOverrideDelivered={canSuperOverrideDelivered}
           onClose={() => setEditingOrderTarget(null)}
-          onSave={async ({ orderId, items, remarks, rateChangeReason, approve }) => {
-            await onEditOrder(orderId, { items, remarks, rateChangeReason, approve });
+          onSave={async ({
+            orderId,
+            items,
+            remarks,
+            rateChangeReason,
+            approve,
+            extraCollectedAmount,
+            extraCollectedMode,
+            verifyExtraPayment,
+          }) => {
+            await onEditOrder(orderId, {
+              items,
+              remarks,
+              rateChangeReason,
+              approve,
+              extraCollectedAmount,
+              extraCollectedMode,
+              verifyExtraPayment,
+            });
             await reloadCurrentPeriod();
             setNotice(
-              approve
+              editingOrderTarget.dispatchStatus === 'Delivered'
+                ? `Post-Delivery Override saved for ${editingOrderTarget.accountName}.`
+                : approve
                 ? `Updated & approved rates for ${editingOrderTarget.accountName}.`
                 : `Saved updated rates for ${editingOrderTarget.accountName}.`
             );

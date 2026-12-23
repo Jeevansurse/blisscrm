@@ -1674,9 +1674,21 @@ try {
                 $pdo->rollBack();
                 json_response(404, ['error' => 'Order not found.']);
             }
-            if ($existing['visit_outcome'] !== 'Order Booked' || !in_array($existing['dispatch_status'], ['Pending', 'Dispatched', 'Rescheduled'], true)) {
+            $isSuperOverrideRole = in_array((string)$user['role'], ['superadmin', 'marketing_coordinator'], true);
+            $isDeliveredEdit = $existing['dispatch_status'] === 'Delivered';
+            $allowedEditStatuses = $isSuperOverrideRole
+                ? ['Pending', 'Dispatched', 'Rescheduled', 'Delivered']
+                : ['Pending', 'Dispatched', 'Rescheduled'];
+            if ($existing['visit_outcome'] !== 'Order Booked' || !in_array($existing['dispatch_status'], $allowedEditStatuses, true)) {
                 $pdo->rollBack();
-                json_response(400, ['error' => 'Only Pending, Rescheduled, or Dispatched booked orders can have rates/items updated before delivery.']);
+                json_response(
+                    400,
+                    [
+                        'error' => $isDeliveredEdit
+                            ? 'Delivered orders can only be adjusted by Super Admin or Marketing Coordinator.'
+                            : 'Only Pending, Rescheduled, or Dispatched booked orders can have rates/items updated.',
+                    ]
+                );
             }
 
             $accStmt = $pdo->prepare('SELECT * FROM accounts WHERE id = :id LIMIT 1');
@@ -1711,16 +1723,20 @@ try {
             $beforeSummary = $fmtSummary($oldItems);
             $afterSummary = $fmtSummary($validatedItems);
 
+            $extraCollectedAmount = ($isDeliveredEdit && $isSuperOverrideRole && isset($body['extraCollectedAmount']) && is_numeric($body['extraCollectedAmount']))
+                ? round(max(0.0, (float)$body['extraCollectedAmount']), 2)
+                : 0.0;
             $ratesOrItemsChanged = ($beforeSummary !== $afterSummary) || abs($afterTotal - $beforeTotal) > 0.009;
+            $needsReason = $ratesOrItemsChanged || $extraCollectedAmount > 0.0;
             $rateChangeReason = '';
             if (isset($body['rateChangeReason']) && is_string($body['rateChangeReason'])) {
                 $rateChangeReason = substr(trim($body['rateChangeReason']), 0, 500);
             } elseif (isset($body['reason']) && is_string($body['reason'])) {
                 $rateChangeReason = substr(trim($body['reason']), 0, 500);
             }
-            if ($ratesOrItemsChanged && strlen($rateChangeReason) < 3) {
+            if ($needsReason && strlen($rateChangeReason) < 3) {
                 $pdo->rollBack();
-                json_response(400, ['error' => 'Please enter a reason note explaining why the product rate or order total is being changed.']);
+                json_response(400, ['error' => 'Please enter a reason note explaining the rate, quantity, or cash adjustment.']);
             }
             if ($ratesOrItemsChanged) {
                 $invCheck = $pdo->prepare("SELECT doc_number FROM invoices WHERE order_id = :oid AND doc_type = 'TAX_INVOICE' AND status != 'Cancelled' LIMIT 1");
@@ -1733,7 +1749,9 @@ try {
             }
 
             $shortId = substr($orderId, 0, 8);
-            $ledgerType = $existing['dispatch_status'] === 'Dispatched' ? 'OUT_DISPATCH' : 'RESERVED_ORDER';
+            $ledgerType = in_array($existing['dispatch_status'], ['Dispatched', 'Delivered'], true)
+                ? 'OUT_DISPATCH'
+                : 'RESERVED_ORDER';
             $insLedger = $pdo->prepare(
                 'INSERT INTO inventory_ledger (product_id, fragrance, movement_type, qty_outers, reference_note)
                  VALUES (:pid, :frag, :mtype, :qty, :note)'
@@ -1805,9 +1823,49 @@ try {
                 ]);
             }
 
-            $actionType = $markApproved
-                ? ($ratesOrItemsChanged ? 'RATES_EDITED_AND_APPROVED' : 'APPROVED')
-                : 'RATES_EDITED';
+            $actionType = $isDeliveredEdit
+                ? 'POST_DELIVERY_ADJUSTED'
+                : ($markApproved
+                    ? ($ratesOrItemsChanged ? 'RATES_EDITED_AND_APPROVED' : 'APPROVED')
+                    : 'RATES_EDITED');
+            $auditReason = $rateChangeReason;
+            if ($isDeliveredEdit && $extraCollectedAmount > 0.0) {
+                $paidStmt = $pdo->prepare(
+                    "SELECT COALESCE(SUM(amount), 0)
+                     FROM party_payments
+                     WHERE order_id = :oid AND entry_type = 'PAYMENT' AND verification_status != 'Rejected'"
+                );
+                $paidStmt->execute([':oid' => $orderId]);
+                $alreadyPaid = (float)$paidStmt->fetchColumn();
+                if ($alreadyPaid + $extraCollectedAmount > $computedTotal + 1.0) {
+                    $pdo->rollBack();
+                    json_response(400, [
+                        'error' => 'Total collected (Rs.' . number_format($alreadyPaid + $extraCollectedAmount, 2) . ') exceeds updated order total (Rs.' . number_format($computedTotal, 2) . '). Increase delivered quantities first.',
+                    ]);
+                }
+                $extraMode = isset($body['extraCollectedMode']) && in_array((string)$body['extraCollectedMode'], VALID_PAYMENT_MODES, true)
+                    ? (string)$body['extraCollectedMode']
+                    : 'Cash';
+                $extraDateRaw = $body['extraCollectionDate'] ?? null;
+                $extraDate = (is_string($extraDateRaw) && preg_match(DATE_RE, $extraDateRaw)) ? $extraDateRaw : today_ist();
+                $verifyNow = !empty($body['verifyExtraPayment']);
+                $pdo->prepare(
+                    'INSERT INTO party_payments
+                     (payment_date, account_id, order_id, entry_type, payment_mode, amount, notes, verification_status, collected_by, verified_by)
+                     VALUES (:pdate, :aid, :oid, "PAYMENT", :pmode, :amt, :notes, :vst, :uid, :vid)'
+                )->execute([
+                    ':pdate' => $extraDate,
+                    ':aid' => (string)$existing['account_id'],
+                    ':oid' => $orderId,
+                    ':pmode' => $extraMode,
+                    ':amt' => number_format($extraCollectedAmount, 2, '.', ''),
+                    ':notes' => substr("[Post-Delivery Override] {$rateChangeReason}", 0, 500),
+                    ':vst' => $verifyNow ? 'Verified' : 'Pending Verification',
+                    ':uid' => $user['id'],
+                    ':vid' => $verifyNow ? $user['id'] : null,
+                ]);
+                $auditReason = trim($rateChangeReason . " | +Rs.{$extraCollectedAmount} ({$extraMode}" . ($verifyNow ? ', Verified' : ', Pending') . ')');
+            }
             $insAudit = $pdo->prepare(
                 'INSERT INTO order_audit_logs (order_id, action_type, before_total, after_total, before_summary, after_summary, reason, acted_by)
                  VALUES (:oid, :act, :btot, :atot, :bsum, :asum, :reason, :uid)'
@@ -1819,7 +1877,7 @@ try {
                 ':atot' => number_format($afterTotal, 2, '.', ''),
                 ':bsum' => $beforeSummary !== '' ? $beforeSummary : null,
                 ':asum' => $afterSummary !== '' ? $afterSummary : null,
-                ':reason' => $rateChangeReason !== '' ? $rateChangeReason : null,
+                ':reason' => $auditReason !== '' ? $auditReason : null,
                 ':uid' => $user['id'],
             ]);
             $pdo->commit();

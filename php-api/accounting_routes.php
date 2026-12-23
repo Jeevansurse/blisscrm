@@ -244,6 +244,7 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
         )->fetchAll();
         $ordIds = array_map(static fn($o) => (string)$o['id'], $ordRows);
         $ordItemsByOrder = [];
+        $paidByOrder = [];
         if (count($ordIds) > 0) {
             $ph = implode(',', array_fill(0, count($ordIds), '?'));
             $oiStmt = $pdo->prepare("SELECT oi.*, p.product_name FROM order_items oi LEFT JOIN products p ON p.id = oi.product_id WHERE oi.order_id IN ($ph) ORDER BY oi.id ASC");
@@ -258,6 +259,16 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
                     'schemeApplied' => $oi['scheme_applied'] !== null ? (string)$oi['scheme_applied'] : null,
                     'lineTotal' => (float)$oi['line_total'],
                 ];
+            }
+            $paySumStmt = $pdo->prepare(
+                "SELECT order_id, COALESCE(SUM(amount), 0) AS total_paid
+                 FROM party_payments
+                 WHERE order_id IN ($ph) AND entry_type = 'PAYMENT' AND verification_status != 'Rejected'
+                 GROUP BY order_id"
+            );
+            $paySumStmt->execute($ordIds);
+            foreach ($paySumStmt->fetchAll() as $ps) {
+                $paidByOrder[(string)$ps['order_id']] = (float)$ps['total_paid'];
             }
         }
         $billableOrders = [];
@@ -285,6 +296,7 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
                     ? (float)$o['original_total_amount']
                     : (float)$o['total_amount'],
                 'totalAmount' => (float)$o['total_amount'],
+                'collectedAmount' => (float)($paidByOrder[$oid] ?? 0),
                 'hasTaxInvoice' => isset($linkedOrderIds[$oid]),
                 'items' => $ordItemsByOrder[$oid] ?? [],
             ];
