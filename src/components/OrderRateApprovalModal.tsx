@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { CheckCircle2, Plus, Trash2, X } from 'lucide-react';
 import { Product } from '../types';
-import { formatINR } from '../utils/istDate';
+import { formatINR, getTodayIST } from '../utils/istDate';
 import { isValidNumericDraft, NumInput } from './NumInput';
 
 export interface EditableOrderLine {
@@ -49,6 +49,7 @@ interface OrderRateApprovalModalProps {
     approve: boolean;
     extraCollectedAmount?: number;
     extraCollectedMode?: 'Cash' | 'UPI' | 'Cheque';
+    extraCollectionDate?: string;
     verifyExtraPayment?: boolean;
   }) => Promise<void>;
 }
@@ -67,6 +68,7 @@ export const OrderRateApprovalModal: React.FC<OrderRateApprovalModalProps> = ({
   const [rateChangeReason, setRateChangeReason] = useState<string>(order.rateChangeReason || '');
   const [extraCashDraft, setExtraCashDraft] = useState<string>('');
   const [extraMode, setExtraMode] = useState<'Cash' | 'UPI' | 'Cheque'>('Cash');
+  const [extraCollectionDate, setExtraCollectionDate] = useState<string>(() => getTodayIST());
   const [verifyExtraNow, setVerifyExtraNow] = useState<boolean>(true);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -142,6 +144,7 @@ export const OrderRateApprovalModal: React.FC<OrderRateApprovalModalProps> = ({
           ? {
               extraCollectedAmount: extraCashNum,
               extraCollectedMode: extraMode,
+              extraCollectionDate,
               verifyExtraPayment: verifyExtraNow,
             }
           : {}),
@@ -451,10 +454,10 @@ export const OrderRateApprovalModal: React.FC<OrderRateApprovalModalProps> = ({
                 </button>
               )}
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <div>
                 <label className="block text-[11px] text-zinc-700 mb-1">
-                  Extra Cash / Payment Received Now (₹)
+                  Extra Cash / Payment Received (₹)
                 </label>
                 <input
                   type="text"
@@ -465,7 +468,7 @@ export const OrderRateApprovalModal: React.FC<OrderRateApprovalModalProps> = ({
                       setExtraCashDraft(e.target.value);
                     }
                   }}
-                  placeholder="0 (leave blank if no extra payment)"
+                  placeholder="0 (leave blank if no extra)"
                   className="w-full min-h-[38px] border border-zinc-200 rounded-lg px-3 bg-white font-mono-num text-xs"
                 />
               </div>
@@ -480,6 +483,18 @@ export const OrderRateApprovalModal: React.FC<OrderRateApprovalModalProps> = ({
                   <option value="UPI">UPI</option>
                   <option value="Cheque">Cheque</option>
                 </select>
+              </div>
+              <div>
+                <label className="block text-[11px] text-zinc-700 mb-1">
+                  Cashbox / Receipt Date
+                </label>
+                <input
+                  type="date"
+                  value={extraCollectionDate}
+                  max={getTodayIST()}
+                  onChange={(e) => setExtraCollectionDate(e.target.value || getTodayIST())}
+                  className="w-full min-h-[38px] border border-zinc-200 rounded-lg px-2.5 bg-white font-mono-num text-xs"
+                />
               </div>
             </div>
             {extraCashNum > 0 && (

@@ -36,8 +36,8 @@ if [[ "${INCLUDE_HTACCESS:-0}" == "1" ]]; then
 fi
 
 if [[ "${INCLUDE_API:-0}" == "1" ]]; then
-  echo "4b. Uploading php-api/helpers.php, accounting_routes.php & index.php..."
-  for api_file in helpers.php accounting_routes.php index.php; do
+  echo "4b. Uploading php-api modules & index.php..."
+  for api_file in helpers.php order_routes.php field_routes.php catalog_routes.php accounting_routes.php index.php; do
     scp -i "$SSH_KEY" -o IdentitiesOnly=yes -P "$SSH_PORT" -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=5 \
       "$REPO_ROOT/php-api/$api_file" "${SSH_HOST}:${REMOTE_ROOT}/api/$api_file"
   done
@@ -49,7 +49,7 @@ scp -i "$SSH_KEY" -o IdentitiesOnly=yes -P "$SSH_PORT" -o BatchMode=yes -o Conne
 
 echo "5. Extracting on server & verifying PHP syntax..."
 ssh -i "$SSH_KEY" -o IdentitiesOnly=yes -p "$SSH_PORT" -o BatchMode=yes -o ConnectTimeout=10 "$SSH_HOST" \
-  "rm -rf $REMOTE_ROOT/assets $REMOTE_ROOT/sw.js && tar -xzf ~/bliss_dist_deploy.tar.gz -C $REMOTE_ROOT/ && rm -f ~/bliss_dist_deploy.tar.gz && chmod 755 $REMOTE_ROOT/assets && chmod 644 $REMOTE_ROOT/assets/* && php -l $REMOTE_ROOT/api/helpers.php && php -l $REMOTE_ROOT/api/accounting_routes.php && php -l $REMOTE_ROOT/api/index.php"
+  "rm -rf $REMOTE_ROOT/assets $REMOTE_ROOT/sw.js && tar -xzf ~/bliss_dist_deploy.tar.gz -C $REMOTE_ROOT/ && rm -f ~/bliss_dist_deploy.tar.gz && chmod 755 $REMOTE_ROOT/assets && chmod 644 $REMOTE_ROOT/assets/* && php -l $REMOTE_ROOT/api/helpers.php && php -l $REMOTE_ROOT/api/order_routes.php && php -l $REMOTE_ROOT/api/field_routes.php && php -l $REMOTE_ROOT/api/catalog_routes.php && php -l $REMOTE_ROOT/api/accounting_routes.php && php -l $REMOTE_ROOT/api/index.php"
 
 echo "6. Checking /api/health..."
 curl -fsS https://crm.blisspremiumagarbatti.com/api/health

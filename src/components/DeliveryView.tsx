@@ -2627,6 +2627,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
             approve,
             extraCollectedAmount,
             extraCollectedMode,
+            extraCollectionDate,
             verifyExtraPayment,
           }) => {
             await onEditOrder(orderId, {
@@ -2636,6 +2637,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
               approve,
               extraCollectedAmount,
               extraCollectedMode,
+              extraCollectionDate,
               verifyExtraPayment,
             });
             await reloadCurrentPeriod();

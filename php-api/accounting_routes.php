@@ -650,6 +650,32 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
         json_response(200, ['id' => $payId, 'verificationStatus' => $newStatus]);
     }
 
+    // POST /api/accounting/payments/verify-batch (1-tap Driver/Rep Cash Handover verification)
+    if ($method === 'POST' && $route === '/accounting/payments/verify-batch') {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin', 'accountant', 'marketing_coordinator', 'owner']);
+
+        $body = read_json_body();
+        $rawIds = is_array($body['paymentIds'] ?? null) ? $body['paymentIds'] : [];
+        $ids = array_values(array_unique(array_filter(array_map('intval', $rawIds), static fn(int $id): bool => $id > 0)));
+        if (count($ids) === 0 || count($ids) > 100) {
+            json_response(400, ['error' => 'Provide between 1 and 100 valid payment IDs to verify.']);
+        }
+        $action = (string)($body['action'] ?? 'verify');
+        $newStatus = $action === 'reject' ? 'Rejected' : 'Verified';
+
+        $ph = implode(',', array_fill(0, count($ids), '?'));
+        $sql = "UPDATE party_payments SET verification_status = ?, verified_by = ? WHERE id IN ($ph) AND verification_status = 'Pending Verification'";
+        $stmt = $pdo->prepare($sql);
+        $stmt->execute(array_merge([$newStatus, $user['id']], $ids));
+
+        json_response(200, [
+            'ok' => true,
+            'updatedCount' => $stmt->rowCount(),
+            'verificationStatus' => $newStatus,
+        ]);
+    }
+
     // PATCH /api/accounting/accounts/:id/credit (Set shop GSTIN, credit limit, credit days)
     if ($method === 'PATCH' && preg_match('#^/accounting/accounts/([^/]+)/credit$#', $route, $m)) {
         $user = require_auth($pdo);

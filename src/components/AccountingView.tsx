@@ -343,6 +343,36 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
     [partyLedgers]
   );
   const todayDateStr = overview?.dateIST || bootstrapData.dateIST;
+  const [handoverDate, setHandoverDate] = useState<string>(() => bootstrapData.dateIST);
+  const [verifyingCollector, setVerifyingCollector] = useState<string | null>(null);
+  const [copiedHandover, setCopiedHandover] = useState(false);
+
+  const handoverCashVerified = useMemo(
+    () =>
+      payments
+        .filter(
+          (p) =>
+            p.paymentDate === handoverDate &&
+            p.entryType === 'PAYMENT' &&
+            p.verificationStatus === 'Verified' &&
+            p.paymentMode === 'Cash'
+        )
+        .reduce((s, p) => s + p.amount, 0),
+    [payments, handoverDate]
+  );
+  const handoverUpiVerified = useMemo(
+    () =>
+      payments
+        .filter(
+          (p) =>
+            p.paymentDate === handoverDate &&
+            p.entryType === 'PAYMENT' &&
+            p.verificationStatus === 'Verified' &&
+            p.paymentMode === 'UPI'
+        )
+        .reduce((s, p) => s + p.amount, 0),
+    [payments, handoverDate]
+  );
   const todayCashVerified = useMemo(
     () =>
       payments
@@ -401,19 +431,54 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
     () => pendingUpiPayments.reduce((s, p) => s + p.amount, 0),
     [pendingUpiPayments]
   );
-  const cashByCollector = useMemo(() => {
-    const map = new Map<string, { name: string; verified: number; pending: number }>();
+  const collectorHandover = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        name: string;
+        cashVerified: number;
+        cashPending: number;
+        upiVerified: number;
+        upiPending: number;
+        chequeTotal: number;
+        pendingCashIds: number[];
+      }
+    >();
     for (const p of payments) {
-      if (p.entryType !== 'PAYMENT' || p.paymentMode !== 'Cash') continue;
-      if (p.paymentDate !== todayDateStr && p.verificationStatus !== 'Pending Verification') continue;
+      if (p.entryType !== 'PAYMENT' || p.verificationStatus === 'Rejected') continue;
+      const includePendingToday =
+        handoverDate === todayDateStr && p.verificationStatus === 'Pending Verification';
+      if (p.paymentDate !== handoverDate && !includePendingToday) continue;
       const name = p.collectedByName || 'Staff';
-      const row = map.get(name) || { name, verified: 0, pending: 0 };
-      if (p.verificationStatus === 'Verified') row.verified += p.amount;
-      if (p.verificationStatus === 'Pending Verification') row.pending += p.amount;
+      const row = map.get(name) || {
+        name,
+        cashVerified: 0,
+        cashPending: 0,
+        upiVerified: 0,
+        upiPending: 0,
+        chequeTotal: 0,
+        pendingCashIds: [],
+      };
+      if (p.paymentMode === 'Cash') {
+        if (p.verificationStatus === 'Verified') row.cashVerified += p.amount;
+        else if (p.verificationStatus === 'Pending Verification') {
+          row.cashPending += p.amount;
+          row.pendingCashIds.push(p.id);
+        }
+      } else if (p.paymentMode === 'UPI') {
+        if (p.verificationStatus === 'Verified') row.upiVerified += p.amount;
+        else if (p.verificationStatus === 'Pending Verification') row.upiPending += p.amount;
+      } else {
+        row.chequeTotal += p.amount;
+      }
       map.set(name, row);
     }
-    return Array.from(map.values()).sort((a, b) => b.pending - a.pending || b.verified - a.verified);
-  }, [payments, todayDateStr]);
+    return Array.from(map.values()).sort(
+      (a, b) =>
+        b.cashPending - a.cashPending ||
+        b.cashVerified + b.upiVerified - (a.cashVerified + a.upiVerified)
+    );
+  }, [payments, handoverDate, todayDateStr]);
   const pendingVerificationTotal = useMemo(
     () => pendingVerificationPayments.reduce((s, p) => s + p.amount, 0),
     [pendingVerificationPayments]
@@ -1693,36 +1758,117 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
       {/* SUBTAB 2: PARTY CREDIT & COLLECTIONS */}
       {subTab === 'ledger' && (
         <div className="space-y-5">
-          {/* Real-Time Cash & UPI Tally Strip */}
+          {/* Real-Time EOD Driver / Rep Cash & UPI Reconciliation */}
           <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <div className="bg-white border border-zinc-200 rounded-2xl p-4 space-y-2.5">
-              <div className="flex items-center justify-between">
-                <h3 className="font-display text-sm font-semibold text-zinc-900">
-                  Cash Collection Tally ({todayDateStr})
-                </h3>
-                <span className="font-mono-num text-xs text-emerald-700 font-bold">
-                  Verified: {formatINR(todayCashVerified)}
-                </span>
+            <div className="bg-white border border-zinc-200 rounded-2xl p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-display text-sm font-semibold text-zinc-900">
+                    End-of-Day Cash Handover Reconciliation
+                  </h3>
+                  <p className="text-[11px] text-zinc-500">
+                    Collector-wise Cash &amp; UPI tally · Verified: <strong className="text-emerald-700 font-mono-num">{formatINR(handoverCashVerified)}</strong>
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="date"
+                    value={handoverDate}
+                    max={todayDateStr}
+                    onChange={(e) => setHandoverDate(e.target.value || todayDateStr)}
+                    className="min-h-[32px] border border-zinc-200 rounded-lg px-2 text-[11px] font-mono-num bg-white"
+                  />
+                  {collectorHandover.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const lines = [
+                          `*EOD CASH HANDOVER (${handoverDate})*`,
+                          `Cash Verified: ${formatINR(handoverCashVerified)} | Pending: ${formatINR(pendingCashTotal)}`,
+                          `UPI Verified: ${formatINR(handoverUpiVerified)} | Pending: ${formatINR(pendingUpiTotal)}`,
+                          ...collectorHandover.map(
+                            (c) =>
+                              `• ${c.name}: Cash ₹${c.cashVerified} ok / ₹${c.cashPending} pending | UPI ₹${c.upiVerified} ok`
+                          ),
+                        ];
+                        await navigator.clipboard?.writeText(lines.join('\n')).catch(() => {});
+                        setCopiedHandover(true);
+                        setTimeout(() => setCopiedHandover(false), 2000);
+                      }}
+                      className="px-2 py-1 rounded-lg border border-zinc-200 hover:bg-zinc-50 text-[11px] font-semibold text-zinc-700 inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      {copiedHandover ? <Check className="w-3 h-3 text-emerald-700" /> : <Copy className="w-3 h-3" />}
+                      {copiedHandover ? 'Copied' : 'Copy'}
+                    </button>
+                  )}
+                </div>
               </div>
               <div className="flex items-center justify-between text-xs text-amber-800 bg-amber-50/70 rounded-lg px-3 py-2">
-                <span>Cash Pending Handover Approval</span>
+                <span>All Unverified Cash Pending Handover</span>
                 <span className="font-mono-num font-bold">{formatINR(pendingCashTotal)}</span>
               </div>
-              {cashByCollector.length > 0 && (
+              {collectorHandover.length === 0 ? (
+                <p className="text-xs text-zinc-500 py-2">
+                  No collections logged for {handoverDate}.
+                </p>
+              ) : (
                 <div className="divide-y divide-zinc-100 text-xs">
-                  {cashByCollector.map((c) => (
-                    <div key={c.name} className="py-1.5 flex items-center justify-between gap-2">
-                      <span className="font-medium text-zinc-800">{c.name}</span>
-                      <span className="font-mono-num text-zinc-600">
-                        Verified <strong className="text-emerald-700">{formatINR(c.verified)}</strong>
-                        {c.pending > 0 && (
-                          <>
-                            {' · '}Pending <strong className="text-amber-800">{formatINR(c.pending)}</strong>
-                          </>
-                        )}
-                      </span>
-                    </div>
-                  ))}
+                  {collectorHandover.map((c) => {
+                    const rowTotal =
+                      c.cashVerified + c.cashPending + c.upiVerified + c.upiPending + c.chequeTotal;
+                    return (
+                      <div key={c.name} className="py-2 flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="font-semibold text-zinc-900">{c.name}</p>
+                          <p className="text-[11px] text-zinc-600 font-mono-num">
+                            Cash: <strong className="text-emerald-700">{formatINR(c.cashVerified)}</strong>
+                            {c.cashPending > 0 && (
+                              <span className="text-amber-800 font-bold">
+                                {' '}(+{formatINR(c.cashPending)} pending)
+                              </span>
+                            )}
+                            {(c.upiVerified > 0 || c.upiPending > 0) && (
+                              <>
+                                {' · '}UPI: <strong className="text-blue-700">{formatINR(c.upiVerified)}</strong>
+                                {c.upiPending > 0 ? ` (+${formatINR(c.upiPending)} chk)` : ''}
+                              </>
+                            )}
+                            {c.chequeTotal > 0 ? ` · Chq ${formatINR(c.chequeTotal)}` : ''}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono-num font-bold text-zinc-900">
+                            {formatINR(rowTotal)}
+                          </span>
+                          {canVerifyPayments && c.pendingCashIds.length > 0 && (
+                            <button
+                              type="button"
+                              disabled={verifyingCollector === c.name}
+                              onClick={async () => {
+                                setVerifyingCollector(c.name);
+                                try {
+                                  await callAccounting('/api/accounting/payments/verify-batch', 'POST', {
+                                    paymentIds: c.pendingCashIds,
+                                    action: 'verify',
+                                  });
+                                  setNotice(
+                                    `Verified ${c.pendingCashIds.length} cash handover receipt(s) for ${c.name} (${formatINR(c.cashPending)}).`
+                                  );
+                                } finally {
+                                  setVerifyingCollector(null);
+                                }
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-[11px] font-semibold cursor-pointer"
+                            >
+                              {verifyingCollector === c.name
+                                ? 'Verifying...'
+                                : `Verify All Cash (${formatINR(c.cashPending)})`}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -1730,10 +1876,10 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
             <div className="bg-white border border-zinc-200 rounded-2xl p-4 space-y-2.5">
               <div className="flex items-center justify-between">
                 <h3 className="font-display text-sm font-semibold text-zinc-900">
-                  UPI Reconciliation Tally ({todayDateStr})
+                  UPI Reconciliation Tally ({handoverDate})
                 </h3>
                 <span className="font-mono-num text-xs text-emerald-700 font-bold">
-                  Verified: {formatINR(todayUpiVerified)}
+                  Verified: {formatINR(handoverUpiVerified)}
                 </span>
               </div>
               <div className="flex items-center justify-between text-xs text-blue-900 bg-blue-50/70 rounded-lg px-3 py-2">
@@ -3235,6 +3381,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
             approve,
             extraCollectedAmount,
             extraCollectedMode,
+            extraCollectionDate,
             verifyExtraPayment,
           }) => {
             await callAccounting(`/api/orders/${orderId}`, 'PATCH', {
@@ -3244,6 +3391,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
               approve,
               extraCollectedAmount,
               extraCollectedMode,
+              extraCollectionDate,
               verifyExtraPayment,
             });
             await onRefreshBootstrap?.();
