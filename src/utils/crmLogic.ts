@@ -320,3 +320,216 @@ export function calculateInvoiceTotals(
     grandTotal,
   };
 }
+
+export const WHOLESALER_TRIAL_MOQ = 5000;
+export const WHOLESALER_REGULAR_MOQ = 20000;
+export const WHOLESALER_MARGIN_PCT = 11.5;
+export const DISTRIBUTOR_MARGIN_PCT = 15.35;
+
+export const SANKRANTI_OFFER_START = '2026-12-06';
+export const SANKRANTI_OFFER_END = '2027-01-14';
+
+/**
+ * Computes exact 1-decimal uniform margin prices from an Excl-GST Retailer rate:
+ * - Wholesaler: 11.5% off Retailer
+ * - Distributor: 15.35% off Retailer
+ */
+export function calculateUniformMarginRates(retailerRate: number): {
+  retailer: number;
+  wholesaler: number;
+  distributor: number;
+} {
+  const safeRetailer = Math.max(0, Math.round((Number(retailerRate) || 0) * 100) / 100);
+  const wholesaler = Math.round(safeRetailer * (1 - WHOLESALER_MARGIN_PCT / 100) * 10) / 10;
+  const distributor = Math.round(safeRetailer * (1 - DISTRIBUTOR_MARGIN_PCT / 100) * 10) / 10;
+  return {
+    retailer: safeRetailer,
+    wholesaler,
+    distributor,
+  };
+}
+
+export interface WholesalerMoqStatus {
+  isWholesaler: boolean;
+  isTrialOrder: boolean;
+  moqRequired: number;
+  wholesalerSubtotal: number;
+  qualified: boolean;
+  effectivePricingTier: CustomerTier;
+  shortfall: number;
+}
+
+/**
+ * Evaluates Wholesaler MOQ rules:
+ * - New wholesaler (0 prior booked orders): ₹5,000 one-time Trial MOQ -> 11.5% margin
+ * - Existing wholesaler (1+ prior booked orders): ₹20,000 Regular MOQ -> 11.5% margin
+ * - Below MOQ: falls back automatically to Retailer rates (can still be overridden by Manager/Accountant/Chairman).
+ */
+export function evaluateWholesalerMoq(
+  accountTier: CustomerTier,
+  bookedOrderCount: number,
+  wholesalerSubtotal: number
+): WholesalerMoqStatus {
+  const safeSubtotal = Math.round(Math.max(0, Number(wholesalerSubtotal) || 0) * 100) / 100;
+  if (accountTier !== 'wholesaler') {
+    return {
+      isWholesaler: false,
+      isTrialOrder: false,
+      moqRequired: 0,
+      wholesalerSubtotal: safeSubtotal,
+      qualified: true,
+      effectivePricingTier: accountTier,
+      shortfall: 0,
+    };
+  }
+  const isTrialOrder = (bookedOrderCount || 0) <= 0;
+  const moqRequired = isTrialOrder ? WHOLESALER_TRIAL_MOQ : WHOLESALER_REGULAR_MOQ;
+  const qualified = safeSubtotal + 0.0001 >= moqRequired;
+  return {
+    isWholesaler: true,
+    isTrialOrder,
+    moqRequired,
+    wholesalerSubtotal: safeSubtotal,
+    qualified,
+    effectivePricingTier: qualified ? 'wholesaler' : 'retailer',
+    shortfall: qualified ? 0 : Math.round((moqRequired - safeSubtotal) * 100) / 100,
+  };
+}
+
+export type SankrantiOfferRange = 'zipper_115g' | 'latkan_20g' | null;
+
+/**
+ * Identifies whether a product belongs to the Makar Sankranti Retailer Offer ranges:
+ * - 115g Zipper Pouch Range: Zipper 115g, Mixed 115 gm Zipper
+ * - 20g Latkan Range: Latkan 20g (Regular), Latkan 20g (Premium), MIX 20g OUTER
+ */
+export function classifySankrantiProduct(productName?: string | null): SankrantiOfferRange {
+  const n = (productName || '').trim().toLowerCase();
+  if (!n) return null;
+  if (n.includes('115') && n.includes('zipper')) {
+    return 'zipper_115g';
+  }
+  if (n.includes('20g') || n.includes('20 g') || n.includes('20 gm')) {
+    if (n.includes('latkan') || n.includes('mix')) {
+      return 'latkan_20g';
+    }
+  }
+  return null;
+}
+
+export function isSankrantiOfferActive(orderDate?: string | null): boolean {
+  if (!orderDate) return false;
+  const d = orderDate.slice(0, 10);
+  return d >= SANKRANTI_OFFER_START && d <= SANKRANTI_OFFER_END;
+}
+
+export function calculateZipper115gFreeLatkan(outers: number): number {
+  const q = Math.max(0, Math.floor(Number(outers) || 0));
+  if (q <= 0) return 0;
+  const fourBlocks = Math.floor(q / 4);
+  const rem = q % 4;
+  let remFree = 0;
+  if (rem === 1) remFree = 6;
+  else if (rem === 2) remFree = 18;
+  else if (rem === 3) remFree = 24;
+  return fourBlocks * 40 + remFree;
+}
+
+export function calculateLatkan20gFreeLatkan(outers: number): number {
+  const q = Math.max(0, Math.floor(Number(outers) || 0));
+  if (q <= 0) return 0;
+  const sixBlocks = Math.floor(q / 6);
+  const rem = q % 6;
+  let remFree = 0;
+  if (rem >= 3) remFree = 12;
+  else if (rem >= 1) remFree = 6;
+  return sixBlocks * 18 + remFree;
+}
+
+export interface SankrantiOfferResult {
+  isActiveDate: boolean;
+  isEligibleTier: boolean;
+  zipper115gOuters: number;
+  zipper115gFreePcs: number;
+  latkan20gOuters: number;
+  latkan20gFreePcs: number;
+  totalFreeLatkanPcs: number;
+  summaryLabel: string;
+  nextNudgeLabel: string | null;
+}
+
+/**
+ * Calculates Makar Sankranti Retailer Scheme (6 Dec 2026 - 14 Jan 2027) free Latkan pieces.
+ */
+export function calculateSankrantiOffer(
+  accountTier: CustomerTier | string | undefined,
+  orderDate: string | undefined | null,
+  items: Array<{ productName?: string | null; qtyOuters: number }>
+): SankrantiOfferResult {
+  const isActiveDate = isSankrantiOfferActive(orderDate);
+  const isEligibleTier = accountTier === 'retailer';
+  let zipper115gOuters = 0;
+  let latkan20gOuters = 0;
+
+  if (isActiveDate && isEligibleTier) {
+    for (const item of items) {
+      const qty = Math.max(0, Math.floor(Number(item.qtyOuters) || 0));
+      if (qty <= 0) continue;
+      const range = classifySankrantiProduct(item.productName);
+      if (range === 'zipper_115g') zipper115gOuters += qty;
+      else if (range === 'latkan_20g') latkan20gOuters += qty;
+    }
+  }
+
+  const zipper115gFreePcs = calculateZipper115gFreeLatkan(zipper115gOuters);
+  const latkan20gFreePcs = calculateLatkan20gFreeLatkan(latkan20gOuters);
+  const totalFreeLatkanPcs = zipper115gFreePcs + latkan20gFreePcs;
+
+  const parts: string[] = [];
+  if (zipper115gFreePcs > 0) {
+    parts.push(`${zipper115gOuters}x 115g Zipper → ${zipper115gFreePcs} Free`);
+  }
+  if (latkan20gFreePcs > 0) {
+    parts.push(`${latkan20gOuters}x 20g Latkan/Mix → ${latkan20gFreePcs} Free`);
+  }
+
+  const summaryLabel =
+    totalFreeLatkanPcs > 0
+      ? `Sankranti Offer: +${totalFreeLatkanPcs} FREE Latkan Pcs (${parts.join(' + ')})`
+      : '';
+
+  let nextNudgeLabel: string | null = null;
+  if (isActiveDate && isEligibleTier) {
+    const nudges: string[] = [];
+    const rem115 = zipper115gOuters % 4;
+    if (zipper115gOuters > 0 && rem115 === 1) {
+      nudges.push('Add +1 Outer 115g Zipper (Total 2) for 18 FREE Latkan Pcs (+12 bonus)');
+    } else if (zipper115gOuters > 0 && (rem115 === 2 || rem115 === 3)) {
+      const need = 4 - rem115;
+      nudges.push(`Add +${need} Outer 115g Zipper for 40 FREE Latkan Pcs`);
+    }
+    const rem20 = latkan20gOuters % 6;
+    if (latkan20gOuters > 0 && rem20 >= 1 && rem20 < 3) {
+      const need = 3 - rem20;
+      nudges.push(`Add +${need} Outer 20g Latkan/Mix (Total ${latkan20gOuters + need}) for 12 FREE Latkan Pcs`);
+    } else if (latkan20gOuters > 0 && rem20 >= 3 && rem20 < 6) {
+      const need = 6 - rem20;
+      nudges.push(`Add +${need} Outer 20g Latkan/Mix (Total ${latkan20gOuters + need}) for 18 FREE Latkan Pcs`);
+    }
+    if (nudges.length > 0) {
+      nextNudgeLabel = nudges.join(' | ');
+    }
+  }
+
+  return {
+    isActiveDate,
+    isEligibleTier,
+    zipper115gOuters,
+    zipper115gFreePcs,
+    latkan20gOuters,
+    latkan20gFreePcs,
+    totalFreeLatkanPcs,
+    summaryLabel,
+    nextNudgeLabel,
+  };
+}

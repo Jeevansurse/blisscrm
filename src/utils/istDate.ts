@@ -7,6 +7,7 @@ import {
   ShopSample,
   UserProfile,
 } from '../types';
+import { calculateSankrantiOffer } from '../utils/crmLogic';
 
 export function getTodayIST(): string {
   return new Date().toLocaleDateString('en-CA', {
@@ -390,6 +391,7 @@ export function buildShopkeeperWhatsAppReceipt(params: {
   dateIST: string;
   items: CartItem[];
   totalAmount: number;
+  moqNotice?: string | null;
 }): string {
   const lines = params.items
     .map(
@@ -397,12 +399,21 @@ export function buildShopkeeperWhatsAppReceipt(params: {
         `• ${i.productName} (${i.fragrance}) — ${i.qtyOuters} Outers × ₹${i.appliedRate} = ₹${i.lineTotal.toLocaleString('en-IN')} [${i.schemeApplied}]`
     )
     .join('\n');
+  const sankranti = calculateSankrantiOffer(params.tier, params.dateIST, params.items);
+  const extraLines: string[] = [];
+  if (sankranti.totalFreeLatkanPcs > 0) {
+    extraLines.push(`🎁 *${sankranti.summaryLabel}*`);
+  }
+  if (params.moqNotice) {
+    extraLines.push(`ℹ️ ${params.moqNotice}`);
+  }
+  const extraBlock = extraLines.length > 0 ? `\n${extraLines.join('\n')}` : '';
 
   return `*BLISS PREMIUM AGARBATTI – ORDER CONFIRMATION*
 Party: *${params.businessName}* (${params.tier.toUpperCase()})
 Date: ${params.dateIST}
 
-${lines}
+${lines}${extraBlock}
 
 *Total Payable: ₹${params.totalAmount.toLocaleString('en-IN')}*
 Thank you for partnering with AI Enterprises!`;

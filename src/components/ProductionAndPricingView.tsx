@@ -38,6 +38,7 @@ interface ProductionAndPricingViewProps {
     priceWithoutScheme: number | null,
     notes: string
   ) => Promise<void>;
+  onRecalculateMargins?: () => Promise<void>;
   onUpdateAccount: (accountId: string, payload: any) => Promise<void>;
   onSearchAccounts?: (q: string, tier: string) => Promise<Account[]>;
   onCreateUser: (payload: {
@@ -86,6 +87,7 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
   onCreateProduct,
   onUpdateProduct,
   onUpdatePrice,
+  onRecalculateMargins,
   onUpdateAccount,
   onSearchAccounts,
   onCreateUser,
@@ -156,6 +158,7 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
     Record<number, { rate: string; without: string; notes: string }>
   >({});
   const [savingPriceId, setSavingPriceId] = useState<number | null>(null);
+  const [syncingMargins, setSyncingMargins] = useState(false);
 
   // Team role edits & new user creation
   const [userDrafts, setUserDrafts] = useState<
@@ -924,15 +927,56 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
               </p>
             </div>
             {canManageData && (
-              <button
-                type="button"
-                onClick={() => setShowAddProduct((prev) => !prev)}
-                className="min-h-[38px] px-3.5 py-2 rounded-xl bg-amber-800 hover:bg-amber-900 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                {showAddProduct ? 'Close Form' : 'Add New Product'}
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {onRecalculateMargins && (
+                  <button
+                    type="button"
+                    disabled={syncingMargins}
+                    onClick={async () => {
+                      setSyncingMargins(true);
+                      setErrorMsg(null);
+                      try {
+                        await onRecalculateMargins();
+                        setPriceDrafts({});
+                        setNotice('Synced all SKUs to 11.5% Wholesaler & 15.35% Distributor margins.');
+                      } catch (err: any) {
+                        setErrorMsg(err?.message || 'Failed to sync uniform margins.');
+                      } finally {
+                        setSyncingMargins(false);
+                      }
+                    }}
+                    className="min-h-[38px] px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    {syncingMargins ? 'Syncing...' : 'Sync 11.5% / 15.35% Margins'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowAddProduct((prev) => !prev)}
+                  className="min-h-[38px] px-3.5 py-2 rounded-xl bg-amber-800 hover:bg-amber-900 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  {showAddProduct ? 'Close Form' : 'Add New Product'}
+                </button>
+              </div>
             )}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-emerald-950">
+              <p className="font-semibold">Uniform Margin &amp; Wholesaler MOQ Policy</p>
+              <p className="text-[11px] text-emerald-800 mt-0.5">
+                Wholesaler = <strong>11.5%</strong> off Retailer Excl-GST · Distributor = <strong>15.35%</strong> off Retailer Excl-GST.
+                New Wholesalers get a 1-time <strong>₹5,000</strong> Trial MOQ; subsequent orders require <strong>₹20,000</strong> MOQ (below MOQ automatically bills at Retailer rate).
+              </p>
+            </div>
+            <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-amber-950">
+              <p className="font-semibold">Makar Sankranti Offer (6 Dec 2026 – 14 Jan 2027 · Retailers Only)</p>
+              <p className="text-[11px] text-amber-900 mt-0.5">
+                <strong>115g Zipper / Mixed 115g:</strong> 1→6, 2→18, 4→40 Free Latkan Pcs ·{' '}
+                <strong>20g Latkan Reg/Prem &amp; MIX 20g:</strong> 1→6, 3→12, 6→18 Free Latkan Pcs.
+              </p>
+            </div>
           </div>
 
           {canManageData && showAddProduct && (

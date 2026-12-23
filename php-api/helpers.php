@@ -201,3 +201,163 @@ function calculate_invoice_totals(
         'grandTotal' => $roundedGrand,
     ];
 }
+
+const WHOLESALER_TRIAL_MOQ = 5000.0;
+const WHOLESALER_REGULAR_MOQ = 20000.0;
+const WHOLESALER_MARGIN_PCT = 11.5;
+const DISTRIBUTOR_MARGIN_PCT = 15.35;
+const SANKRANTI_OFFER_START = '2026-12-06';
+const SANKRANTI_OFFER_END = '2027-01-14';
+
+/**
+ * Computes exact 1-decimal Wholesaler (11.5% off) & Distributor (15.35% off) rates from Excl-GST Retailer rate.
+ */
+function calculate_uniform_margin_rates(float $retailerRate): array
+{
+    $safe = max(0.0, round($retailerRate, 2));
+    return [
+        'retailer' => $safe,
+        'wholesaler' => round($safe * (1.0 - WHOLESALER_MARGIN_PCT / 100.0), 1),
+        'distributor' => round($safe * (1.0 - DISTRIBUTOR_MARGIN_PCT / 100.0), 1),
+    ];
+}
+
+function evaluate_wholesaler_moq(string $accountTier, int $bookedOrderCount, float $wholesalerSubtotal): array
+{
+    $safeSub = round(max(0.0, $wholesalerSubtotal), 2);
+    if ($accountTier !== 'wholesaler') {
+        return [
+            'isWholesaler' => false,
+            'isTrialOrder' => false,
+            'moqRequired' => 0.0,
+            'wholesalerSubtotal' => $safeSub,
+            'qualified' => true,
+            'effectivePricingTier' => $accountTier,
+            'shortfall' => 0.0,
+        ];
+    }
+    $isTrial = $bookedOrderCount <= 0;
+    $moqRequired = $isTrial ? WHOLESALER_TRIAL_MOQ : WHOLESALER_REGULAR_MOQ;
+    $qualified = ($safeSub + 0.0001) >= $moqRequired;
+    return [
+        'isWholesaler' => true,
+        'isTrialOrder' => $isTrial,
+        'moqRequired' => $moqRequired,
+        'wholesalerSubtotal' => $safeSub,
+        'qualified' => $qualified,
+        'effectivePricingTier' => $qualified ? 'wholesaler' : 'retailer',
+        'shortfall' => $qualified ? 0.0 : round($moqRequired - $safeSub, 2),
+    ];
+}
+
+function classify_sankranti_product(?string $productName): ?string
+{
+    $n = strtolower(trim((string)$productName));
+    if ($n === '') {
+        return null;
+    }
+    if (str_contains($n, '115') && str_contains($n, 'zipper')) {
+        return 'zipper_115g';
+    }
+    if ((str_contains($n, '20g') || str_contains($n, '20 g') || str_contains($n, '20 gm'))
+        && (str_contains($n, 'latkan') || str_contains($n, 'mix'))) {
+        return 'latkan_20g';
+    }
+    return null;
+}
+
+function calculate_zipper_115g_free_latkan(int $outers): int
+{
+    $q = max(0, $outers);
+    if ($q <= 0) {
+        return 0;
+    }
+    $fourBlocks = intdiv($q, 4);
+    $rem = $q % 4;
+    $remFree = 0;
+    if ($rem === 1) {
+        $remFree = 6;
+    } elseif ($rem === 2) {
+        $remFree = 18;
+    } elseif ($rem === 3) {
+        $remFree = 24;
+    }
+    return $fourBlocks * 40 + $remFree;
+}
+
+function calculate_latkan_20g_free_latkan(int $outers): int
+{
+    $q = max(0, $outers);
+    if ($q <= 0) {
+        return 0;
+    }
+    $sixBlocks = intdiv($q, 6);
+    $rem = $q % 6;
+    $remFree = 0;
+    if ($rem >= 3) {
+        $remFree = 12;
+    } elseif ($rem >= 1) {
+        $remFree = 6;
+    }
+    return $sixBlocks * 18 + $remFree;
+}
+
+function calculate_sankranti_offer(string $accountTier, ?string $orderDate, array $items): array
+{
+    $dateStr = $orderDate ? substr((string)$orderDate, 0, 10) : '';
+    $isActiveDate = $dateStr >= SANKRANTI_OFFER_START && $dateStr <= SANKRANTI_OFFER_END;
+    $isEligibleTier = ($accountTier === 'retailer');
+    $zipper115gOuters = 0;
+    $latkan20gOuters = 0;
+
+    if ($isActiveDate && $isEligibleTier) {
+        foreach ($items as $item) {
+            $qty = max(0, (int)($item['qtyOuters'] ?? ($item['qty_outers'] ?? 0)));
+            if ($qty <= 0) {
+                continue;
+            }
+            $range = classify_sankranti_product($item['productName'] ?? ($item['product_name'] ?? ''));
+            if ($range === 'zipper_115g') {
+                $zipper115gOuters += $qty;
+            } elseif ($range === 'latkan_20g') {
+                $latkan20gOuters += $qty;
+            }
+        }
+    }
+
+    $zipper115gFree = calculate_zipper_115g_free_latkan($zipper115gOuters);
+    $latkan20gFree = calculate_latkan_20g_free_latkan($latkan20gOuters);
+    $totalFree = $zipper115gFree + $latkan20gFree;
+
+    $parts = [];
+    if ($zipper115gFree > 0) {
+        $parts[] = "{$zipper115gOuters}x 115g Zipper -> {$zipper115gFree} Free";
+    }
+    if ($latkan20gFree > 0) {
+        $parts[] = "{$latkan20gOuters}x 20g Latkan/Mix -> {$latkan20gFree} Free";
+    }
+
+    return [
+        'isActiveDate' => $isActiveDate,
+        'isEligibleTier' => $isEligibleTier,
+        'zipper115gOuters' => $zipper115gOuters,
+        'zipper115gFreePcs' => $zipper115gFree,
+        'latkan20gOuters' => $latkan20gOuters,
+        'latkan20gFreePcs' => $latkan20gFree,
+        'totalFreeLatkanPcs' => $totalFree,
+        'summaryLabel' => $totalFree > 0
+            ? "Sankranti Offer: +{$totalFree} FREE Latkan Pcs (" . implode(' + ', $parts) . ')'
+            : '',
+    ];
+}
+
+function append_unique_remark_tag(string $remarks, string $prefix, string $tag): string
+{
+    $clean = trim($remarks);
+    $escaped = preg_quote($prefix, '/');
+    $clean = trim((string)preg_replace('/\[' . $escaped . '[^\]]*\]/', '', $clean));
+    if ($tag === '') {
+        return trim((string)preg_replace('/\s{2,}/', ' ', $clean));
+    }
+    return trim(($clean !== '' ? $clean . ' ' : '') . '[' . $tag . ']');
+}

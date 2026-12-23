@@ -883,6 +883,9 @@ export default function App() {
                       notes,
                     })
                   }
+                  onRecalculateMargins={async () => {
+                    await authedCall('/api/prices/recalculate-margins', 'POST', {});
+                  }}
                   onUpdateAccount={(accountId, payload) =>
                     authedCall(`/api/accounts/${accountId}`, 'PATCH', payload)
                   }

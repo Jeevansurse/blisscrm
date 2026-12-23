@@ -2,9 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
   calculateEffectiveSkuRate,
   calculateInvoiceTotals,
+  calculateSankrantiOffer,
   calculateStockBalances,
+  calculateUniformMarginRates,
   canRoleManageData,
   canRoleSwitchPreview,
+  evaluateWholesalerMoq,
   haversineMeters,
   isGeoMismatch,
   isSinglePieceSampleProduct,
@@ -676,5 +679,134 @@ describe('Bliss CRM Core Business Logic', () => {
     });
     expect(eod).toContain('1 orders, 0 new shops | ₹180 / ₹1,000 (18%)');
     expect(eod).toContain('*Achieved:* ₹180 (18%)');
+  });
+
+  it('computes uniform 11.5% Wholesaler and 15.35% Distributor decimal margins across all SKUs', () => {
+    expect(calculateUniformMarginRates(840)).toEqual({
+      retailer: 840,
+      wholesaler: 743.4,
+      distributor: 711.1,
+    });
+    expect(calculateUniformMarginRates(180)).toEqual({
+      retailer: 180,
+      wholesaler: 159.3,
+      distributor: 152.4,
+    });
+    expect(calculateUniformMarginRates(200)).toEqual({
+      retailer: 200,
+      wholesaler: 177.0,
+      distributor: 169.3,
+    });
+    expect(calculateUniformMarginRates(780)).toEqual({
+      retailer: 780,
+      wholesaler: 690.3,
+      distributor: 660.3,
+    });
+  });
+
+  it('enforces Wholesaler ₹5,000 Trial MOQ and ₹20,000 Regular MOQ with automatic Retailer fallback', () => {
+    // New wholesaler (0 prior orders): < 5000 falls back to retailer; >= 5000 qualifies trial
+    const trialFail = evaluateWholesalerMoq('wholesaler', 0, 4999);
+    expect(trialFail.isTrialOrder).toBe(true);
+    expect(trialFail.moqRequired).toBe(5000);
+    expect(trialFail.qualified).toBe(false);
+    expect(trialFail.effectivePricingTier).toBe('retailer');
+    expect(trialFail.shortfall).toBe(1);
+
+    const trialPass = evaluateWholesalerMoq('wholesaler', 0, 5000);
+    expect(trialPass.isTrialOrder).toBe(true);
+    expect(trialPass.qualified).toBe(true);
+    expect(trialPass.effectivePricingTier).toBe('wholesaler');
+
+    // Existing wholesaler (1+ prior orders): < 20000 falls back to retailer; >= 20000 qualifies regular
+    const regFail = evaluateWholesalerMoq('wholesaler', 1, 19999);
+    expect(regFail.isTrialOrder).toBe(false);
+    expect(regFail.moqRequired).toBe(20000);
+    expect(regFail.qualified).toBe(false);
+    expect(regFail.effectivePricingTier).toBe('retailer');
+
+    const regPass = evaluateWholesalerMoq('wholesaler', 2, 20000);
+    expect(regPass.qualified).toBe(true);
+    expect(regPass.effectivePricingTier).toBe('wholesaler');
+  });
+
+  it('calculates Makar Sankranti Retailer Offer across 115g Zipper & 20g Latkan/MIX SKUs within dates', () => {
+    // 115g slabs (Zipper 115g + Mixed 115 gm Zipper): 1->6, 2->18, 4->40
+    const z1 = calculateSankrantiOffer('retailer', '2026-12-06', [
+      { productName: 'Zipper 115g', qtyOuters: 1 },
+    ]);
+    expect(z1.totalFreeLatkanPcs).toBe(6);
+
+    const z2Combo = calculateSankrantiOffer('retailer', '2026-12-24', [
+      { productName: 'Zipper 115g', qtyOuters: 1 },
+      { productName: 'Mixed 115 gm Zipper', qtyOuters: 1 },
+    ]);
+    expect(z2Combo.zipper115gOuters).toBe(2);
+    expect(z2Combo.totalFreeLatkanPcs).toBe(18);
+
+    const z4 = calculateSankrantiOffer('retailer', '2027-01-14', [
+      { productName: 'Mixed 115 gm Zipper', qtyOuters: 4 },
+    ]);
+    expect(z4.totalFreeLatkanPcs).toBe(40);
+
+    // 20g slabs (Latkan 20g Regular + Premium + MIX 20g OUTER): 1->6, 3->12, 6->18 (exact poster 2)
+    const l2 = calculateSankrantiOffer('retailer', '2026-12-24', [
+      { productName: 'Latkan 20g (Regular)', qtyOuters: 2 },
+    ]);
+    expect(l2.latkan20gFreePcs).toBe(6);
+
+    const l3Combo = calculateSankrantiOffer('retailer', '2026-12-24', [
+      { productName: 'Latkan 20g (Regular)', qtyOuters: 1 },
+      { productName: 'Latkan 20g (Premium)', qtyOuters: 1 },
+      { productName: 'MIX 20g OUTER', qtyOuters: 1 },
+    ]);
+    expect(l3Combo.latkan20gOuters).toBe(3);
+    expect(l3Combo.totalFreeLatkanPcs).toBe(12);
+
+    const l6 = calculateSankrantiOffer('retailer', '2026-12-24', [
+      { productName: 'MIX 20g OUTER', qtyOuters: 6 },
+    ]);
+    expect(l6.totalFreeLatkanPcs).toBe(18);
+
+    // Combined 115g + 20g in one retailer order + WhatsApp receipt inclusion
+    const both = calculateSankrantiOffer('retailer', '2026-12-24', [
+      { productName: 'Zipper 115g', qtyOuters: 2 },
+      { productName: 'Latkan 20g (Premium)', qtyOuters: 3 },
+    ]);
+    expect(both.totalFreeLatkanPcs).toBe(30);
+    expect(both.summaryLabel).toContain('+30 FREE Latkan Pcs');
+
+    const wa = buildShopkeeperWhatsAppReceipt({
+      businessName: 'Ambika Kirana',
+      tier: 'retailer',
+      dateIST: '2026-12-24',
+      items: [
+        {
+          productId: 1,
+          productName: 'Zipper 115g',
+          fragrance: 'Lavender + Lavender Gold',
+          qtyOuters: 2,
+          appliedRate: 840,
+          schemeApplied: '1 Outer = 24+4',
+          lineTotal: 1680,
+        },
+      ],
+      totalAmount: 1680,
+    });
+    expect(wa).toContain('+18 FREE Latkan Pcs');
+
+    // Out-of-window dates & non-retailer tiers yield 0 free pieces
+    expect(
+      calculateSankrantiOffer('retailer', '2026-12-05', [{ productName: 'Zipper 115g', qtyOuters: 4 }])
+        .totalFreeLatkanPcs
+    ).toBe(0);
+    expect(
+      calculateSankrantiOffer('retailer', '2027-01-15', [{ productName: 'Zipper 115g', qtyOuters: 4 }])
+        .totalFreeLatkanPcs
+    ).toBe(0);
+    expect(
+      calculateSankrantiOffer('wholesaler', '2026-12-24', [{ productName: 'Zipper 115g', qtyOuters: 4 }])
+        .totalFreeLatkanPcs
+    ).toBe(0);
   });
 });

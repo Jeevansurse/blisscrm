@@ -31,7 +31,11 @@ import {
   TaxMode,
   UserRole,
 } from '../types';
-import { calculateInvoiceTotals, InvoiceLineInput } from '../utils/crmLogic';
+import {
+  calculateInvoiceTotals,
+  calculateSankrantiOffer,
+  InvoiceLineInput,
+} from '../utils/crmLogic';
 import { compressStorefrontPhoto } from '../utils/imageCompress';
 import { isValidNumericDraft, NumInput } from './NumInput';
 import { PaginationBar } from './PaginationBar';
@@ -220,6 +224,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
     const taxMode: TaxMode = 'NONE';
     const defHsn = settings?.defaultHsn || '33074100';
     const defGst = 0;
+    const sk = calculateSankrantiOffer(ord.accountType, ord.orderDate, ord.items);
     setDraftModal({
       docType,
       taxMode,
@@ -232,7 +237,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
       dueDate: '',
       discountAmount: 0,
       freightCharge: 0,
-      notes: '',
+      notes: sk.summaryLabel || '',
       items: ord.items.map((it) => ({
         productId: it.productId,
         itemName: it.productName,
@@ -1187,6 +1192,18 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                                 <p className="text-[11px] text-zinc-500 capitalize">
                                   {o.orderDate} · {o.accountZone} · {o.repName}
                                 </p>
+                                {(() => {
+                                  const sk = calculateSankrantiOffer(
+                                    o.accountType,
+                                    o.orderDate,
+                                    o.items
+                                  );
+                                  return sk.totalFreeLatkanPcs > 0 ? (
+                                    <span className="mt-0.5 inline-block px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 border border-emerald-300 text-[10px] font-semibold">
+                                      +{sk.totalFreeLatkanPcs} FREE Latkan Pcs (Sankranti)
+                                    </span>
+                                  ) : null;
+                                })()}
                               </div>
                               <div className="text-right shrink-0">
                                 <p className="font-mono-num font-bold text-zinc-900">
@@ -1303,6 +1320,18 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                               <td className="py-2.5 pr-3">
                                 <span className="font-semibold text-zinc-900">{o.accountName}</span>{' '}
                                 <span className="text-zinc-500 capitalize">({o.accountZone} · {o.accountType})</span>
+                                {(() => {
+                                  const sk = calculateSankrantiOffer(
+                                    o.accountType,
+                                    o.orderDate,
+                                    o.items
+                                  );
+                                  return sk.totalFreeLatkanPcs > 0 ? (
+                                    <span className="ml-1.5 inline-block px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 border border-emerald-300 text-[10px] font-semibold">
+                                      +{sk.totalFreeLatkanPcs} FREE Latkan
+                                    </span>
+                                  ) : null;
+                                })()}
                               </td>
                               <td className="py-2.5 pr-3 text-zinc-600">
                                 <span>{o.repName} · <strong>{o.dispatchStatus}</strong></span>

@@ -76,4 +76,46 @@ $estInv = calculate_invoice_totals([
 assert_same(0.0, $estInv['igstAmount'], 'non-gst tax 0');
 assert_same(380.0, $estInv['grandTotal'], 'non-gst total');
 
+// 9. Uniform 11.5% Wholesaler / 15.35% Distributor decimal margins
+$margins840 = calculate_uniform_margin_rates(840.0);
+assert_same(743.4, $margins840['wholesaler'], 'zipper 115g wholesaler 11.5%');
+assert_same(711.1, $margins840['distributor'], 'zipper 115g distributor 15.35%');
+$margins180 = calculate_uniform_margin_rates(180.0);
+assert_same(159.3, $margins180['wholesaler'], 'latkan 20g wholesaler 11.5%');
+assert_same(152.4, $margins180['distributor'], 'latkan 20g distributor 15.35%');
+
+// 10. Wholesaler MOQ (Trial Rs.5,000 / Regular Rs.20,000 -> fallback to retailer)
+$moqTrialFail = evaluate_wholesaler_moq('wholesaler', 0, 4900.0);
+assert_same(false, $moqTrialFail['qualified'], 'trial below 5000 fails');
+assert_same('retailer', $moqTrialFail['effectivePricingTier'], 'trial below 5000 falls back to retailer');
+$moqTrialPass = evaluate_wholesaler_moq('wholesaler', 0, 5000.0);
+assert_same(true, $moqTrialPass['qualified'], 'trial 5000 passes');
+assert_same('wholesaler', $moqTrialPass['effectivePricingTier'], 'trial 5000 uses wholesaler');
+$moqRegFail = evaluate_wholesaler_moq('wholesaler', 1, 19999.0);
+assert_same(false, $moqRegFail['qualified'], 'regular below 20000 fails');
+assert_same('retailer', $moqRegFail['effectivePricingTier'], 'regular below 20000 falls back to retailer');
+$moqRegPass = evaluate_wholesaler_moq('wholesaler', 1, 20000.0);
+assert_same(true, $moqRegPass['qualified'], 'regular 20000 passes');
+
+// 11. Makar Sankranti Retailer Offer slabs & date/tier gates
+$skZip = calculate_sankranti_offer('retailer', '2026-12-24', [
+    ['product_name' => 'Zipper 115g', 'qty_outers' => 1],
+    ['product_name' => 'Mixed 115 gm Zipper', 'qty_outers' => 1],
+]);
+assert_same(18, $skZip['totalFreeLatkanPcs'], '2 outers 115g -> 18 free latkan');
+$skLat = calculate_sankranti_offer('retailer', '2026-12-24', [
+    ['product_name' => 'Latkan 20g (Regular)', 'qty_outers' => 1],
+    ['product_name' => 'Latkan 20g (Premium)', 'qty_outers' => 1],
+    ['product_name' => 'MIX 20g OUTER', 'qty_outers' => 1],
+]);
+assert_same(12, $skLat['totalFreeLatkanPcs'], '3 outers 20g -> 12 free latkan (poster 2)');
+$skExpired = calculate_sankranti_offer('retailer', '2027-01-15', [
+    ['product_name' => 'Zipper 115g', 'qty_outers' => 4],
+]);
+assert_same(0, $skExpired['totalFreeLatkanPcs'], 'post cutoff yields 0');
+$skWholesaler = calculate_sankranti_offer('wholesaler', '2026-12-24', [
+    ['product_name' => 'Zipper 115g', 'qty_outers' => 4],
+]);
+assert_same(0, $skWholesaler['totalFreeLatkanPcs'], 'wholesaler excluded from retailer sankranti offer');
+
 echo "PHP_UNIT_TESTS_PASSED\n";

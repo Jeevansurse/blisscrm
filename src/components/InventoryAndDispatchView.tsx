@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Edit3, Lock, PackageCheck, Truck } from 'lucide-react';
 import { BootstrapPayload, UserRole } from '../types';
+import { calculateSankrantiOffer } from '../utils/crmLogic';
 import { formatINR, formatTimeIST } from '../utils/istDate';
 import { NumInput } from './NumInput';
 import { EditableOrderTarget, OrderRateApprovalModal } from './OrderRateApprovalModal';
@@ -240,6 +241,18 @@ export const InventoryAndDispatchView: React.FC<InventoryAndDispatchViewProps> =
                         Rescheduled{order.rescheduledDate ? ` → ${order.rescheduledDate}` : ''}
                       </span>
                     )}
+                    {(() => {
+                      const sk = calculateSankrantiOffer(
+                        order.accountType,
+                        order.orderDate,
+                        order.items
+                      );
+                      return sk.totalFreeLatkanPcs > 0 ? (
+                        <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-900 border border-emerald-300 text-[11px] font-bold">
+                          +{sk.totalFreeLatkanPcs} FREE Latkan Pcs (Sankranti)
+                        </span>
+                      ) : null;
+                    })()}
                   </div>
                   <p className="text-xs text-zinc-500">
                     Booked by {order.repName} at {formatTimeIST(order.createdAt)}

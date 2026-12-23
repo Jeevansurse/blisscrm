@@ -260,6 +260,7 @@ function validate_photo_url(mixed $photoUrl, string $prefix = 'photo'): ?string
 function load_account_order_stats(PDO $pdo, ?array $accountIds = null): array
 {
     $sql = "SELECT account_id,
+                   COUNT(*) AS booked_order_count,
                    MAX(CASE WHEN dispatch_status = 'Delivered' THEN order_date END) AS last_delivered_date,
                    MAX(order_date) AS last_order_date
             FROM orders
@@ -309,6 +310,7 @@ function format_account_row(array $a, ?array $stats, DateTimeImmutable $refDateO
         'latitude' => $a['latitude'] !== null ? (float)$a['latitude'] : null,
         'longitude' => $a['longitude'] !== null ? (float)$a['longitude'] : null,
         'isRepeatCustomer' => (bool)$a['is_repeat_customer'],
+        'bookedOrderCount' => $stats ? (int)$stats['booked_order_count'] : 0,
         'lastDeliveredDate' => $lastDelivered,
         'daysSinceLastDelivery' => $daysSince,
         'reorderDue' => $reorderDue,
@@ -374,6 +376,7 @@ function compute_validated_order_items(
 
         $validatedItems[] = [
             'product_id' => $pid,
+            'product_name' => (string)$prod['product_name'],
             'fragrance' => $fragrance,
             'qty_outers' => $qty,
             'applied_rate' => number_format($rate, 2, '.', ''),
@@ -1493,8 +1496,34 @@ try {
         $tier = (string)$account['account_type'];
         $computedTotal = 0.0;
         $validatedItems = [];
+        $moqTag = '';
+        $sankrantiTag = '';
         if ($visitOutcome === 'Order Booked') {
-            [$validatedItems, $computedTotal] = compute_validated_order_items($pdo, $items, $tier);
+            $effectiveTier = $tier;
+            if ($tier === 'wholesaler') {
+                [, $wholesalerSubtotal] = compute_validated_order_items($pdo, $items, 'wholesaler');
+                $priorStmt = $pdo->prepare(
+                    "SELECT COUNT(*) FROM orders
+                     WHERE account_id = :aid AND visit_outcome = 'Order Booked' AND dispatch_status != 'Cancelled'"
+                );
+                $priorStmt->execute([':aid' => $accountId]);
+                $bookedOrderCount = (int)$priorStmt->fetchColumn();
+                $moqStatus = evaluate_wholesaler_moq($tier, $bookedOrderCount, $wholesalerSubtotal);
+                $effectiveTier = $moqStatus['effectivePricingTier'];
+                if (!$moqStatus['qualified']) {
+                    $moqReqFmt = number_format($moqStatus['moqRequired'], 0);
+                    $moqTag = $moqStatus['isTrialOrder']
+                        ? "Wholesaler MOQ: Below ₹{$moqReqFmt} Trial Min — Retailer Rate Applied"
+                        : "Wholesaler MOQ: Below ₹{$moqReqFmt} Regular Min — Retailer Rate Applied";
+                } elseif ($moqStatus['isTrialOrder']) {
+                    $moqTag = 'Wholesaler MOQ: 1-Time Trial Qualified (₹5,000+)';
+                }
+            }
+            [$validatedItems, $computedTotal] = compute_validated_order_items($pdo, $items, $effectiveTier);
+            $sankranti = calculate_sankranti_offer($tier, $orderDate, $validatedItems);
+            if ($sankranti['totalFreeLatkanPcs'] > 0) {
+                $sankrantiTag = $sankranti['summaryLabel'];
+            }
         }
 
         $orderId = uuidv4();
@@ -1524,6 +1553,12 @@ try {
             $remarksText = $remarksText !== '' ? "[Phone Call Order] {$remarksText}" : '[Phone Call Order]';
         } elseif ($orderChannel === 'Digital / Office' && !str_starts_with($remarksText, '[Digital / Office Order]')) {
             $remarksText = $remarksText !== '' ? "[Digital / Office Order] {$remarksText}" : '[Digital / Office Order]';
+        }
+        if ($moqTag !== '') {
+            $remarksText = append_unique_remark_tag($remarksText, 'Wholesaler MOQ:', $moqTag);
+        }
+        if ($sankrantiTag !== '') {
+            $remarksText = append_unique_remark_tag($remarksText, 'Sankranti Offer:', $sankrantiTag);
         }
         $remarks = $remarksText !== '' ? substr($remarksText, 0, 500) : null;
 
@@ -1719,7 +1754,10 @@ try {
 
             $remarks = array_key_exists('remarks', $body) && is_string($body['remarks'])
                 ? substr(trim($body['remarks']), 0, 500)
-                : $existing['remarks'];
+                : (string)($existing['remarks'] ?? '');
+            $sankranti = calculate_sankranti_offer($tier, (string)$existing['order_date'], $validatedItems);
+            $remarks = append_unique_remark_tag($remarks, 'Sankranti Offer:', $sankranti['summaryLabel']);
+            $remarks = substr($remarks, 0, 500);
             $reasonToSave = $rateChangeReason !== '' ? $rateChangeReason : ($existing['rate_change_reason'] ?? null);
             if ($markApproved) {
                 $updOrder = $pdo->prepare(
@@ -3436,6 +3474,65 @@ try {
         $sel = $pdo->prepare('SELECT * FROM product_prices WHERE id = :id');
         $sel->execute([':id' => $id]);
         json_response(200, $sel->fetch() ?: []);
+    }
+
+    // POST /api/prices/recalculate-margins (Apply 11.5% Wholesaler & 15.35% Distributor off Retailer rate)
+    if ($method === 'POST' && $route === '/prices/recalculate-margins') {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin', 'marketing_coordinator']);
+
+        $body = read_json_body();
+        $onlyProductId = isset($body['productId']) && is_numeric($body['productId']) ? (int)$body['productId'] : null;
+
+        $sql = "SELECT product_id, price_with_scheme FROM product_prices WHERE tier = 'retailer'";
+        $params = [];
+        if ($onlyProductId !== null) {
+            $sql .= ' AND product_id = :pid';
+            $params[':pid'] = $onlyProductId;
+        }
+        $stmt = $pdo->prepare($sql);
+        $stmt->execute($params);
+        $retailerRows = $stmt->fetchAll();
+
+        $upd = $pdo->prepare(
+            "UPDATE product_prices
+             SET price_with_scheme = :rate,
+                 price_without_scheme = CASE WHEN price_without_scheme IS NOT NULL THEN :without ELSE NULL END,
+                 notes = :notes
+             WHERE product_id = :pid AND tier = :tier"
+        );
+        $updatedCount = 0;
+        foreach ($retailerRows as $row) {
+            $pid = (int)$row['product_id'];
+            $calc = calculate_uniform_margin_rates((float)$row['price_with_scheme']);
+            foreach (['wholesaler' => '11.5%', 'distributor' => '15.35%'] as $t => $pctLabel) {
+                $r = number_format((float)$calc[$t], 2, '.', '');
+                $upd->execute([
+                    ':rate' => $r,
+                    ':without' => $r,
+                    ':notes' => number_format((float)$calc[$t], 1, '.', '') . " ({$pctLabel} off Retailer)",
+                    ':pid' => $pid,
+                    ':tier' => $t,
+                ]);
+                $updatedCount += $upd->rowCount();
+            }
+        }
+
+        $all = $pdo->query('SELECT * FROM product_prices ORDER BY product_id ASC, id ASC')->fetchAll();
+        $formatted = array_map(static fn(array $pr): array => [
+            'id' => (int)$pr['id'],
+            'productId' => (int)$pr['product_id'],
+            'tier' => (string)$pr['tier'],
+            'priceWithScheme' => (string)$pr['price_with_scheme'],
+            'priceWithoutScheme' => $pr['price_without_scheme'] !== null ? (string)$pr['price_without_scheme'] : null,
+            'notes' => $pr['notes'] !== null ? (string)$pr['notes'] : null,
+        ], $all);
+
+        json_response(200, [
+            'ok' => true,
+            'updatedRows' => $updatedCount,
+            'prices' => $formatted,
+        ]);
     }
 
     // POST /api/users (Create team user with local password)

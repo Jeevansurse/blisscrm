@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import type { Row, Sheet } from 'write-excel-file/browser';
 import { BootstrapPayload, OrderRecord, UserRole } from '../types';
+import { calculateSankrantiOffer } from '../utils/crmLogic';
 import { compressStorefrontPhoto } from '../utils/imageCompress';
 import { formatINR, formatTimeIST } from '../utils/istDate';
 import upiQrUrl from '../assets/upi-qr.jpg';
@@ -414,20 +415,26 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
     );
   }, [filteredOrders]);
 
-  const packingTotals = useMemo(
-    () =>
-      packingSummary.reduce(
-        (acc, p) => ({
-          pending: acc.pending + p.pendingOuters,
-          dispatched: acc.dispatched + p.dispatchedOuters,
-          delivered: acc.delivered + p.deliveredOuters,
-          totalOuters: acc.totalOuters + p.totalOuters,
-          totalAmount: acc.totalAmount + p.totalAmount,
-        }),
-        { pending: 0, dispatched: 0, delivered: 0, totalOuters: 0, totalAmount: 0 }
-      ),
-    [packingSummary]
-  );
+  const packingTotals = useMemo(() => {
+    const base = packingSummary.reduce(
+      (acc, p) => ({
+        pending: acc.pending + p.pendingOuters,
+        dispatched: acc.dispatched + p.dispatchedOuters,
+        delivered: acc.delivered + p.deliveredOuters,
+        totalOuters: acc.totalOuters + p.totalOuters,
+        totalAmount: acc.totalAmount + p.totalAmount,
+      }),
+      { pending: 0, dispatched: 0, delivered: 0, totalOuters: 0, totalAmount: 0 }
+    );
+    const totalFreeLatkanPcs = filteredOrders.reduce((sum, o) => {
+      if (o.dispatchStatus === 'Cancelled') return sum;
+      return (
+        sum +
+        calculateSankrantiOffer(o.accountType, o.orderDate, o.items).totalFreeLatkanPcs
+      );
+    }, 0);
+    return { ...base, totalFreeLatkanPcs };
+  }, [packingSummary, filteredOrders]);
 
   const handleDownloadPackingExcel = async () => {
     if (packingSummary.length === 0 || exporting) return;
@@ -474,10 +481,42 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
         { value: packingTotals.totalOuters, type: Number, ...totalStyle },
         { value: packingTotals.totalAmount, type: Number, format: '#,##0.00', ...totalStyle },
       ];
+      const bonusRows: Row[] =
+        packingTotals.totalFreeLatkanPcs > 0
+          ? [
+              [
+                { value: selectedDate, type: String, backgroundColor: '#ecfdf5' },
+                {
+                  value: 'FREE BONUS: 20g Latkan Pieces (Makar Sankranti Offer)',
+                  type: String,
+                  fontWeight: 'bold' as const,
+                  backgroundColor: '#ecfdf5',
+                  textColor: '#065f46',
+                },
+                {
+                  value: 'Pack Extra Loose Pcs',
+                  type: String,
+                  backgroundColor: '#ecfdf5',
+                  textColor: '#065f46',
+                },
+                { value: '', type: String, backgroundColor: '#ecfdf5' },
+                { value: '', type: String, backgroundColor: '#ecfdf5' },
+                { value: '', type: String, backgroundColor: '#ecfdf5' },
+                {
+                  value: `${packingTotals.totalFreeLatkanPcs} Pcs FREE`,
+                  type: String,
+                  fontWeight: 'bold' as const,
+                  backgroundColor: '#ecfdf5',
+                  textColor: '#065f46',
+                },
+                { value: 0, type: Number, format: '#,##0.00', backgroundColor: '#ecfdf5' },
+              ],
+            ]
+          : [];
       const sheets: Sheet<File>[] = [
         {
           sheet: 'Total Items to Dispatch',
-          data: [headers, ...rows, grandRow],
+          data: [headers, ...rows, ...bonusRows, grandRow],
           stickyRowsCount: 1,
           columns: [
             { width: 14 },
@@ -615,6 +654,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
         { value: 'GPS Coordinates', type: String, ...headerStyle },
         { value: 'Booked By (Rep)', type: String, ...headerStyle },
         { value: 'Total Outers', type: String, ...headerStyle },
+        { value: 'Free Latkan Pcs (Sankranti)', type: String, ...headerStyle },
         { value: 'Ordered Items', type: String, ...headerStyle },
         { value: 'Order Amount (INR)', type: String, ...headerStyle },
         { value: 'Remarks', type: String, ...headerStyle },
@@ -622,6 +662,11 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
 
       const orderRows: Row[] = sortedForExport.map((o) => {
         const outers = o.items.reduce((s, it) => s + Number(it.qtyOuters || 0), 0);
+        const freeLatkan = calculateSankrantiOffer(
+          o.accountType,
+          o.orderDate,
+          o.items
+        ).totalFreeLatkanPcs;
         const itemsSummary = o.items
           .map((it) => `${it.productName || `SKU #${it.productId}`} (${it.fragrance}) x ${it.qtyOuters}`)
           .join('; ');
@@ -640,6 +685,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
           { value: gpsStr, type: String },
           { value: o.repName, type: String },
           { value: outers, type: Number },
+          { value: freeLatkan, type: Number },
           { value: itemsSummary, type: String, wrap: true },
           { value: Number(o.totalAmount || 0), type: Number, format: '#,##0.00' },
           { value: o.remarks || '', type: String, wrap: true },
@@ -648,6 +694,14 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
 
       const totalOrderOutersAll = sortedForExport.reduce(
         (sum, o) => sum + o.items.reduce((s, it) => s + Number(it.qtyOuters || 0), 0),
+        0
+      );
+      const totalFreeLatkanAll = sortedForExport.reduce(
+        (sum, o) =>
+          o.dispatchStatus === 'Cancelled'
+            ? sum
+            : sum +
+              calculateSankrantiOffer(o.accountType, o.orderDate, o.items).totalFreeLatkanPcs,
         0
       );
       const totalOrderAmountAll = sortedForExport.reduce(
@@ -671,6 +725,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
         { value: '', type: String, ...orderTotalStyle },
         { value: '', type: String, ...orderTotalStyle },
         { value: totalOrderOutersAll, type: Number, ...orderTotalStyle },
+        { value: totalFreeLatkanAll, type: Number, ...orderTotalStyle },
         { value: 'ALL ITEMS TOTAL', type: String, ...orderTotalStyle },
         { value: totalOrderAmountAll, type: Number, format: '#,##0.00', ...orderTotalStyle },
         { value: '', type: String, ...orderTotalStyle },
@@ -783,6 +838,22 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
           { value: grandPackAmount, type: Number, format: '#,##0.00', ...orderTotalStyle },
           { value: '', type: String, ...orderTotalStyle },
         ]);
+        if (totalFreeLatkanAll > 0) {
+          packingRows.push([
+            { value: 'MAKAR SANKRANTI BONUS', type: String, backgroundColor: '#ecfdf5', textColor: '#065f46', fontWeight: 'bold' as const },
+            { value: '', type: String, backgroundColor: '#ecfdf5' },
+            { value: '', type: String, backgroundColor: '#ecfdf5' },
+            { value: '', type: String, backgroundColor: '#ecfdf5' },
+            { value: '', type: String, backgroundColor: '#ecfdf5' },
+            { value: 'FREE 20g Latkan Pieces (Retailers)', type: String, backgroundColor: '#ecfdf5', textColor: '#065f46', fontWeight: 'bold' as const },
+            { value: 'Assorted / Scheme', type: String, backgroundColor: '#ecfdf5', textColor: '#065f46' },
+            { value: `${totalFreeLatkanAll} Pcs FREE`, type: String, backgroundColor: '#ecfdf5', textColor: '#065f46', fontWeight: 'bold' as const },
+            { value: '', type: String, backgroundColor: '#ecfdf5' },
+            { value: '', type: String, backgroundColor: '#ecfdf5' },
+            { value: 0, type: Number, format: '#,##0.00', backgroundColor: '#ecfdf5' },
+            { value: 'Pack Loose Extra', type: String, backgroundColor: '#ecfdf5', textColor: '#065f46' },
+          ]);
+        }
       }
 
       const sheets: Sheet<File>[] = [
@@ -802,6 +873,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
             { width: 20 },
             { width: 22 },
             { width: 12 },
+            { width: 22 },
             { width: 42 },
             { width: 16 },
             { width: 28 },
@@ -1084,7 +1156,11 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
               <div>
                 <h3 className="text-xs font-bold uppercase tracking-wide text-amber-950 flex items-center gap-1.5">
                   <Package className="w-4 h-4 text-amber-800" />
-                  Total Items to Be Dispatched ({packingTotals.totalOuters} Outers · {packingSummary.length} Variants)
+                  Total Items to Be Dispatched ({packingTotals.totalOuters} Outers · {packingSummary.length} Variants
+                  {packingTotals.totalFreeLatkanPcs > 0
+                    ? ` · +${packingTotals.totalFreeLatkanPcs} FREE Latkan Pcs`
+                    : ''}
+                  )
                 </h3>
                 <p className="text-[11px] text-amber-900/80">
                   Combined product-wise totals across filtered shops so Dispatch can pull exact stock at once.
@@ -1134,6 +1210,16 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                   ))}
                 </tbody>
                 <tfoot>
+                  {packingTotals.totalFreeLatkanPcs > 0 && (
+                    <tr className="border-t border-emerald-200 bg-emerald-50 font-semibold text-emerald-900">
+                      <td colSpan={5} className="py-2 pr-3">
+                        Makar Sankranti Offer Bonus (20g Latkan Pieces — pack extra for retailers)
+                      </td>
+                      <td className="py-2 text-right font-mono-num font-bold text-emerald-800">
+                        +{packingTotals.totalFreeLatkanPcs} Pcs FREE
+                      </td>
+                    </tr>
+                  )}
                   <tr className="border-t border-zinc-200 bg-zinc-50 font-bold text-zinc-900">
                     <td colSpan={2} className="py-2 pr-3">
                       Grand Total ({packingSummary.length} Items)
@@ -1387,6 +1473,14 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                           <p className="text-zinc-500 mt-0.5">
                             Rep: {o.repName} · {o.orderDate} ({formatTimeIST(o.createdAt)})
                           </p>
+                          {(() => {
+                            const sk = calculateSankrantiOffer(o.accountType, o.orderDate, o.items);
+                            return sk.totalFreeLatkanPcs > 0 ? (
+                              <span className="mt-1 inline-block px-2 py-0.5 rounded bg-emerald-100 border border-emerald-300 text-emerald-900 text-[10px] font-bold">
+                                +{sk.totalFreeLatkanPcs} FREE Latkan Pcs (Sankranti Offer)
+                              </span>
+                            ) : null;
+                          })()}
                           {o.remarks && (
                             <p className="mt-1 px-2 py-1 rounded bg-amber-50 border border-amber-200 text-amber-950 text-[11px]">
                               <strong>Remarks:</strong> {o.remarks}
@@ -1757,6 +1851,14 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                         </span>
                       </div>
                     ))}
+                    {(() => {
+                      const sk = calculateSankrantiOffer(o.accountType, o.orderDate, o.items);
+                      return sk.totalFreeLatkanPcs > 0 ? (
+                        <p className="text-emerald-900 bg-emerald-50 border border-emerald-300 rounded-lg px-2.5 py-1.5 font-semibold">
+                          {sk.summaryLabel}
+                        </p>
+                      ) : null;
+                    })()}
                     {o.remarks && (
                       <p className="text-amber-950 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 mt-1">
                         <strong>Remarks:</strong> {o.remarks}
@@ -1987,6 +2089,18 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                   <span className="font-bold">{it.qtyOuters} Outers</span>
                 </div>
               ))}
+              {(() => {
+                const sk = calculateSankrantiOffer(
+                  dispatchModalOrder.accountType,
+                  dispatchModalOrder.orderDate,
+                  dispatchModalOrder.items
+                );
+                return sk.totalFreeLatkanPcs > 0 ? (
+                  <div className="mt-1.5 pt-1.5 border-t border-emerald-200 bg-emerald-50 rounded-lg px-2.5 py-1.5 text-emerald-900 font-semibold">
+                    Pack Extra Free Bonus: +{sk.totalFreeLatkanPcs} Latkan 20g Pieces ({sk.summaryLabel})
+                  </div>
+                ) : null;
+              })()}
             </div>
 
             <input

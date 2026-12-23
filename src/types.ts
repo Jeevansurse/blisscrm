@@ -70,6 +70,7 @@ export interface Account {
   latitude: number | null;
   longitude: number | null;
   isRepeatCustomer: boolean;
+  bookedOrderCount?: number;
   lastDeliveredDate?: string | null;
   daysSinceLastDelivery?: number | null;
   reorderDue?: boolean;

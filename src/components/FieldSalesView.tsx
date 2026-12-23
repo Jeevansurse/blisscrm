@@ -32,7 +32,12 @@ import {
   formatINR,
   formatTimeIST,
 } from '../utils/istDate';
-import { isSinglePieceSampleProduct } from '../utils/crmLogic';
+import {
+  calculateSankrantiOffer,
+  evaluateWholesalerMoq,
+  isSankrantiOfferActive,
+  isSinglePieceSampleProduct,
+} from '../utils/crmLogic';
 import { useOnlineStatus } from '../hooks/usePWA';
 
 interface FieldSalesViewProps {
@@ -384,9 +389,48 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
   const getStockForProduct = (productId: number) =>
     data.stockSummary.find((s) => s.productId === productId);
 
+  const wholesalerSubtotal = useMemo(
+    () =>
+      cart.reduce(
+        (sum, item) => sum + getEffectiveRate(item.productId, 'wholesaler') * item.qtyOuters,
+        0
+      ),
+    [cart, data.prices]
+  );
+
+  const wholesalerMoq = useMemo(
+    () =>
+      evaluateWholesalerMoq(
+        activeTier,
+        activeAccount?.bookedOrderCount ?? (activeAccount?.isRepeatCustomer ? 1 : 0),
+        wholesalerSubtotal
+      ),
+    [
+      activeTier,
+      activeAccount?.bookedOrderCount,
+      activeAccount?.isRepeatCustomer,
+      wholesalerSubtotal,
+    ]
+  );
+
+  const effectiveCartTier: CustomerTier = wholesalerMoq.effectivePricingTier;
+
+  const displayCart = useMemo(
+    () =>
+      cart.map((item) => {
+        const rate = getEffectiveRate(item.productId, effectiveCartTier);
+        return {
+          ...item,
+          appliedRate: rate,
+          lineTotal: Math.round(rate * item.qtyOuters * 100) / 100,
+        };
+      }),
+    [cart, effectiveCartTier, data.prices]
+  );
+
   const handleAddToCart = () => {
     if (!selectedProduct) return;
-    const rate = getEffectiveRate(selectedProduct.id, activeTier);
+    const rate = getEffectiveRate(selectedProduct.id, effectiveCartTier);
     const fragrance = selFragrance || selectedProduct.fragrances[0] || 'Standard';
     const qty = Math.max(1, Math.floor(selQty || 1));
     const schemeLabel = selectedProduct.schemeLabel || 'Standard';
@@ -438,7 +482,15 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
     );
   };
 
-  const cartTotal = cart.reduce((sum, i) => sum + i.lineTotal, 0);
+  const cartTotal = useMemo(
+    () => Math.round(displayCart.reduce((sum, i) => sum + i.lineTotal, 0) * 100) / 100,
+    [displayCart]
+  );
+
+  const sankrantiOffer = useMemo(
+    () => calculateSankrantiOffer(activeTier, data.dateIST, displayCart),
+    [activeTier, data.dateIST, displayCart]
+  );
 
   const handleVisitPhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -521,14 +573,24 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
         })),
       });
 
+      const moqNoticeText =
+        activeTier === 'wholesaler'
+          ? !wholesalerMoq.qualified
+            ? `Wholesaler MOQ ₹${wholesalerMoq.moqRequired.toLocaleString('en-IN')} not met (Retailer rates applied)`
+            : wholesalerMoq.isTrialOrder
+            ? '1-Time Trial Wholesaler MOQ (₹5,000+) Qualified — 11.5% Margin Applied'
+            : null
+          : null;
+
       const receiptText =
         outcome === 'Order Booked'
           ? buildShopkeeperWhatsAppReceipt({
               businessName: activeAccount.businessName,
-              tier: activeTier,
+              tier: effectiveCartTier,
               dateIST: data.dateIST,
-              items: cart,
+              items: displayCart,
               totalAmount: cartTotal,
+              moqNotice: moqNoticeText,
             })
           : undefined;
 
@@ -1398,14 +1460,71 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
           {/* 3-Tier Auto-Locked Product Cart */}
           {outcome === 'Order Booked' && (
             <div className="pt-4 border-t border-zinc-100 space-y-4">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h4 className="text-sm font-semibold text-zinc-900">
                   Order Line Items
                 </h4>
                 <span className="text-xs text-zinc-500 capitalize">
-                  {activeTier} scheme rates active
+                  {activeTier === 'wholesaler' && !wholesalerMoq.qualified
+                    ? 'Retailer fallback active (below MOQ)'
+                    : `${effectiveCartTier} scheme rates active`}
                 </span>
               </div>
+
+              {activeTier === 'wholesaler' && (
+                <div
+                  className={`rounded-xl border px-3.5 py-2.5 text-xs ${
+                    wholesalerMoq.qualified
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                      : 'bg-amber-50 border-amber-200 text-amber-900'
+                  }`}
+                >
+                  <p className="font-semibold">
+                    {wholesalerMoq.isTrialOrder
+                      ? '1-Time New Wholesaler Trial MOQ: ₹5,000 (11.5% Margin)'
+                      : 'Regular Wholesaler MOQ: ₹20,000 (11.5% Margin)'}
+                  </p>
+                  {wholesalerMoq.qualified ? (
+                    <p className="mt-0.5 text-[11px] text-emerald-800">
+                      Qualified at Wholesaler Value {formatINR(wholesalerMoq.wholesalerSubtotal)} — 11.5% Wholesaler rate applied.
+                    </p>
+                  ) : (
+                    <p className="mt-0.5 text-[11px] text-amber-800">
+                      Current Wholesaler Value {formatINR(wholesalerMoq.wholesalerSubtotal)} — add{' '}
+                      <strong>{formatINR(wholesalerMoq.shortfall)}</strong> more to unlock 11.5% Wholesaler rates. Below MOQ automatically applies Retailer rates (special exceptions need Manager / Chairman override).
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {activeTier === 'retailer' && isSankrantiOfferActive(data.dateIST) && (
+                <div className="rounded-xl border border-amber-300 bg-gradient-to-r from-amber-50 to-orange-50 px-3.5 py-2.5 text-xs space-y-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-amber-950">
+                      Makar Sankranti Retailer Offer (6 Dec 2026 – 14 Jan 2027)
+                    </span>
+                    {sankrantiOffer.totalFreeLatkanPcs > 0 && (
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-700 text-white font-semibold text-[11px]">
+                        +{sankrantiOffer.totalFreeLatkanPcs} FREE Latkan Pcs Unlocked
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-amber-900">
+                    115g Zipper / Mixed 115g: <strong>1→6</strong>, <strong>2→18</strong>, <strong>4→40 Free Pcs</strong> ·
+                    20g Latkan Reg/Prem &amp; MIX 20g: <strong>1→6</strong>, <strong>3→12</strong>, <strong>6→18 Free Pcs</strong>
+                  </p>
+                  {sankrantiOffer.totalFreeLatkanPcs > 0 && (
+                    <p className="text-[11px] font-semibold text-emerald-800">
+                      {sankrantiOffer.summaryLabel}
+                    </p>
+                  )}
+                  {sankrantiOffer.nextNudgeLabel && (
+                    <p className="text-[11px] font-medium text-orange-800">
+                      Tip: {sankrantiOffer.nextNudgeLabel}
+                    </p>
+                  )}
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
                 <div className="sm:col-span-5">
@@ -1420,11 +1539,19 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
                     }}
                     className="w-full min-h-[44px] border border-zinc-200 rounded-xl px-3 text-sm bg-white"
                   >
-                    {activeProducts.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.productName} ({formatINR(getEffectiveRate(p.id, activeTier))})
-                      </option>
-                    ))}
+                    {activeProducts.map((p) => {
+                      const eff = getEffectiveRate(p.id, effectiveCartTier);
+                      const whol = getEffectiveRate(p.id, 'wholesaler');
+                      return (
+                        <option key={p.id} value={p.id}>
+                          {p.productName} ({formatINR(eff)}
+                          {activeTier === 'wholesaler' && !wholesalerMoq.qualified
+                            ? ` · Whol ₹${whol} on MOQ`
+                            : ''}
+                          )
+                        </option>
+                      );
+                    })}
                   </select>
                 </div>
 
@@ -1486,9 +1613,9 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
                 </div>
               )}
 
-              {cart.length > 0 ? (
+              {displayCart.length > 0 ? (
                 <div className="border-t border-zinc-200 pt-3 space-y-2.5">
-                  {cart.map((item, idx) => (
+                  {displayCart.map((item, idx) => (
                     <div
                       key={`${item.productId}-${item.fragrance}-${idx}`}
                       className="flex items-center justify-between gap-3 py-2 border-b border-zinc-100 text-xs"
@@ -1954,6 +2081,18 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
                               Digital / Office
                             </span>
                           )}
+                          {(() => {
+                            const sk = calculateSankrantiOffer(
+                              o.accountType,
+                              o.orderDate,
+                              o.items
+                            );
+                            return sk.totalFreeLatkanPcs > 0 ? (
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 border border-emerald-300 text-[10px] font-bold">
+                                +{sk.totalFreeLatkanPcs} FREE Latkan Pcs
+                              </span>
+                            ) : null;
+                          })()}
                           {o.geoMismatch && (
                             <span className="px-1.5 py-0.5 rounded bg-red-100 text-red-800 text-[10px] font-semibold">
                               Geo Mismatch ({o.geoDistanceMeters}m)
