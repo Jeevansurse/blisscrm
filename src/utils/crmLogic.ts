@@ -533,3 +533,57 @@ export function calculateSankrantiOffer(
     nextNudgeLabel,
   };
 }
+
+export interface GpsSample {
+  lat: number;
+  lng: number;
+  accuracyMeters: number;
+}
+
+/**
+ * Picks the highest-accuracy valid GPS sample (ignoring null/zero/out-of-range coordinates).
+ */
+export function selectBestGpsSample<T extends GpsSample>(samples: T[]): T | null {
+  let best: T | null = null;
+  for (const s of samples) {
+    if (
+      !Number.isFinite(s.lat) ||
+      !Number.isFinite(s.lng) ||
+      Math.abs(s.lat) > 90 ||
+      Math.abs(s.lng) > 180 ||
+      (Math.abs(s.lat) < 0.0001 && Math.abs(s.lng) < 0.0001)
+    ) {
+      continue;
+    }
+    const acc = Number.isFinite(s.accuracyMeters) && s.accuracyMeters > 0 ? s.accuracyMeters : 9999;
+    const bestAcc =
+      best && Number.isFinite(best.accuracyMeters) && best.accuracyMeters > 0
+        ? best.accuracyMeters
+        : 9999;
+    if (!best || acc < bestAcc) {
+      best = s;
+    }
+  }
+  return best;
+}
+
+export function classifyGpsQuality(accuracyMeters?: number | null): {
+  level: 'good' | 'fair' | 'weak';
+  label: string;
+} {
+  if (!accuracyMeters || !Number.isFinite(accuracyMeters) || accuracyMeters <= 0) {
+    return { level: 'weak', label: 'Accuracy unknown' };
+  }
+  const rounded = Math.round(accuracyMeters);
+  if (rounded <= 25) {
+    return { level: 'good', label: `±${rounded}m Good` };
+  }
+  if (rounded <= 60) {
+    return { level: 'fair', label: `±${rounded}m Fair` };
+  }
+  return { level: 'weak', label: `±${rounded}m Weak` };
+}
+
+export function buildGoogleMapsNavUrl(lat: number, lng: number): string {
+  return `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`;
+}

@@ -34,10 +34,12 @@ import {
 } from '../utils/istDate';
 import {
   calculateSankrantiOffer,
+  classifyGpsQuality,
   evaluateWholesalerMoq,
   isSankrantiOfferActive,
   isSinglePieceSampleProduct,
 } from '../utils/crmLogic';
+import { acquireAccurateGps } from '../utils/gps';
 import { useOnlineStatus } from '../hooks/usePWA';
 
 interface FieldSalesViewProps {
@@ -119,9 +121,15 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
   }, [canRemotePunch]);
   const [isRepeatOrder, setIsRepeatOrder] = useState<boolean>(false);
   const [remarks, setRemarks] = useState<string>('');
-  const [gps, setGps] = useState<{ lat: number | null; lng: number | null; status: string }>({
+  const [gps, setGps] = useState<{
+    lat: number | null;
+    lng: number | null;
+    accuracyMeters?: number | null;
+    status: string;
+  }>({
     lat: null,
     lng: null,
+    accuracyMeters: null,
     status: 'Requesting GPS...',
   });
 
@@ -217,6 +225,7 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
     potentialTier: 'High',
   });
   const [addingShop, setAddingShop] = useState(false);
+  const [skipRemoteShopGps, setSkipRemoteShopGps] = useState(true);
 
   useEffect(() => {
     if (data.currentUser.role === 'sales_rep') {
@@ -241,40 +250,37 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
     }
   }, [activeProducts, selProductId]);
 
-  const acquireFreshGPS = (): Promise<{ lat: number; lng: number }> => {
-    return new Promise((resolve, reject) => {
-      if (typeof navigator === 'undefined' || !navigator.geolocation) {
-        setGps({ lat: null, lng: null, status: 'GPS unavailable' });
-        reject(new Error('GPS location is not supported on this browser/device.'));
-        return;
-      }
-      setGps((prev) => ({ ...prev, status: 'Acquiring GPS...' }));
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          const lat = Number(pos.coords.latitude.toFixed(6));
-          const lng = Number(pos.coords.longitude.toFixed(6));
-          setGps({ lat, lng, status: 'GPS Locked' });
-          resolve({ lat, lng });
-        },
-        (err) => {
-          const status =
-            err?.code === 1
-              ? 'Location permission off'
-              : err?.code === 3
-              ? 'GPS timeout — move outdoors'
-              : 'GPS signal unavailable';
-          setGps({ lat: null, lng: null, status });
-          reject(
-            new Error(
-              err?.code === 1
-                ? 'GPS location permission is blocked. Enable Location access in your browser/device settings to punch an order.'
-                : 'Unable to lock live GPS coordinates. Please turn on device Location/GPS and retry.'
-            )
-          );
-        },
-        { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
-      );
-    });
+  const acquireFreshGPS = async (): Promise<{
+    lat: number;
+    lng: number;
+    accuracyMeters: number;
+  }> => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setGps({ lat: null, lng: null, accuracyMeters: null, status: 'GPS unavailable' });
+      throw new Error('GPS location is not supported on this browser/device.');
+    }
+    setGps((prev) => ({ ...prev, status: 'Locking high-accuracy GPS...' }));
+    try {
+      const sample = await acquireAccurateGps({ targetAccuracyMeters: 25, maxWaitMs: 4500 });
+      const qual = classifyGpsQuality(sample.accuracyMeters);
+      setGps({
+        lat: sample.lat,
+        lng: sample.lng,
+        accuracyMeters: sample.accuracyMeters,
+        status: `GPS Locked (${qual.label})`,
+      });
+      return sample;
+    } catch (err: any) {
+      setGps({
+        lat: null,
+        lng: null,
+        accuracyMeters: null,
+        status: err?.message?.includes('blocked')
+          ? 'Location permission off'
+          : 'GPS signal unavailable',
+      });
+      throw err;
+    }
   };
 
   const captureGPS = () => {
@@ -547,10 +553,12 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
         canRemotePunch && (orderChannel === 'Digital / Office' || orderChannel === 'Phone Call');
       let submitLat: number | null = null;
       let submitLng: number | null = null;
+      let submitAcc: number | null = null;
       if (!skipGpsForRemote) {
         const fresh = await acquireFreshGPS();
         submitLat = fresh.lat;
         submitLng = fresh.lng;
+        submitAcc = fresh.accuracyMeters;
       }
 
       await onSubmitOrder({
@@ -563,6 +571,7 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
         isRepeatOrder,
         checkinLat: submitLat,
         checkinLng: submitLng,
+        gpsAccuracyMeters: submitAcc,
         photoUrl: visitPhoto?.dataUrl || null,
         remarks,
         items: cart.map((c) => ({
@@ -707,7 +716,10 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
     try {
       let shopLat: number | null = null;
       let shopLng: number | null = null;
-      if (canRemotePunch) {
+      if (canRemotePunch && skipRemoteShopGps) {
+        shopLat = null;
+        shopLng = null;
+      } else if (canRemotePunch) {
         try {
           const fresh = await acquireFreshGPS();
           shopLat = fresh.lat;
@@ -2431,6 +2443,19 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
                 placeholder="Landmark / Full Address"
                 className="w-full min-h-[44px] border border-zinc-200 rounded-xl px-3.5 text-sm"
               />
+              {canRemotePunch && (
+                <label className="flex items-start gap-2 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={skipRemoteShopGps}
+                    onChange={(e) => setSkipRemoteShopGps(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 accent-amber-800"
+                  />
+                  <span>
+                    Adding remotely (office/phone) — leave GPS pin blank until field rep or delivery driver locks exact shopfront pin.
+                  </span>
+                </label>
+              )}
             </div>
 
             <div className="flex gap-2 pt-2">

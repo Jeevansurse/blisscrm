@@ -1588,6 +1588,26 @@ try {
                 ':remarks' => $remarks,
             ]);
 
+            $gpsAccuracy = isset($body['gpsAccuracyMeters']) && is_numeric($body['gpsAccuracyMeters'])
+                ? (float)$body['gpsAccuracyMeters']
+                : null;
+            if (
+                $visitOutcome === 'Order Booked' &&
+                !$isDigitalOrPhoneRemote &&
+                $account['latitude'] === null &&
+                $checkinLat !== null &&
+                $checkinLng !== null &&
+                ($gpsAccuracy === null || $gpsAccuracy <= 50.0)
+            ) {
+                $pdo->prepare(
+                    'UPDATE accounts SET latitude = :lat, longitude = :lng WHERE id = :id AND latitude IS NULL'
+                )->execute([
+                    ':lat' => $checkinLat,
+                    ':lng' => $checkinLng,
+                    ':id' => $accountId,
+                ]);
+            }
+
             if ($visitOutcome === 'Order Booked' && count($validatedItems) > 0) {
                 $insItem = $pdo->prepare(
                     'INSERT INTO order_items (order_id, product_id, fragrance, qty_outers, applied_rate, scheme_applied, line_total)
@@ -2215,6 +2235,32 @@ try {
             'createdBy' => isset($a['created_by']) && $a['created_by'] !== null ? (string)$a['created_by'] : null,
             'createdAt' => iso_ist((string)$a['created_at']) ?? '',
         ]);
+    }
+
+    // PATCH /api/accounts/:id/location (Delivery / Field Rep / Manager pin fix at shop door)
+    if ($method === 'PATCH' && preg_match('#^/accounts/([^/]+)/location$#', $route, $m)) {
+        $user = require_auth($pdo);
+        require_roles($user, ['sales_rep', 'delivery', 'sales_manager', 'marketing_coordinator', 'superadmin']);
+
+        $accId = $m[1];
+        if (!preg_match(UUID_RE, $accId)) {
+            json_response(400, ['error' => 'Invalid shop/account ID.']);
+        }
+        $sel = $pdo->prepare('SELECT id FROM accounts WHERE id = :id LIMIT 1');
+        $sel->execute([':id' => $accId]);
+        if (!$sel->fetch()) {
+            json_response(404, ['error' => 'Shop account not found.']);
+        }
+        $body = read_json_body();
+        [$lat, $lng] = assert_valid_gps(
+            $body['latitude'] ?? null,
+            $body['longitude'] ?? null,
+            'Valid GPS coordinates are required to update shop location.'
+        );
+        $pdo->prepare('UPDATE accounts SET latitude = :lat, longitude = :lng WHERE id = :id')
+            ->execute([':lat' => $lat, ':lng' => $lng, ':id' => $accId]);
+
+        json_response(200, ['ok' => true, 'id' => $accId, 'latitude' => $lat, 'longitude' => $lng]);
     }
 
     // PATCH /api/accounts/:id (Data management: Super Admin & Marketing Coordinator)

@@ -23,7 +23,12 @@ import {
 } from 'lucide-react';
 import type { Row, Sheet } from 'write-excel-file/browser';
 import { BootstrapPayload, OrderRecord, UserRole } from '../types';
-import { calculateSankrantiOffer } from '../utils/crmLogic';
+import {
+  buildGoogleMapsNavUrl,
+  calculateSankrantiOffer,
+  haversineMeters,
+} from '../utils/crmLogic';
+import { acquireAccurateGps } from '../utils/gps';
 import { compressStorefrontPhoto } from '../utils/imageCompress';
 import { formatINR, formatTimeIST } from '../utils/istDate';
 import upiQrUrl from '../assets/upi-qr.jpg';
@@ -52,6 +57,11 @@ interface DeliveryViewProps {
       rescheduledDate?: string;
     }
   ) => Promise<void>;
+  onUpdateAccountLocation?: (
+    accountId: string,
+    latitude: number,
+    longitude: number
+  ) => Promise<void>;
 }
 
 type SortMode = 'shop' | 'address' | 'recent' | 'date_desc';
@@ -72,6 +82,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
   onEditOrder,
   onApproveOrder,
   onUpdateDeliveryStatus,
+  onUpdateAccountLocation,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [zoneFilter, setZoneFilter] = useState('All');
@@ -95,6 +106,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
   const [collectionNote, setCollectionNote] = useState<string>('');
   const [upiProof, setUpiProof] = useState<{ dataUrl: string; compressedKB: number } | null>(null);
   const [compressingProof, setCompressingProof] = useState(false);
+  const [updateShopPin, setUpdateShopPin] = useState(false);
   const [cancelReschedTarget, setCancelReschedTarget] = useState<{
     order: OrderRecord;
     mode: 'Cancelled' | 'Rescheduled';
@@ -546,9 +558,23 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
     const lat = o.accountLat ?? o.checkinLat;
     const lng = o.accountLng ?? o.checkinLng;
     if (lat !== null && lng !== null) {
-      return `https://www.google.com/maps?q=${lat},${lng}`;
+      return buildGoogleMapsNavUrl(lat, lng);
     }
     return null;
+  };
+
+  const getAltOrderMapLink = (o: OrderRecord): { url: string; distMeters: number } | null => {
+    if (
+      o.accountLat === null ||
+      o.accountLng === null ||
+      o.checkinLat === null ||
+      o.checkinLng === null
+    ) {
+      return null;
+    }
+    const dist = Math.round(haversineMeters(o.accountLat, o.accountLng, o.checkinLat, o.checkinLng));
+    if (dist <= 150) return null;
+    return { url: buildGoogleMapsNavUrl(o.checkinLat, o.checkinLng), distMeters: dist };
   };
 
   const handleStatusUpdate = async (
@@ -561,22 +587,33 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
       proofDataUrl?: string;
       reason?: string;
       rescheduledDate?: string;
-    }
+    },
+    fixPinOnDeliver = false
   ) => {
     setBusyId(order.id);
     setNotice(null);
     setErrorMsg(null);
     try {
       await onUpdateDeliveryStatus(order.id, status, collection);
+      let pinNote = '';
+      if (status === 'Delivered' && fixPinOnDeliver && onUpdateAccountLocation) {
+        try {
+          const pin = await acquireAccurateGps({ targetAccuracyMeters: 25, maxWaitMs: 4500 });
+          await onUpdateAccountLocation(order.accountId, pin.lat, pin.lng);
+          pinNote = ` · Shop GPS updated (±${pin.accuracyMeters}m).`;
+        } catch {
+          pinNote = ' · Could not update shop GPS (weak GPS signal).';
+        }
+      }
       await reloadCurrentPeriod();
       setNotice(
-        collection?.collectedAmount && collection.collectedAmount > 0
+        (collection?.collectedAmount && collection.collectedAmount > 0
           ? `Order for "${order.accountName}" marked Delivered (${collection.collectedMode} ${formatINR(collection.collectedAmount)} logged for Accountant verification).`
           : status === 'Rescheduled'
           ? `Order for "${order.accountName}" rescheduled to ${collection?.rescheduledDate || 'next route'} (${collection?.reason}).`
           : status === 'Cancelled'
           ? `Order for "${order.accountName}" cancelled (${collection?.reason}).`
-          : `Order for "${order.accountName}" marked as ${status}.`
+          : `Order for "${order.accountName}" marked as ${status}.`) + pinNote
       );
       setDeliverModalOrder(null);
       setDispatchModalOrder(null);
@@ -585,6 +622,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
       setCollectedMode('Cash');
       setCollectionNote('');
       setUpiProof(null);
+      setUpdateShopPin(false);
       setActionReason('');
     } catch (err: any) {
       setErrorMsg(err?.message || 'Could not update delivery status.');
@@ -608,6 +646,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
     setCollectionNote('');
     setUpiProof(null);
     setShowUpiQr(false);
+    setUpdateShopPin(false);
     setErrorMsg(null);
   };
 
@@ -1444,10 +1483,23 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                               className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-800 hover:underline mt-0.5"
                             >
                               <MapPin className="w-3 h-3" />
-                              Open in Maps
+                              Navigate to Shop
                               <ExternalLink className="w-2.5 h-2.5" />
                             </a>
                           )}
+                          {(() => {
+                            const alt = getAltOrderMapLink(o);
+                            return alt ? (
+                              <a
+                                href={alt.url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="block text-[10px] font-medium text-blue-700 hover:underline mt-0.5"
+                              >
+                                Alt: Rep Order Pin ({alt.distMeters}m from shop pin)
+                              </a>
+                            ) : null;
+                          })()}
                         </td>
                         <td className="py-3 pr-4">
                           <div className="flex items-center gap-2">
@@ -1829,10 +1881,24 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                           rel="noreferrer"
                           className="inline-flex items-center gap-1 text-amber-800 hover:underline"
                         >
-                          Open in Maps
+                          Navigate to Shop
                           <ExternalLink className="w-3 h-3" />
                         </a>
                       )}
+                      {(() => {
+                        const alt = getAltOrderMapLink(o);
+                        return alt ? (
+                          <a
+                            href={alt.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 text-blue-700 hover:underline"
+                          >
+                            Rep Order Pin ({alt.distMeters}m)
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        ) : null;
+                      })()}
                     </div>
                   </div>
 
@@ -2123,6 +2189,20 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
               </span>
             </label>
 
+            {onUpdateAccountLocation && (
+              <label className="flex items-start gap-2.5 p-3 rounded-xl border border-zinc-200 bg-zinc-50 text-xs text-zinc-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={updateShopPin}
+                  onChange={(e) => setUpdateShopPin(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 accent-emerald-700"
+                />
+                <span>
+                  Shop map pin was wrong — save my current GPS location as the accurate shop pin for future deliveries.
+                </span>
+              </label>
+            )}
+
             <div className="flex gap-2">
               <button
                 type="button"
@@ -2220,6 +2300,20 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
               />
             </div>
 
+            {onUpdateAccountLocation && (
+              <label className="flex items-start gap-2.5 p-3 rounded-xl border border-zinc-200 bg-zinc-50 text-xs text-zinc-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={updateShopPin}
+                  onChange={(e) => setUpdateShopPin(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 accent-emerald-700"
+                />
+                <span>
+                  Shop map pin was wrong — save my current GPS location as the accurate shop pin for future deliveries.
+                </span>
+              </label>
+            )}
+
             <div className="flex gap-2">
               <button
                 type="button"
@@ -2261,7 +2355,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
             onSubmit={(e) => {
               e.preventDefault();
               if (collectionChoice === 'credit') {
-                handleStatusUpdate(deliverModalOrder, 'Delivered');
+                handleStatusUpdate(deliverModalOrder, 'Delivered', undefined, updateShopPin);
                 return;
               }
               const amt = Math.max(0, Number(collectedAmount) || 0);
@@ -2273,12 +2367,17 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                 setErrorMsg('UPI payment receipt screenshot is mandatory for UPI collections.');
                 return;
               }
-              handleStatusUpdate(deliverModalOrder, 'Delivered', {
-                collectedAmount: amt,
-                collectedMode,
-                collectionNote: collectionNote.trim() || undefined,
-                proofDataUrl: collectedMode === 'UPI' ? upiProof?.dataUrl : undefined,
-              });
+              handleStatusUpdate(
+                deliverModalOrder,
+                'Delivered',
+                {
+                  collectedAmount: amt,
+                  collectedMode,
+                  collectionNote: collectionNote.trim() || undefined,
+                  proofDataUrl: collectedMode === 'UPI' ? upiProof?.dataUrl : undefined,
+                },
+                updateShopPin
+              );
             }}
             className="w-full max-w-md bg-white rounded-2xl border border-zinc-200 p-5 space-y-4 shadow-xl max-h-[92vh] overflow-y-auto"
           >
@@ -2457,6 +2556,20 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                 </div>
               )}
             </div>
+            )}
+
+            {onUpdateAccountLocation && (
+              <label className="flex items-start gap-2.5 p-3 rounded-xl border border-zinc-200 bg-zinc-50 text-xs text-zinc-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={updateShopPin}
+                  onChange={(e) => setUpdateShopPin(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 accent-emerald-700"
+                />
+                <span>
+                  Shop map pin was wrong — save my current GPS location as the accurate shop pin for future deliveries.
+                </span>
+              </label>
             )}
 
             <div className="flex gap-2">

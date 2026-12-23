@@ -843,6 +843,12 @@ export default function App() {
                       ...collection,
                     })
                   }
+                  onUpdateAccountLocation={async (accountId, latitude, longitude) => {
+                    await authedCall(`/api/accounts/${accountId}/location`, 'PATCH', {
+                      latitude,
+                      longitude,
+                    });
+                  }}
                 />
               )}
 

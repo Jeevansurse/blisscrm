@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildGoogleMapsNavUrl,
   calculateEffectiveSkuRate,
   calculateInvoiceTotals,
   calculateSankrantiOffer,
@@ -7,6 +8,7 @@ import {
   calculateUniformMarginRates,
   canRoleManageData,
   canRoleSwitchPreview,
+  classifyGpsQuality,
   evaluateWholesalerMoq,
   haversineMeters,
   isGeoMismatch,
@@ -14,6 +16,7 @@ import {
   mapSpreadsheetRows,
   normalizeIndianPhone,
   parseCSVText,
+  selectBestGpsSample,
 } from '../src/utils/crmLogic';
 import {
   amountInWordsINR,
@@ -808,5 +811,24 @@ describe('Bliss CRM Core Business Logic', () => {
       calculateSankrantiOffer('wholesaler', '2026-12-24', [{ productName: 'Zipper 115g', qtyOuters: 4 }])
         .totalFreeLatkanPcs
     ).toBe(0);
+  });
+
+  it('selects highest-accuracy valid GPS sample and builds direct navigation URLs', () => {
+    expect(
+      selectBestGpsSample([
+        { lat: 0, lng: 0, accuracyMeters: 5 },
+        { lat: 19.876, lng: 75.343, accuracyMeters: 420 },
+        { lat: 19.8765, lng: 75.3432, accuracyMeters: 11 },
+        { lat: 19.8762, lng: 75.3431, accuracyMeters: 45 },
+      ])
+    ).toEqual({ lat: 19.8765, lng: 75.3432, accuracyMeters: 11 });
+
+    expect(selectBestGpsSample([{ lat: 0, lng: 0, accuracyMeters: 10 }])).toBeNull();
+    expect(classifyGpsQuality(12)).toEqual({ level: 'good', label: '±12m Good' });
+    expect(classifyGpsQuality(48)).toEqual({ level: 'fair', label: '±48m Fair' });
+    expect(classifyGpsQuality(310)).toEqual({ level: 'weak', label: '±310m Weak' });
+    expect(buildGoogleMapsNavUrl(19.8765, 75.3432)).toBe(
+      'https://www.google.com/maps/dir/?api=1&destination=19.8765,75.3432'
+    );
   });
 });
