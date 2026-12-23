@@ -515,6 +515,7 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
         : $pdo->query(
             "SELECT * FROM products
              ORDER BY CASE product_name
+               WHEN 'Mixed 20gm Latkan' THEN 1
                WHEN 'MIX 20g OUTER' THEN 1
                WHEN 'Mixed 115 gm Zipper' THEN 2
                ELSE 100

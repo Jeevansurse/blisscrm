@@ -401,7 +401,7 @@ export type SankrantiOfferRange = 'zipper_115g' | 'latkan_20g' | null;
 /**
  * Identifies whether a product belongs to the Makar Sankranti Retailer Offer ranges:
  * - 115g Zipper Pouch Range: Zipper 115g, Mixed 115 gm Zipper
- * - 20g Latkan Range: Latkan 20g (Regular), Latkan 20g (Premium), MIX 20g OUTER
+ * - 20g Latkan Range: Latkan 20g (Regular), Latkan 20g (Premium), Mixed 20gm Latkan
  */
 export function classifySankrantiProduct(productName?: string | null): SankrantiOfferRange {
   const n = (productName || '').trim().toLowerCase();

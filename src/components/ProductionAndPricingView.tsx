@@ -974,7 +974,7 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
               <p className="font-semibold">Makar Sankranti Offer (6 Dec 2026 – 14 Jan 2027 · Retailers Only)</p>
               <p className="text-[11px] text-amber-900 mt-0.5">
                 <strong>115g Zipper / Mixed 115g:</strong> 1→6, 2→18, 4→40 Free Latkan Pcs ·{' '}
-                <strong>20g Latkan Reg/Prem &amp; MIX 20g:</strong> 1→6, 3→12, 6→18 Free Latkan Pcs.
+                <strong>20g Latkan Reg/Prem &amp; Mixed 20gm Latkan:</strong> 1→6, 3→12, 6→18 Free Latkan Pcs.
               </p>
             </div>
           </div>

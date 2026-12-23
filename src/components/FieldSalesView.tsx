@@ -1511,7 +1511,7 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
                   </div>
                   <p className="text-[11px] text-amber-900">
                     115g Zipper / Mixed 115g: <strong>1→6</strong>, <strong>2→18</strong>, <strong>4→40 Free Pcs</strong> ·
-                    20g Latkan Reg/Prem &amp; MIX 20g: <strong>1→6</strong>, <strong>3→12</strong>, <strong>6→18 Free Pcs</strong>
+                    20g Latkan Reg/Prem &amp; Mixed 20gm Latkan: <strong>1→6</strong>, <strong>3→12</strong>, <strong>6→18 Free Pcs</strong>
                   </p>
                   {sankrantiOffer.totalFreeLatkanPcs > 0 && (
                     <p className="text-[11px] font-semibold text-emerald-800">

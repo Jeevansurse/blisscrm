@@ -135,7 +135,7 @@ describe('Bliss CRM Core Business Logic', () => {
       isSinglePieceSampleProduct({ productName: 'Latkan 20g (Regular)', schemeLabel: '1 Outer = 24+6', isActive: true })
     ).toBe(true);
     expect(
-      isSinglePieceSampleProduct({ productName: 'MIX 20g OUTER', schemeLabel: 'Standard Outer', isActive: true })
+      isSinglePieceSampleProduct({ productName: 'Mixed 20gm Latkan', schemeLabel: 'Standard Outer', isActive: true })
     ).toBe(false);
     expect(
       isSinglePieceSampleProduct({ productName: 'Mixed 115 gm Zipper', schemeLabel: 'Standard Outer', isActive: true })
@@ -749,7 +749,7 @@ describe('Bliss CRM Core Business Logic', () => {
     ]);
     expect(z4.totalFreeLatkanPcs).toBe(40);
 
-    // 20g slabs (Latkan 20g Regular + Premium + MIX 20g OUTER): 1->6, 3->12, 6->18 (exact poster 2)
+    // 20g slabs (Latkan 20g Regular + Premium + Mixed 20gm Latkan): 1->6, 3->12, 6->18 (exact poster 2)
     const l2 = calculateSankrantiOffer('retailer', '2026-12-24', [
       { productName: 'Latkan 20g (Regular)', qtyOuters: 2 },
     ]);
@@ -758,13 +758,13 @@ describe('Bliss CRM Core Business Logic', () => {
     const l3Combo = calculateSankrantiOffer('retailer', '2026-12-24', [
       { productName: 'Latkan 20g (Regular)', qtyOuters: 1 },
       { productName: 'Latkan 20g (Premium)', qtyOuters: 1 },
-      { productName: 'MIX 20g OUTER', qtyOuters: 1 },
+      { productName: 'Mixed 20gm Latkan', qtyOuters: 1 },
     ]);
     expect(l3Combo.latkan20gOuters).toBe(3);
     expect(l3Combo.totalFreeLatkanPcs).toBe(12);
 
     const l6 = calculateSankrantiOffer('retailer', '2026-12-24', [
-      { productName: 'MIX 20g OUTER', qtyOuters: 6 },
+      { productName: 'Mixed 20gm Latkan', qtyOuters: 6 },
     ]);
     expect(l6.totalFreeLatkanPcs).toBe(18);
 

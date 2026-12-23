@@ -54,7 +54,7 @@ assert_same(false, is_role_allowed(['role' => 'production'], ['superadmin', 'mar
 
 // 7. Single-piece SKU sample eligibility
 assert_same(true, is_single_piece_sample_product(['product_name' => 'Zipper 115g', 'scheme_label' => '1 Outer = 24+4', 'is_active' => 1]), 'single piece zipper allowed');
-assert_same(false, is_single_piece_sample_product(['product_name' => 'MIX 20g OUTER', 'scheme_label' => 'Standard Outer', 'is_active' => 1]), 'outer pack excluded from single piece sampling');
+assert_same(false, is_single_piece_sample_product(['product_name' => 'Mixed 20gm Latkan', 'scheme_label' => 'Standard Outer', 'is_active' => 1]), 'outer pack excluded from single piece sampling');
 assert_same(false, is_single_piece_sample_product(['product_name' => 'Mixed 115 gm Zipper', 'scheme_label' => 'Standard Outer', 'is_active' => 1]), 'mixed outer excluded');
 assert_same(false, is_single_piece_sample_product(['product_name' => 'Latkan 20g (Regular)', 'scheme_label' => 'Standard', 'is_active' => 0]), 'inactive SKU excluded');
 
@@ -106,7 +106,7 @@ assert_same(18, $skZip['totalFreeLatkanPcs'], '2 outers 115g -> 18 free latkan')
 $skLat = calculate_sankranti_offer('retailer', '2026-12-24', [
     ['product_name' => 'Latkan 20g (Regular)', 'qty_outers' => 1],
     ['product_name' => 'Latkan 20g (Premium)', 'qty_outers' => 1],
-    ['product_name' => 'MIX 20g OUTER', 'qty_outers' => 1],
+    ['product_name' => 'Mixed 20gm Latkan', 'qty_outers' => 1],
 ]);
 assert_same(12, $skLat['totalFreeLatkanPcs'], '3 outers 20g -> 12 free latkan (poster 2)');
 $skExpired = calculate_sankranti_offer('retailer', '2027-01-15', [

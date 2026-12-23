@@ -99,8 +99,8 @@ if ($prodCount === 0) {
         [10, 'Dhoop Stick', 'Dhoop Stick 6-in-1 Box', 'Box', '10+1', ['Lavender', 'Lal Pari', 'Kasturi', 'Kesar Chandan', 'Denim', 'Kaccha Bela', 'Chandan', 'Satin Fantasy', 'Mogra'], '90.00', 'Standard Box', 1, 0, 20],
         [11, 'Ultra Premium', 'Flora Masala 50g', '50 Gm', '11', ['Flora Masala'], '150.00', 'Slab Based', 1, 0, 20],
         [12, 'Ultra Premium', 'Flora Masala 100g', '100 Gm', '22', ['Flora Masala'], '290.00', 'Slab Based', 1, 0, 20],
-        [13, 'Combo Packs', 'MIX 20g OUTER', '20 Gm', null, ['Mixed Assorted'], '200.00', 'Standard Outer', 1, 0, 20],
-        [14, 'Combo Packs', 'Mixed 115 gm Zipper', '115 Gm', null, ['Mixed Assorted'], '780.00', 'Standard Outer', 1, 0, 20],
+        [13, 'Combo Packs', 'Mixed 20gm Latkan', '20 Gm', null, ['Mixed Assorted'], '180.00', 'Standard Outer', 1, 0, 20],
+        [14, 'Combo Packs', 'Mixed 115 gm Zipper', '115 Gm', null, ['Mixed Assorted'], '840.00', 'Standard Outer', 1, 0, 20],
     ];
     $stmt = $pdo->prepare(
         'INSERT INTO products (id, category, product_name, weight_label, stick_count, fragrances, mrp, scheme_label, outer_paid_qty, outer_free_qty, min_stock_outers, is_active)
@@ -164,12 +164,12 @@ if ($priceCount === 0) {
         [12, 'retailer', 235, 235, 'Range 230-240'],
         [12, 'wholesaler', 208.00, null, '208.0 (11.5% off Retailer)'],
         [12, 'distributor', 198.90, null, '198.9 (15.35% off Retailer)'],
-        [13, 'retailer', 200, 200, '200/outer'],
-        [13, 'wholesaler', 177.00, 177.00, '177.0/outer (11.5% off Retailer)'],
-        [13, 'distributor', 169.30, 169.30, '169.3/outer (15.35% off Retailer)'],
-        [14, 'retailer', 780, 780, '780/outer'],
-        [14, 'wholesaler', 690.30, 690.30, '690.3/outer (11.5% off Retailer)'],
-        [14, 'distributor', 660.30, 660.30, '660.3/outer (15.35% off Retailer)'],
+        [13, 'retailer', 180, 180, '180/outer'],
+        [13, 'wholesaler', 159.30, 159.30, '159.3/outer (11.5% off Retailer)'],
+        [13, 'distributor', 152.40, 152.40, '152.4/outer (15.35% off Retailer)'],
+        [14, 'retailer', 840, 840, '840/outer'],
+        [14, 'wholesaler', 743.40, 743.40, '743.4/outer (11.5% off Retailer)'],
+        [14, 'distributor', 711.10, 711.10, '711.1/outer (15.35% off Retailer)'],
     ];
     $stmt = $pdo->prepare(
         'INSERT INTO product_prices (product_id, tier, price_with_scheme, price_without_scheme, notes)
