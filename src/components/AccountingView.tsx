@@ -28,6 +28,7 @@ import {
   DocType,
   InvoiceRecord,
   PartyLedgerRow,
+  PartyPaymentRecord,
   TaxMode,
   UserRole,
 } from '../types';
@@ -39,7 +40,8 @@ import {
 import { compressStorefrontPhoto } from '../utils/imageCompress';
 import { isValidNumericDraft, NumInput } from './NumInput';
 import { PaginationBar } from './PaginationBar';
-import { amountInWordsINR, formatINR } from '../utils/istDate';
+import { DateRangeBar } from './DateRangeBar';
+import { amountInWordsINR, DateRangePreset, formatINR, resolveDateRange } from '../utils/istDate';
 import { fetchImageAsDataUrl, printInvoiceViaIframe } from '../utils/printInvoice';
 import companyLogoUrl from '../assets/company-logo.png';
 import upiQrUrl from '../assets/upi-qr.jpg';
@@ -73,8 +75,29 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
   const [showUnbilledDeliveredOnly, setShowUnbilledDeliveredOnly] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [inspectProofUrl, setInspectProofUrl] = useState<string | null>(null);
+  const [cashDetailModal, setCashDetailModal] = useState<{
+    title: string;
+    subtitle: string;
+    rows: PartyPaymentRecord[];
+  } | null>(null);
   const [editingOrderTarget, setEditingOrderTarget] = useState<EditableOrderTarget | null>(null);
   const [approvingOrderId, setApprovingOrderId] = useState<string | null>(null);
+
+  const [rangePreset, setRangePreset] = useState<DateRangePreset>('today');
+  const [rangeMonthStr, setRangeMonthStr] = useState<string>(() => bootstrapData.dateIST.slice(0, 7));
+  const [rangeCustomFrom, setRangeCustomFrom] = useState<string>(() => bootstrapData.dateIST);
+  const [rangeCustomTo, setRangeCustomTo] = useState<string>(() => bootstrapData.dateIST);
+  const activeRange = useMemo(
+    () =>
+      resolveDateRange(
+        rangePreset,
+        bootstrapData.dateIST,
+        rangeMonthStr,
+        rangeCustomFrom,
+        rangeCustomTo
+      ),
+    [rangePreset, bootstrapData.dateIST, rangeMonthStr, rangeCustomFrom, rangeCustomTo]
+  );
 
   const [docTypeFilter, setDocTypeFilter] = useState<'ALL' | DocType>('ALL');
   const [docSearch, setDocSearch] = useState('');
@@ -187,7 +210,14 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
     setLoading(true);
     setErrorMsg(null);
     try {
-      const res = await apiRequest<AccountingOverviewPayload>('/api/accounting/overview', token);
+      const qs = new URLSearchParams({
+        dateFrom: activeRange.dateFrom,
+        dateTo: activeRange.dateTo,
+      });
+      const res = await apiRequest<AccountingOverviewPayload>(
+        `/api/accounting/overview?${qs.toString()}`,
+        token
+      );
       setOverview(res);
       setSettingsDraft(res.settings);
     } catch (err: any) {
@@ -195,7 +225,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [getToken]);
+  }, [getToken, activeRange.dateFrom, activeRange.dateTo]);
 
   useEffect(() => {
     fetchOverview();
@@ -343,35 +373,36 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
     [partyLedgers]
   );
   const todayDateStr = overview?.dateIST || bootstrapData.dateIST;
-  const [handoverDate, setHandoverDate] = useState<string>(() => bootstrapData.dateIST);
   const [verifyingCollector, setVerifyingCollector] = useState<string | null>(null);
   const [copiedHandover, setCopiedHandover] = useState(false);
 
-  const handoverCashVerified = useMemo(
+  const rangeCashVerified = useMemo(
     () =>
       payments
         .filter(
           (p) =>
-            p.paymentDate === handoverDate &&
+            p.paymentDate >= activeRange.dateFrom &&
+            p.paymentDate <= activeRange.dateTo &&
             p.entryType === 'PAYMENT' &&
             p.verificationStatus === 'Verified' &&
             p.paymentMode === 'Cash'
         )
         .reduce((s, p) => s + p.amount, 0),
-    [payments, handoverDate]
+    [payments, activeRange.dateFrom, activeRange.dateTo]
   );
-  const handoverUpiVerified = useMemo(
+  const rangeUpiVerified = useMemo(
     () =>
       payments
         .filter(
           (p) =>
-            p.paymentDate === handoverDate &&
+            p.paymentDate >= activeRange.dateFrom &&
+            p.paymentDate <= activeRange.dateTo &&
             p.entryType === 'PAYMENT' &&
             p.verificationStatus === 'Verified' &&
             p.paymentMode === 'UPI'
         )
         .reduce((s, p) => s + p.amount, 0),
-    [payments, handoverDate]
+    [payments, activeRange.dateFrom, activeRange.dateTo]
   );
   const todayCashVerified = useMemo(
     () =>
@@ -431,6 +462,18 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
     () => pendingUpiPayments.reduce((s, p) => s + p.amount, 0),
     [pendingUpiPayments]
   );
+  const filteredPayments = useMemo(
+    () =>
+      payments.filter((p) => {
+        const inDateRange =
+          p.paymentDate >= activeRange.dateFrom && p.paymentDate <= activeRange.dateTo;
+        if (inDateRange) return true;
+        if (rangePreset === 'today' && p.verificationStatus === 'Pending Verification') return true;
+        return false;
+      }),
+    [payments, activeRange.dateFrom, activeRange.dateTo, rangePreset]
+  );
+
   const collectorHandover = useMemo(() => {
     const map = new Map<
       string,
@@ -442,13 +485,11 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
         upiPending: number;
         chequeTotal: number;
         pendingCashIds: number[];
+        rows: PartyPaymentRecord[];
       }
     >();
-    for (const p of payments) {
+    for (const p of filteredPayments) {
       if (p.entryType !== 'PAYMENT' || p.verificationStatus === 'Rejected') continue;
-      const includePendingToday =
-        handoverDate === todayDateStr && p.verificationStatus === 'Pending Verification';
-      if (p.paymentDate !== handoverDate && !includePendingToday) continue;
       const name = p.collectedByName || 'Staff';
       const row = map.get(name) || {
         name,
@@ -458,7 +499,9 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
         upiPending: 0,
         chequeTotal: 0,
         pendingCashIds: [],
+        rows: [],
       };
+      row.rows.push(p);
       if (p.paymentMode === 'Cash') {
         if (p.verificationStatus === 'Verified') row.cashVerified += p.amount;
         else if (p.verificationStatus === 'Pending Verification') {
@@ -478,7 +521,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
         b.cashPending - a.cashPending ||
         b.cashVerified + b.upiVerified - (a.cashVerified + a.upiVerified)
     );
-  }, [payments, handoverDate, todayDateStr]);
+  }, [filteredPayments]);
   const pendingVerificationTotal = useMemo(
     () => pendingVerificationPayments.reduce((s, p) => s + p.amount, 0),
     [pendingVerificationPayments]
@@ -542,7 +585,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
 
   useEffect(() => {
     setPaymentPage(1);
-  }, [payments.length]);
+  }, [filteredPayments.length, activeRange.dateFrom, activeRange.dateTo]);
 
   const PAGE_SIZE = 15;
   const paginatedInvoices = useMemo(
@@ -554,8 +597,8 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
     [filteredLedgers, ledgerPage]
   );
   const paginatedPayments = useMemo(
-    () => payments.slice((paymentPage - 1) * PAGE_SIZE, paymentPage * PAGE_SIZE),
-    [payments, paymentPage]
+    () => filteredPayments.slice((paymentPage - 1) * PAGE_SIZE, paymentPage * PAGE_SIZE),
+    [filteredPayments, paymentPage]
   );
 
   const todayInvoices = useMemo(
@@ -784,9 +827,10 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
         </div>
       </section>
 
-      {/* Sub-navigation + Exports */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap gap-1.5 p-1 bg-zinc-200/70 rounded-xl w-fit">
+      {/* Sub-navigation + Date Range + Exports */}
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap gap-1.5 p-1 bg-zinc-200/70 rounded-xl w-fit">
           <button
             type="button"
             onClick={() => setSubTab('bills')}
@@ -845,6 +889,23 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
             Sync
           </button>
         </div>
+        </div>
+
+        <DateRangeBar
+          preset={rangePreset}
+          monthStr={rangeMonthStr}
+          customFrom={rangeCustomFrom}
+          customTo={rangeCustomTo}
+          maxDate={todayDateStr}
+          loading={loading}
+          label={`Showing: ${activeRange.label}`}
+          onChange={({ preset, monthStr, customFrom, customTo }) => {
+            setRangePreset(preset);
+            if (monthStr !== undefined) setRangeMonthStr(monthStr);
+            if (customFrom !== undefined) setRangeCustomFrom(customFrom);
+            if (customTo !== undefined) setRangeCustomTo(customTo);
+          }}
+        />
       </div>
 
       {errorMsg && (
@@ -1764,52 +1825,56 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="font-display text-sm font-semibold text-zinc-900">
-                    End-of-Day Cash Handover Reconciliation
+                    Cash &amp; Handover Reconciliation ({activeRange.label})
                   </h3>
                   <p className="text-[11px] text-zinc-500">
-                    Collector-wise Cash &amp; UPI tally · Verified: <strong className="text-emerald-700 font-mono-num">{formatINR(handoverCashVerified)}</strong>
+                    Tap any collector or amount below to view Cash orders &amp; UPI screenshots · Verified:{' '}
+                    <strong className="text-emerald-700 font-mono-num">{formatINR(rangeCashVerified)}</strong>
                   </p>
                 </div>
-                <div className="flex items-center gap-1.5">
-                  <input
-                    type="date"
-                    value={handoverDate}
-                    max={todayDateStr}
-                    onChange={(e) => setHandoverDate(e.target.value || todayDateStr)}
-                    className="min-h-[32px] border border-zinc-200 rounded-lg px-2 text-[11px] font-mono-num bg-white"
-                  />
-                  {collectorHandover.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        const lines = [
-                          `*EOD CASH HANDOVER (${handoverDate})*`,
-                          `Cash Verified: ${formatINR(handoverCashVerified)} | Pending: ${formatINR(pendingCashTotal)}`,
-                          `UPI Verified: ${formatINR(handoverUpiVerified)} | Pending: ${formatINR(pendingUpiTotal)}`,
-                          ...collectorHandover.map(
-                            (c) =>
-                              `• ${c.name}: Cash ₹${c.cashVerified} ok / ₹${c.cashPending} pending | UPI ₹${c.upiVerified} ok`
-                          ),
-                        ];
-                        await navigator.clipboard?.writeText(lines.join('\n')).catch(() => {});
-                        setCopiedHandover(true);
-                        setTimeout(() => setCopiedHandover(false), 2000);
-                      }}
-                      className="px-2 py-1 rounded-lg border border-zinc-200 hover:bg-zinc-50 text-[11px] font-semibold text-zinc-700 inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      {copiedHandover ? <Check className="w-3 h-3 text-emerald-700" /> : <Copy className="w-3 h-3" />}
-                      {copiedHandover ? 'Copied' : 'Copy'}
-                    </button>
-                  )}
-                </div>
+                {collectorHandover.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const lines = [
+                        `*EOD CASH HANDOVER (${activeRange.label})*`,
+                        `Cash Verified: ${formatINR(rangeCashVerified)} | Pending: ${formatINR(pendingCashTotal)}`,
+                        `UPI Verified: ${formatINR(rangeUpiVerified)} | Pending: ${formatINR(pendingUpiTotal)}`,
+                        ...collectorHandover.map(
+                          (c) =>
+                            `• ${c.name}: Cash ₹${c.cashVerified} ok / ₹${c.cashPending} pending | UPI ₹${c.upiVerified} ok`
+                        ),
+                      ];
+                      await navigator.clipboard?.writeText(lines.join('\n')).catch(() => {});
+                      setCopiedHandover(true);
+                      setTimeout(() => setCopiedHandover(false), 2000);
+                    }}
+                    className="px-2 py-1 rounded-lg border border-zinc-200 hover:bg-zinc-50 text-[11px] font-semibold text-zinc-700 inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    {copiedHandover ? <Check className="w-3 h-3 text-emerald-700" /> : <Copy className="w-3 h-3" />}
+                    {copiedHandover ? 'Copied' : 'Copy'}
+                  </button>
+                )}
               </div>
               <div className="flex items-center justify-between text-xs text-amber-800 bg-amber-50/70 rounded-lg px-3 py-2">
                 <span>All Unverified Cash Pending Handover</span>
-                <span className="font-mono-num font-bold">{formatINR(pendingCashTotal)}</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCashDetailModal({
+                      title: 'Pending Cash Handover Breakdown',
+                      subtitle: `${pendingCashPayments.length} pending cash receipt(s)`,
+                      rows: pendingCashPayments,
+                    })
+                  }
+                  className="font-mono-num font-bold underline cursor-pointer"
+                >
+                  {formatINR(pendingCashTotal)}
+                </button>
               </div>
               {collectorHandover.length === 0 ? (
                 <p className="text-xs text-zinc-500 py-2">
-                  No collections logged for {handoverDate}.
+                  No collections logged for {activeRange.label}.
                 </p>
               ) : (
                 <div className="divide-y divide-zinc-100 text-xs">
@@ -1819,7 +1884,19 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                     return (
                       <div key={c.name} className="py-2 flex flex-wrap items-center justify-between gap-2">
                         <div>
-                          <p className="font-semibold text-zinc-900">{c.name}</p>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCashDetailModal({
+                                title: `${c.name} — Cash & UPI Orders (${activeRange.label})`,
+                                subtitle: `${c.rows.length} collection entry(s) · Tap UPI receipts to inspect screenshots`,
+                                rows: c.rows,
+                              })
+                            }
+                            className="font-semibold text-zinc-900 hover:text-amber-800 underline decoration-dotted text-left cursor-pointer"
+                          >
+                            {c.name}
+                          </button>
                           <p className="text-[11px] text-zinc-600 font-mono-num">
                             Cash: <strong className="text-emerald-700">{formatINR(c.cashVerified)}</strong>
                             {c.cashPending > 0 && (
@@ -1837,9 +1914,20 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                           </p>
                         </div>
                         <div className="flex items-center gap-2">
-                          <span className="font-mono-num font-bold text-zinc-900">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCashDetailModal({
+                                title: `${c.name} — Cash & UPI Orders (${activeRange.label})`,
+                                subtitle: `${c.rows.length} collection entry(s) · Tap UPI receipts to inspect screenshots`,
+                                rows: c.rows,
+                              })
+                            }
+                            className="font-mono-num font-bold text-amber-900 hover:text-amber-700 underline cursor-pointer"
+                            title="View Cash order breakdown & UPI screenshots"
+                          >
                             {formatINR(rowTotal)}
-                          </span>
+                          </button>
                           {canVerifyPayments && c.pendingCashIds.length > 0 && (
                             <button
                               type="button"
@@ -1876,15 +1964,37 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
             <div className="bg-white border border-zinc-200 rounded-2xl p-4 space-y-2.5">
               <div className="flex items-center justify-between">
                 <h3 className="font-display text-sm font-semibold text-zinc-900">
-                  UPI Reconciliation Tally ({handoverDate})
+                  UPI Reconciliation Tally ({activeRange.label})
                 </h3>
-                <span className="font-mono-num text-xs text-emerald-700 font-bold">
-                  Verified: {formatINR(handoverUpiVerified)}
-                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCashDetailModal({
+                      title: `UPI Receipts & Bank Verification (${activeRange.label})`,
+                      subtitle: 'All UPI payments with attached screenshots in the selected range',
+                      rows: filteredPayments.filter((p) => p.paymentMode === 'UPI'),
+                    })
+                  }
+                  className="font-mono-num text-xs text-emerald-700 font-bold underline cursor-pointer"
+                >
+                  Verified: {formatINR(rangeUpiVerified)}
+                </button>
               </div>
               <div className="flex items-center justify-between text-xs text-blue-900 bg-blue-50/70 rounded-lg px-3 py-2">
                 <span>UPI Pending Bank Check ({pendingUpiPayments.length} receipts)</span>
-                <span className="font-mono-num font-bold">{formatINR(pendingUpiTotal)}</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCashDetailModal({
+                      title: 'UPI Pending Bank Check',
+                      subtitle: `${pendingUpiPayments.length} pending UPI receipt(s)`,
+                      rows: pendingUpiPayments,
+                    })
+                  }
+                  className="font-mono-num font-bold underline cursor-pointer"
+                >
+                  {formatINR(pendingUpiTotal)}
+                </button>
               </div>
               <p className="text-[11px] text-zinc-500">
                 Match UPI screenshot / UTR against your bank statement below, then tap <strong>Verify UPI</strong> to credit the party ledger live.
@@ -2193,7 +2303,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
           {/* Payment & Credit Note History */}
           <section className="bg-white border border-zinc-200 rounded-2xl p-5 space-y-3">
             <h3 className="font-display text-sm font-semibold text-zinc-900">
-              Recent Payments &amp; Credit Note Entries ({payments.length})
+              Recent Payments &amp; Credit Note Entries ({filteredPayments.length} · {activeRange.label})
             </h3>
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
@@ -2220,7 +2330,20 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                           : `Payment (${p.paymentMode})`}
                       </td>
                       <td className="py-2.5 pr-3 text-right font-mono-num font-bold text-zinc-900">
-                        {formatINR(p.amount)}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCashDetailModal({
+                              title: `${p.partyName} — Payment Details`,
+                              subtitle: `Collected by ${p.collectedByName} on ${p.paymentDate}`,
+                              rows: [p],
+                            })
+                          }
+                          className="underline decoration-dotted hover:text-amber-800 cursor-pointer"
+                          title="View order items & UPI screenshot"
+                        >
+                          {formatINR(p.amount)}
+                        </button>
                       </td>
                       <td className="py-2.5 pr-3">
                         <span
@@ -2285,7 +2408,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
             <PaginationBar
               page={paymentPage}
               pageSize={PAGE_SIZE}
-              totalItems={payments.length}
+              totalItems={filteredPayments.length}
               onPageChange={setPaymentPage}
               label="entries"
             />
@@ -3404,6 +3527,148 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
             );
           }}
         />
+      )}
+
+      {cashDetailModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
+          onClick={() => setCashDetailModal(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-2xl bg-white rounded-2xl border border-zinc-200 p-5 space-y-4 shadow-xl max-h-[90vh] overflow-y-auto"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="font-display text-base font-semibold text-zinc-900">
+                  {cashDetailModal.title}
+                </h3>
+                <p className="text-xs text-zinc-500">{cashDetailModal.subtitle}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCashDetailModal(null)}
+                className="p-1.5 rounded-lg text-zinc-500 hover:bg-zinc-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {cashDetailModal.rows.length === 0 ? (
+              <p className="text-xs text-zinc-500 py-6 text-center">
+                No matching payment receipts found in this range.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {cashDetailModal.rows.map((p) => (
+                  <div
+                    key={p.id}
+                    className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-3.5 space-y-2 text-xs"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <p className="font-semibold text-zinc-900">
+                          {p.partyName}{' '}
+                          <span className="font-normal text-zinc-500">({p.partyZone})</span>
+                        </p>
+                        <p className="text-[11px] text-zinc-500 font-mono-num">
+                          Receipt Date: {p.paymentDate} · Collector: {p.collectedByName}
+                          {p.orderDate ? ` · Order Date: ${p.orderDate}` : ''}
+                        </p>
+                      </div>
+                      <div className="text-right">
+                        <p className="font-mono-num text-sm font-bold text-zinc-900">
+                          {formatINR(p.amount)}{' '}
+                          <span className="text-[11px] font-semibold text-zinc-600">
+                            ({p.paymentMode})
+                          </span>
+                        </p>
+                        <span
+                          className={`inline-block mt-0.5 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                            p.verificationStatus === 'Verified'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : p.verificationStatus === 'Pending Verification'
+                              ? 'bg-amber-100 text-amber-900'
+                              : 'bg-red-100 text-red-700'
+                          }`}
+                        >
+                          {p.verificationStatus}
+                        </span>
+                      </div>
+                    </div>
+
+                    {p.orderItemsSummary && (
+                      <div className="rounded-lg bg-white border border-zinc-200 px-3 py-2 text-[11px] text-zinc-700 space-y-0.5">
+                        <p className="font-semibold text-zinc-900">
+                          Order Items{p.orderTotalAmount != null ? ` (Order Total: ${formatINR(p.orderTotalAmount)})` : ''}:
+                        </p>
+                        <p>{p.orderItemsSummary}</p>
+                      </div>
+                    )}
+
+                    {(p.referenceNo || p.notes) && (
+                      <p className="text-[11px] text-zinc-600">
+                        <strong>Ref / Notes:</strong> {[p.referenceNo, p.notes].filter(Boolean).join(' · ')}
+                      </p>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      {p.proofUrl ? (
+                        <button
+                          type="button"
+                          onClick={() => setInspectProofUrl(p.proofUrl || null)}
+                          className="inline-flex items-center gap-2 rounded-lg border border-blue-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-blue-800 hover:bg-blue-50 cursor-pointer"
+                        >
+                          <img
+                            src={p.proofUrl}
+                            alt="UPI Screenshot"
+                            className="h-8 w-8 rounded object-cover border border-zinc-200"
+                          />
+                          View Full UPI Screenshot
+                        </button>
+                      ) : (
+                        <span className="text-[11px] text-zinc-400">
+                          {p.paymentMode === 'UPI' ? 'No screenshot attached' : 'Cash / Bank entry'}
+                        </span>
+                      )}
+
+                      {canVerifyPayments && p.verificationStatus === 'Pending Verification' && (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await callAccounting(`/api/accounting/payments/${p.id}/verify`, 'PATCH', {
+                                action: 'verify',
+                              });
+                              setCashDetailModal(null);
+                              setNotice(`Verified ${p.paymentMode} receipt of ${formatINR(p.amount)} from ${p.partyName}.`);
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-semibold cursor-pointer"
+                          >
+                            Verify {p.paymentMode}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await callAccounting(`/api/accounting/payments/${p.id}/verify`, 'PATCH', {
+                                action: 'reject',
+                              });
+                              setCashDetailModal(null);
+                              setNotice(`Rejected pending collection from ${p.partyName}.`);
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg border border-red-200 bg-white text-red-700 text-[11px] font-semibold cursor-pointer"
+                          >
+                            Reject
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
       )}
 
       {inspectProofUrl && (

@@ -20,6 +20,7 @@ import {
   BootstrapPayload,
   LeadStage,
   OrderRecord,
+  RangeReportPayload,
   RepLocationPing,
   UserRole,
 } from './types';
@@ -776,6 +777,15 @@ export default function App() {
                   onEditOrder={(orderId, payload) =>
                     authedCall(`/api/orders/${orderId}`, 'PATCH', payload)
                   }
+                  onFetchRangeReport={async (dateFrom, dateTo) => {
+                    const token = getToken();
+                    if (!token) throw new Error('Please sign in again.');
+                    const qs = new URLSearchParams({ dateFrom, dateTo });
+                    return apiRequest<RangeReportPayload>(
+                      `/api/reports/range?${qs.toString()}`,
+                      token
+                    );
+                  }}
                   onRefresh={() => fetchCRMData(dateIST)}
                   refreshing={loading}
                 />

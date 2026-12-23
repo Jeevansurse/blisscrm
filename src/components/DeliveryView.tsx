@@ -30,9 +30,10 @@ import {
 } from '../utils/crmLogic';
 import { acquireAccurateGps } from '../utils/gps';
 import { compressStorefrontPhoto } from '../utils/imageCompress';
-import { formatINR, formatTimeIST } from '../utils/istDate';
+import { DateRangePreset, formatINR, formatTimeIST, resolveDateRange } from '../utils/istDate';
 import upiQrUrl from '../assets/upi-qr.jpg';
 import { isValidNumericDraft } from './NumInput';
+import { DateRangeBar } from './DateRangeBar';
 import { PaginationBar } from './PaginationBar';
 import { EditableOrderTarget, OrderRateApprovalModal } from './OrderRateApprovalModal';
 
@@ -65,7 +66,6 @@ interface DeliveryViewProps {
 }
 
 type SortMode = 'shop' | 'address' | 'recent' | 'date_desc';
-type PeriodMode = 'today' | 'last_week' | 'last_month' | 'custom';
 
 function shiftISTDate(dateIST: string, deltaDays: number): string {
   const parts = dateIST.split('-').map(Number);
@@ -88,8 +88,10 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
   const [zoneFilter, setZoneFilter] = useState('All');
   const [statusFilter, setStatusFilter] = useState('All');
   const [repFilter, setRepFilter] = useState('All');
-  const [periodMode, setPeriodMode] = useState<PeriodMode>('today');
-  const [selectedDate, setSelectedDate] = useState<string>(() => data.dateIST);
+  const [rangePreset, setRangePreset] = useState<DateRangePreset>('today');
+  const [rangeMonthStr, setRangeMonthStr] = useState<string>(() => data.dateIST.slice(0, 7));
+  const [rangeCustomFrom, setRangeCustomFrom] = useState<string>(() => data.dateIST);
+  const [rangeCustomTo, setRangeCustomTo] = useState<string>(() => data.dateIST);
   const [dateOrders, setDateOrders] = useState<OrderRecord[] | null>(null);
   const [loadingDate, setLoadingDate] = useState(false);
   const [sortBy, setSortBy] = useState<SortMode>('shop');
@@ -121,26 +123,34 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
   const [orderPage, setOrderPage] = useState(1);
 
   useEffect(() => {
-    setPeriodMode('today');
-    setSelectedDate(data.dateIST);
+    setRangePreset('today');
+    setRangeMonthStr(data.dateIST.slice(0, 7));
+    setRangeCustomFrom(data.dateIST);
+    setRangeCustomTo(data.dateIST);
     setDateOrders(null);
   }, [data.dateIST]);
 
-  const activeRangeLabel = useMemo(() => {
-    if (periodMode === 'last_week') {
-      return `${shiftISTDate(data.dateIST, -6)} to ${data.dateIST} (Last 7 Days)`;
-    }
-    if (periodMode === 'last_month') {
-      return `${shiftISTDate(data.dateIST, -29)} to ${data.dateIST} (Last 30 Days)`;
-    }
-    return selectedDate;
-  }, [periodMode, selectedDate, data.dateIST]);
+  const activeRange = useMemo(
+    () =>
+      resolveDateRange(rangePreset, data.dateIST, rangeMonthStr, rangeCustomFrom, rangeCustomTo),
+    [rangePreset, data.dateIST, rangeMonthStr, rangeCustomFrom, rangeCustomTo]
+  );
+  const selectedDate =
+    activeRange.dateFrom === activeRange.dateTo
+      ? activeRange.dateTo
+      : `${activeRange.dateFrom}_to_${activeRange.dateTo}`;
+  const activeRangeLabel = activeRange.label;
 
-  const loadPeriod = async (mode: PeriodMode, customDate?: string) => {
-    setPeriodMode(mode);
-    const targetDate = customDate || data.dateIST;
-    setSelectedDate(targetDate);
-    if (mode === 'today' || (mode === 'custom' && targetDate === data.dateIST)) {
+  const fetchActiveRange = async (
+    nextPreset: DateRangePreset,
+    nextMonth = rangeMonthStr,
+    nextFrom = rangeCustomFrom,
+    nextTo = rangeCustomTo
+  ) => {
+    const resolved = resolveDateRange(nextPreset, data.dateIST, nextMonth, nextFrom, nextTo);
+    const isPureToday =
+      resolved.dateFrom === data.dateIST && resolved.dateTo === data.dateIST;
+    if (isPureToday) {
       setDateOrders(null);
       return;
     }
@@ -149,25 +159,23 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
     setErrorMsg(null);
     try {
       const query: DeliveryFetchQuery =
-        mode === 'last_week'
-          ? { dateFrom: shiftISTDate(data.dateIST, -6), dateTo: data.dateIST }
-          : mode === 'last_month'
-          ? { dateFrom: shiftISTDate(data.dateIST, -29), dateTo: data.dateIST }
-          : targetDate;
+        resolved.dateFrom === resolved.dateTo
+          ? resolved.dateFrom
+          : { dateFrom: resolved.dateFrom, dateTo: resolved.dateTo };
       const list = await onFetchOrdersByDate(query);
       setDateOrders(list);
     } catch (err: any) {
-      setErrorMsg(err?.message || `Could not load orders for ${targetDate}.`);
+      setErrorMsg(err?.message || `Could not load orders for ${resolved.label}.`);
     } finally {
       setLoadingDate(false);
     }
   };
 
   const reloadCurrentPeriod = async () => {
-    if (periodMode === 'today' || (periodMode === 'custom' && selectedDate === data.dateIST)) {
+    if (activeRange.dateFrom === data.dateIST && activeRange.dateTo === data.dateIST) {
       return;
     }
-    await loadPeriod(periodMode, selectedDate);
+    await fetchActiveRange(rangePreset, rangeMonthStr, rangeCustomFrom, rangeCustomTo);
   };
 
   const isReadOnlyMonitor =
@@ -207,30 +215,31 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
     canReviewRates;
 
   const baseOrders = useMemo(() => {
-    if (periodMode === 'last_week' || periodMode === 'last_month') {
+    if (activeRange.dateFrom !== activeRange.dateTo) {
       return dateOrders ?? [];
     }
-    if (selectedDate !== data.dateIST && dateOrders !== null) {
+    const target = activeRange.dateTo;
+    if (target !== data.dateIST && dateOrders !== null) {
       return dateOrders.filter(
         (o) =>
-          o.orderDate === selectedDate ||
-          (o.dispatchStatus === 'Rescheduled' && o.rescheduledDate === selectedDate)
+          o.orderDate === target ||
+          (o.dispatchStatus === 'Rescheduled' && o.rescheduledDate === target)
       );
     }
     if (data.deliveryOrders && data.deliveryOrders.length > 0) {
       return data.deliveryOrders.filter(
         (o) =>
-          o.orderDate === selectedDate ||
-          (o.dispatchStatus === 'Rescheduled' && o.rescheduledDate === selectedDate)
+          o.orderDate === target ||
+          (o.dispatchStatus === 'Rescheduled' && o.rescheduledDate === target)
       );
     }
     return data.orders.filter(
       (o) =>
         o.visitOutcome === 'Order Booked' &&
-        (o.orderDate === selectedDate ||
-          (o.dispatchStatus === 'Rescheduled' && o.rescheduledDate === selectedDate))
+        (o.orderDate === target ||
+          (o.dispatchStatus === 'Rescheduled' && o.rescheduledDate === target))
     );
-  }, [periodMode, selectedDate, data.dateIST, data.deliveryOrders, data.orders, dateOrders]);
+  }, [activeRange.dateFrom, activeRange.dateTo, data.dateIST, data.deliveryOrders, data.orders, dateOrders]);
 
   const zones = useMemo(() => {
     const s = new Set<string>(['All']);
@@ -377,7 +386,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
 
   useEffect(() => {
     setOrderPage(1);
-  }, [zoneFilter, statusFilter, repFilter, searchQuery, sortBy, selectedDate, periodMode]);
+  }, [zoneFilter, statusFilter, repFilter, searchQuery, sortBy, activeRange.dateFrom, activeRange.dateTo]);
 
   const DELIVERY_PAGE_SIZE = 15;
   const paginatedOrders = useMemo(
@@ -946,7 +955,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
 
       const { default: writeXlsxFile } = await import('write-excel-file/browser');
       const suffix = mode === 'address' ? 'address-wise' : 'shop-wise';
-      const fileLabel = periodMode === 'last_week' ? 'last-7-days' : periodMode === 'last_month' ? 'last-30-days' : selectedDate;
+      const fileLabel = selectedDate;
       await writeXlsxFile(sheets).toFile(`bliss-delivery-orders-${fileLabel}-${suffix}.xlsx`);
       setNotice(`Downloaded ${suffix} Excel sheet for ${activeRangeLabel} (${sortedForExport.length} orders, ${totalOrderOutersAll} outers).`);
     } catch (err: any) {
@@ -1055,7 +1064,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
         </div>
       )}
 
-      {periodMode === 'today' && (data.deliveryBacklogCount || 0) > 0 && (
+      {rangePreset === 'today' && (data.deliveryBacklogCount || 0) > 0 && (
         <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-2 text-amber-950">
             <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
@@ -1065,7 +1074,10 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
           </div>
           <button
             type="button"
-            onClick={() => loadPeriod('last_week')}
+            onClick={() => {
+              setRangePreset('7_days');
+              fetchActiveRange('7_days');
+            }}
             className="px-3 py-1 rounded-lg bg-amber-800 hover:bg-amber-900 text-white font-semibold text-[11px] cursor-pointer"
           >
             View Last 7 Days
@@ -1300,35 +1312,23 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
           </div>
 
           <div className="lg:col-span-4 flex flex-wrap items-center gap-1.5">
-            {(
-              [
-                ['today', 'Today'],
-                ['last_week', 'Last 7 Days'],
-                ['last_month', 'Last Month (30d)'],
-              ] as const
-            ).map(([mKey, mLabel]) => (
-              <button
-                key={mKey}
-                type="button"
-                onClick={() => loadPeriod(mKey)}
-                className={`min-h-[38px] px-2.5 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer whitespace-nowrap ${
-                  periodMode === mKey
-                    ? 'bg-amber-800 text-white border-amber-800'
-                    : 'bg-zinc-50 text-zinc-700 border-zinc-200 hover:bg-zinc-100'
-                }`}
-              >
-                {mLabel}
-              </button>
-            ))}
-            <input
-              type="date"
-              value={selectedDate}
-              onChange={(e) => {
-                const v = e.target.value || data.dateIST;
-                loadPeriod(v === data.dateIST ? 'today' : 'custom', v);
+            <DateRangeBar
+              preset={rangePreset}
+              monthStr={rangeMonthStr}
+              customFrom={rangeCustomFrom}
+              customTo={rangeCustomTo}
+              maxDate={data.dateIST}
+              loading={loadingDate}
+              onChange={({ preset, monthStr, customFrom, customTo }) => {
+                const nm = monthStr ?? rangeMonthStr;
+                const nf = customFrom ?? rangeCustomFrom;
+                const nt = customTo ?? rangeCustomTo;
+                setRangePreset(preset);
+                if (monthStr !== undefined) setRangeMonthStr(monthStr);
+                if (customFrom !== undefined) setRangeCustomFrom(customFrom);
+                if (customTo !== undefined) setRangeCustomTo(customTo);
+                fetchActiveRange(preset, nm, nf, nt);
               }}
-              aria-label="Select order date"
-              className="min-h-[38px] border border-zinc-200 rounded-xl px-2.5 text-xs bg-white font-mono-num"
             />
           </div>
 

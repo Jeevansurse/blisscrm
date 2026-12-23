@@ -7,7 +7,77 @@ import {
   ShopSample,
   UserProfile,
 } from '../types';
-import { calculateSankrantiOffer } from '../utils/crmLogic';
+import { calculateSankrantiOffer, haversineMeters } from '../utils/crmLogic';
+
+export type DateRangePreset = 'today' | '3_days' | '7_days' | 'month' | 'custom';
+
+export function shiftISTDate(dateIST: string, deltaDays: number): string {
+  const parts = dateIST.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) return dateIST;
+  const d = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + deltaDays));
+  return d.toISOString().slice(0, 10);
+}
+
+export function resolveDateRange(
+  preset: DateRangePreset,
+  todayIST: string,
+  monthStr?: string,
+  customFrom?: string,
+  customTo?: string
+): { dateFrom: string; dateTo: string; label: string } {
+  if (preset === '3_days') {
+    const from = shiftISTDate(todayIST, -2);
+    return { dateFrom: from, dateTo: todayIST, label: `${from} to ${todayIST} (3 Days)` };
+  }
+  if (preset === '7_days') {
+    const from = shiftISTDate(todayIST, -6);
+    return { dateFrom: from, dateTo: todayIST, label: `${from} to ${todayIST} (7 Days)` };
+  }
+  if (preset === 'month') {
+    const ym = monthStr && /^\d{4}-\d{2}$/.test(monthStr) ? monthStr : todayIST.slice(0, 7);
+    const [y, m] = ym.split('-').map(Number);
+    const from = `${ym}-01`;
+    const lastDay = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+    const to = lastDay > todayIST ? todayIST : lastDay;
+    return { dateFrom: from, dateTo: to < from ? from : to, label: `${ym} (${from} to ${to < from ? from : to})` };
+  }
+  if (preset === 'custom') {
+    const f = customFrom && /^\d{4}-\d{2}-\d{2}$/.test(customFrom) ? customFrom : todayIST;
+    const t = customTo && /^\d{4}-\d{2}-\d{2}$/.test(customTo) ? customTo : f;
+    const from = f <= t ? f : t;
+    const to = t >= f ? t : f;
+    return { dateFrom: from, dateTo: to, label: from === to ? from : `${from} to ${to}` };
+  }
+  return { dateFrom: todayIST, dateTo: todayIST, label: `Today (${todayIST})` };
+}
+
+export function computeRepDailyKm(
+  points: Array<{ lat: number; lng: number; source?: string; ts?: number }>
+): number {
+  const ordered = [...points].sort((a, b) => (a.ts || 0) - (b.ts || 0));
+  let totalKm = 0;
+  let prevLat: number | null = null;
+  let prevLng: number | null = null;
+  for (const pt of ordered) {
+    if (
+      !Number.isFinite(pt.lat) ||
+      !Number.isFinite(pt.lng) ||
+      (Math.abs(pt.lat) < 0.0001 && Math.abs(pt.lng) < 0.0001)
+    ) {
+      continue;
+    }
+    if (prevLat !== null && prevLng !== null) {
+      const distKm = haversineMeters(prevLat, prevLng, pt.lat, pt.lng) / 1000;
+      const src = pt.source || 'heartbeat';
+      if (src === 'heartbeat' && distKm < 0.03) continue;
+      if (src === 'heartbeat' && distKm > 40) continue;
+      if (distKm < 80) totalKm += distKm;
+    }
+    prevLat = pt.lat;
+    prevLng = pt.lng;
+  }
+  return Math.round(totalKm * 10) / 10;
+}
 
 export function getTodayIST(): string {
   return new Date().toLocaleDateString('en-CA', {
@@ -82,6 +152,7 @@ export function buildEODWhatsAppReport(params: {
   accounts?: Account[];
   users?: UserProfile[];
   dailyBeats?: DailyBeat[];
+  repLocations?: RepLocationPing[];
 }): string {
   const tv = params.targetVisits || 45;
   const tc = params.targetConversions || 25;
@@ -171,13 +242,65 @@ export function buildEODWhatsAppReport(params: {
     })
     .join(' · ');
 
+  const repKmParts: string[] = [];
+  let totalRouteKm = 0;
+  for (const [name, s] of repBreakdown.entries()) {
+    const uid = s.repId || userIdByName.get(name);
+    if (!uid) continue;
+    const pts: Array<{ lat: number; lng: number; source: string; ts: number }> = [];
+    const beat = (params.dailyBeats || []).find(
+      (b) => b.salesRepId === uid && (!b.beatDate || b.beatDate === params.dateIST)
+    );
+    if (beat?.reportingLat != null && beat?.reportingLng != null) {
+      pts.push({
+        lat: beat.reportingLat,
+        lng: beat.reportingLng,
+        source: 'checkin',
+        ts: beat.reportingCheckinAt ? new Date(beat.reportingCheckinAt).getTime() : 0,
+      });
+    }
+    for (const p of params.repLocations || []) {
+      if (p.userId === uid && (!p.pingDate || p.pingDate === params.dateIST)) {
+        pts.push({
+          lat: p.lat,
+          lng: p.lng,
+          source: p.source,
+          ts: p.createdAt ? new Date(p.createdAt).getTime() : 0,
+        });
+      }
+    }
+    for (const o of params.orders) {
+      if (
+        (o.salesRepId === uid || o.repName === name) &&
+        o.checkinLat != null &&
+        o.checkinLng != null
+      ) {
+        pts.push({
+          lat: o.checkinLat,
+          lng: o.checkinLng,
+          source: 'order',
+          ts: o.createdAt ? new Date(o.createdAt).getTime() : 0,
+        });
+      }
+    }
+    const km = computeRepDailyKm(pts);
+    totalRouteKm = Math.round((totalRouteKm + km) * 10) / 10;
+    if (km > 0) {
+      repKmParts.push(`${name.split(' ')[0]} ${km.toFixed(1)} km`);
+    }
+  }
+  const kmLine =
+    repKmParts.length > 0
+      ? `\n• *Daily KM Covered:* ${totalRouteKm.toFixed(1)} km total (${repKmParts.join(' · ')})`
+      : '';
+
   return `*BLISS PREMIUM AGARBATTI (AI ENTERPRISES) – 7:00 PM EOD REPORT (${params.dateIST})*
 • *Total Visits:* ${params.totalVisits} / ${tv} Target
 • *Orders Booked:* ${params.totalConversions} / ${tc} Target
 • *New Shops Added:* ${params.newShopsToday} / ${tn} Target
 • *Repeat Orders:* ${params.repeatPct}% (Target >60%)
 • *Daily Booking Target:* ₹${teamTargetRev.toLocaleString('en-IN')} | *Achieved:* ₹${params.totalRevenue.toLocaleString('en-IN')} (${teamAchPct}%)
-• *Team / Rep Achievement %:* ${teamAchPct}% overall${repPctSummary ? ` (${repPctSummary})` : ''}
+• *Team / Rep Achievement %:* ${teamAchPct}% overall${repPctSummary ? ` (${repPctSummary})` : ''}${kmLine}
 • *Active B2B Leads:* ${params.activeLeads}
 • *Low-Stock SKUs Flagged:* ${params.lowStockCount}${repLines ? `\n\n*Rep-Wise Summary:*\n${repLines}` : ''}
 
@@ -201,6 +324,7 @@ export interface RepDailyReportSummary {
   openingTime: string;
   closingTime: string;
   positiveWorking: string;
+  distanceKm: number;
   formattedText: string;
 }
 
@@ -342,6 +466,37 @@ export function buildRepDailyReports(params: {
       positiveWorking = `${hrs}hrs ${pad2(mins)}min`;
     }
 
+    const kmPts: Array<{ lat: number; lng: number; source: string; ts: number }> = [];
+    if (beat?.reportingLat != null && beat?.reportingLng != null) {
+      kmPts.push({
+        lat: beat.reportingLat,
+        lng: beat.reportingLng,
+        source: 'checkin',
+        ts: beat.reportingCheckinAt ? new Date(beat.reportingCheckinAt).getTime() : 0,
+      });
+    }
+    for (const p of params.repLocations || []) {
+      if (p.userId === repId && (!p.pingDate || p.pingDate === params.dateIST)) {
+        kmPts.push({
+          lat: p.lat,
+          lng: p.lng,
+          source: p.source,
+          ts: p.createdAt ? new Date(p.createdAt).getTime() : 0,
+        });
+      }
+    }
+    for (const o of repOrders) {
+      if (o.checkinLat != null && o.checkinLng != null) {
+        kmPts.push({
+          lat: o.checkinLat,
+          lng: o.checkinLng,
+          source: 'order',
+          ts: o.createdAt ? new Date(o.createdAt).getTime() : 0,
+        });
+      }
+    }
+    const distanceKm = computeRepDailyKm(kmPts);
+
     const formattedText = [
       `Date-${dateDDMMYYYY}`,
       `Marketing ${repName}`,
@@ -359,6 +514,7 @@ export function buildRepDailyReports(params: {
       `Opening time = ${openingTime}`,
       `Closing time = ${closingTime}`,
       `Positive working = ${positiveWorking}`,
+      `Daily KM Covered = ${distanceKm.toFixed(1)} km`,
     ].join('\n');
 
     results.push({
@@ -378,6 +534,7 @@ export function buildRepDailyReports(params: {
       openingTime,
       closingTime,
       positiveWorking,
+      distanceKm,
       formattedText,
     });
   }

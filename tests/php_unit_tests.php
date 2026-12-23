@@ -118,4 +118,12 @@ $skWholesaler = calculate_sankranti_offer('wholesaler', '2026-12-24', [
 ]);
 assert_same(0, $skWholesaler['totalFreeLatkanPcs'], 'wholesaler excluded from retailer sankranti offer');
 
+// 12. Route KM calculation with jitter filter
+$km = compute_route_km([
+    ['lat' => 19.876, 'lng' => 75.343, 'source' => 'checkin'],
+    ['lat' => 19.87605, 'lng' => 75.34305, 'source' => 'heartbeat'],
+    ['lat' => 19.900, 'lng' => 75.343, 'source' => 'order'],
+]);
+assert_same(true, $km > 2.0 && $km < 3.0, 'route km filters <30m jitter and sums real distance');
+
 echo "PHP_UNIT_TESTS_PASSED\n";

@@ -417,6 +417,9 @@ export interface PartyPaymentRecord {
   partyZone: string;
   invoiceId: string | null;
   orderId: string | null;
+  orderDate?: string | null;
+  orderTotalAmount?: number | null;
+  orderItemsSummary?: string | null;
   entryType: 'PAYMENT' | 'CREDIT_NOTE' | 'OPENING_DUE';
   paymentMode: 'Cash' | 'UPI' | 'NEFT/IMPS' | 'Cheque' | 'Credit Note' | 'Adjustment';
   amount: number;
@@ -480,9 +483,98 @@ export interface BillableOrderSummary {
 
 export interface AccountingOverviewPayload {
   dateIST: string;
+  dateFrom?: string | null;
+  dateTo?: string | null;
   settings: BillingSettings;
   invoices: InvoiceRecord[];
   payments: PartyPaymentRecord[];
   partyLedgers: PartyLedgerRow[];
   billableOrders: BillableOrderSummary[];
+}
+
+export interface RangeDailyAttendanceRow {
+  date: string;
+  repId: string;
+  repName: string;
+  zoneName: string;
+  isPresent: boolean;
+  firstLoginAt: string | null;
+  reportingCheckinAt: string | null;
+  firstOutletCheckinAt: string | null;
+  firstOutletPhotoUrl: string | null;
+  closingAt: string | null;
+  workingMinutes: number;
+  clicksAfterFirstPhoto: number;
+  visits: number;
+  bookedOrders: number;
+  newCounterOrders: number;
+  oldCounterOrders: number;
+  newShopsAdded: number;
+  retailersAdded: number;
+  wholesalersAdded: number;
+  samplesCount: number;
+  samplePieces: number;
+  distanceKm: number;
+  targetRevenue: number;
+  achievedRevenue: number;
+}
+
+export interface RangeRepSummaryRow {
+  repId: string;
+  repName: string;
+  zone: string;
+  daysPresent: number;
+  visits: number;
+  bookedOrders: number;
+  newCounterOrders: number;
+  oldCounterOrders: number;
+  newShopsAdded: number;
+  retailersAdded: number;
+  wholesalersAdded: number;
+  samplesCount: number;
+  samplePieces: number;
+  clicksAfterFirstPhoto: number;
+  totalKm: number;
+  targetRevenue: number;
+  achievedRevenue: number;
+}
+
+export interface RangeReportPayload {
+  dateFrom: string;
+  dateTo: string;
+  totals: {
+    visits: number;
+    bookedOrders: number;
+    newShopsAdded: number;
+    revenue: number;
+    samplesCount: number;
+    samplePieces: number;
+    totalKm: number;
+  };
+  repSummary: RangeRepSummaryRow[];
+  dailyRows: RangeDailyAttendanceRow[];
+  zoneSummary: Array<{
+    zone: string;
+    visits: number;
+    orders: number;
+    newShops: number;
+    revenue: number;
+  }>;
+  orderRows: Array<{
+    orderId: string;
+    orderDate: string;
+    createdAt: string;
+    repId: string;
+    repName: string;
+    accountName: string;
+    accountType: string;
+    zone: string;
+    visitOutcome: string;
+    isRepeatOrder: boolean;
+    outers: number;
+    itemsSummary: string;
+    totalAmount: number;
+    dispatchStatus: string;
+    remarks: string | null;
+  }>;
 }

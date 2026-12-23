@@ -1080,5 +1080,418 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
         json_response(201, $sel->fetch() ?: []);
     }
 
+    // GET /api/reports/range?dateFrom=YYYY-MM-DD&dateTo=YYYY-MM-DD (Vitals range summary, Attendance & Detailed Excel data)
+    if ($method === 'GET' && $route === '/reports/range') {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin', 'owner', 'admin', 'marketing_coordinator', 'sales_manager']);
+
+        $today = today_ist();
+        $rawFrom = $_GET['dateFrom'] ?? $today;
+        $rawTo = $_GET['dateTo'] ?? $today;
+        if (
+            !is_string($rawFrom) ||
+            !is_string($rawTo) ||
+            preg_match(DATE_RE, $rawFrom) !== 1 ||
+            preg_match(DATE_RE, $rawTo) !== 1 ||
+            $rawFrom > $rawTo
+        ) {
+            json_response(400, ['error' => 'Valid dateFrom and dateTo (YYYY-MM-DD) are required.']);
+        }
+        $istTz = new DateTimeZone('Asia/Kolkata');
+        $fromObj = DateTimeImmutable::createFromFormat('Y-m-d', $rawFrom, $istTz);
+        $toObj = DateTimeImmutable::createFromFormat('Y-m-d', $rawTo, $istTz);
+        $diffDays = ($fromObj && $toObj) ? (int)$fromObj->diff($toObj)->format('%r%a') : 0;
+        if ($diffDays > 93) {
+            json_response(400, ['error' => 'Please select a date range up to 93 days (3 months) at once.']);
+        }
+
+        ensure_login_logs_table($pdo);
+
+        $reps = $pdo->query("SELECT id, full_name, phone, assigned_zone, is_active FROM users WHERE role = 'sales_rep' ORDER BY full_name ASC")->fetchAll();
+        $userMap = [];
+        foreach ($pdo->query('SELECT id, full_name FROM users')->fetchAll() as $u) {
+            $userMap[(string)$u['id']] = (string)$u['full_name'];
+        }
+
+        $accRows = $pdo->query('SELECT id, business_name, account_type, zone, created_by, created_at FROM accounts')->fetchAll();
+        $accMap = [];
+        $newAccByRepDate = [];
+        foreach ($accRows as $a) {
+            $accMap[(string)$a['id']] = $a;
+            $cDate = substr((string)$a['created_at'], 0, 10);
+            if ($cDate >= $rawFrom && $cDate <= $rawTo && !empty($a['created_by'])) {
+                $newAccByRepDate[(string)$a['created_by'] . '|' . $cDate][] = $a;
+            }
+        }
+
+        $ordStmt = $pdo->prepare(
+            'SELECT * FROM orders WHERE order_date BETWEEN :dfrom AND :dto ORDER BY order_date DESC, created_at DESC'
+        );
+        $ordStmt->execute([':dfrom' => $rawFrom, ':dto' => $rawTo]);
+        $orders = $ordStmt->fetchAll();
+
+        $ordIds = array_map(static fn($o) => (string)$o['id'], $orders);
+        $itemsByOrder = [];
+        if (count($ordIds) > 0) {
+            $ph = implode(',', array_fill(0, count($ordIds), '?'));
+            $oiStmt = $pdo->prepare(
+                "SELECT oi.order_id, oi.qty_outers, oi.fragrance, p.product_name
+                 FROM order_items oi LEFT JOIN products p ON p.id = oi.product_id
+                 WHERE oi.order_id IN ($ph) ORDER BY oi.id ASC"
+            );
+            $oiStmt->execute($ordIds);
+            foreach ($oiStmt->fetchAll() as $oi) {
+                $itemsByOrder[(string)$oi['order_id']][] = $oi;
+            }
+        }
+
+        $beatStmt = $pdo->prepare('SELECT * FROM daily_beats WHERE beat_date BETWEEN :dfrom AND :dto');
+        $beatStmt->execute([':dfrom' => $rawFrom, ':dto' => $rawTo]);
+        $beatByRepDate = [];
+        foreach ($beatStmt->fetchAll() as $b) {
+            $beatByRepDate[(string)$b['sales_rep_id'] . '|' . (string)$b['beat_date']] = $b;
+        }
+
+        $sampStmt = $pdo->prepare('SELECT * FROM shop_samples WHERE sample_date BETWEEN :dfrom AND :dto');
+        $sampStmt->execute([':dfrom' => $rawFrom, ':dto' => $rawTo]);
+        $samplesByRepDate = [];
+        foreach ($sampStmt->fetchAll() as $s) {
+            $samplesByRepDate[(string)$s['sales_rep_id'] . '|' . (string)$s['sample_date']][] = $s;
+        }
+
+        $locStmt = $pdo->prepare(
+            'SELECT user_id, ping_date, lat, lng, source, created_at FROM rep_location_logs WHERE ping_date BETWEEN :dfrom AND :dto ORDER BY created_at ASC, id ASC'
+        );
+        $locStmt->execute([':dfrom' => $rawFrom, ':dto' => $rawTo]);
+        $locsByRepDate = [];
+        foreach ($locStmt->fetchAll() as $loc) {
+            $locsByRepDate[(string)$loc['user_id'] . '|' . (string)$loc['ping_date']][] = $loc;
+        }
+
+        $loginByRepDate = [];
+        $loginStmt = $pdo->prepare('SELECT user_id, login_date, first_login_at, last_login_at FROM auth_login_logs WHERE login_date BETWEEN :dfrom AND :dto');
+        $loginStmt->execute([':dfrom' => $rawFrom, ':dto' => $rawTo]);
+        foreach ($loginStmt->fetchAll() as $lg) {
+            $loginByRepDate[(string)$lg['user_id'] . '|' . (string)$lg['login_date']] = [
+                'firstLoginAt' => iso_ist((string)$lg['first_login_at']),
+                'lastLoginAt' => iso_ist((string)$lg['last_login_at']),
+            ];
+        }
+
+        $ordersByRepDate = [];
+        $orderRows = [];
+        $zoneTotals = [];
+        $totalVisits = 0;
+        $totalOrders = 0;
+        $totalRevenue = 0.0;
+
+        foreach ($orders as $o) {
+            $oid = (string)$o['id'];
+            $rid = (string)$o['sales_rep_id'];
+            $odate = (string)$o['order_date'];
+            $ordersByRepDate[$rid . '|' . $odate][] = $o;
+
+            $acc = $accMap[(string)$o['account_id']] ?? null;
+            $zone = $acc ? (string)$acc['zone'] : 'Unknown';
+            $isBooked = $o['visit_outcome'] === 'Order Booked' && $o['dispatch_status'] !== 'Cancelled';
+            $amt = (float)$o['total_amount'];
+
+            $totalVisits++;
+            if (!isset($zoneTotals[$zone])) {
+                $zoneTotals[$zone] = ['zone' => $zone, 'visits' => 0, 'orders' => 0, 'newShops' => 0, 'revenue' => 0.0];
+            }
+            $zoneTotals[$zone]['visits']++;
+            if ($isBooked) {
+                $totalOrders++;
+                $totalRevenue += $amt;
+                $zoneTotals[$zone]['orders']++;
+                $zoneTotals[$zone]['revenue'] += $amt;
+            }
+
+            $its = $itemsByOrder[$oid] ?? [];
+            $outers = 0;
+            $itemParts = [];
+            foreach ($its as $it) {
+                $outers += (int)$it['qty_outers'];
+                $itemParts[] = ($it['product_name'] ?: 'SKU') . " ({$it['fragrance']}) x{$it['qty_outers']}";
+            }
+
+            $orderRows[] = [
+                'orderId' => $oid,
+                'orderDate' => $odate,
+                'createdAt' => iso_ist((string)$o['created_at']) ?? '',
+                'repId' => $rid,
+                'repName' => $userMap[$rid] ?? 'Field Rep',
+                'accountName' => $acc ? (string)$acc['business_name'] : 'Outlet',
+                'accountType' => $acc ? (string)$acc['account_type'] : 'retailer',
+                'zone' => $zone,
+                'visitOutcome' => (string)$o['visit_outcome'],
+                'isRepeatOrder' => (bool)$o['is_repeat_order'],
+                'outers' => $outers,
+                'itemsSummary' => implode('; ', $itemParts),
+                'totalAmount' => round($amt, 2),
+                'dispatchStatus' => (string)$o['dispatch_status'],
+                'remarks' => $o['remarks'] !== null ? (string)$o['remarks'] : null,
+            ];
+        }
+
+        foreach ($accRows as $a) {
+            $cDate = substr((string)$a['created_at'], 0, 10);
+            if ($cDate >= $rawFrom && $cDate <= $rawTo) {
+                $z = (string)$a['zone'];
+                if (!isset($zoneTotals[$z])) {
+                    $zoneTotals[$z] = ['zone' => $z, 'visits' => 0, 'orders' => 0, 'newShops' => 0, 'revenue' => 0.0];
+                }
+                $zoneTotals[$z]['newShops']++;
+            }
+        }
+
+        $activeDates = [];
+        $allKeys = array_unique(array_merge(
+            array_keys($ordersByRepDate),
+            array_keys($newAccByRepDate),
+            array_keys($beatByRepDate),
+            array_keys($samplesByRepDate),
+            array_keys($locsByRepDate),
+            array_keys($loginByRepDate)
+        ));
+
+        $repAgg = [];
+        foreach ($reps as $r) {
+            $rid = (string)$r['id'];
+            if (!(bool)$r['is_active']) {
+                continue;
+            }
+            $repAgg[$rid] = [
+                'repId' => $rid,
+                'repName' => (string)$r['full_name'],
+                'zone' => $r['assigned_zone'] !== null ? (string)$r['assigned_zone'] : '',
+                'daysPresent' => 0,
+                'visits' => 0,
+                'bookedOrders' => 0,
+                'newCounterOrders' => 0,
+                'oldCounterOrders' => 0,
+                'newShopsAdded' => 0,
+                'retailersAdded' => 0,
+                'wholesalersAdded' => 0,
+                'samplesCount' => 0,
+                'samplePieces' => 0,
+                'clicksAfterFirstPhoto' => 0,
+                'totalKm' => 0.0,
+                'targetRevenue' => 0.0,
+                'achievedRevenue' => 0.0,
+            ];
+        }
+
+        $dailyRows = [];
+        foreach ($allKeys as $key) {
+            [$rid, $d] = explode('|', $key, 2);
+            if (!isset($repAgg[$rid]) && isset($userMap[$rid])) {
+                // Only track sales reps (or staff with rep activity)
+                $hasRepRows = isset($ordersByRepDate[$key]) || isset($beatByRepDate[$key]);
+                if (!$hasRepRows) {
+                    continue;
+                }
+                $repAgg[$rid] = [
+                    'repId' => $rid,
+                    'repName' => $userMap[$rid],
+                    'zone' => '',
+                    'daysPresent' => 0,
+                    'visits' => 0,
+                    'bookedOrders' => 0,
+                    'newCounterOrders' => 0,
+                    'oldCounterOrders' => 0,
+                    'newShopsAdded' => 0,
+                    'retailersAdded' => 0,
+                    'wholesalersAdded' => 0,
+                    'samplesCount' => 0,
+                    'samplePieces' => 0,
+                    'clicksAfterFirstPhoto' => 0,
+                    'totalKm' => 0.0,
+                    'targetRevenue' => 0.0,
+                    'achievedRevenue' => 0.0,
+                ];
+            }
+            if (!isset($repAgg[$rid])) {
+                continue;
+            }
+            $beat = $beatByRepDate[$key] ?? null;
+            $rOrders = $ordersByRepDate[$key] ?? [];
+            $rShops = $newAccByRepDate[$key] ?? [];
+            $rSamples = $samplesByRepDate[$key] ?? [];
+            $rLocs = $locsByRepDate[$key] ?? [];
+            $rLogin = $loginByRepDate[$key] ?? null;
+
+            $visits = count($rOrders);
+            $booked = 0;
+            $newC = 0;
+            $oldC = 0;
+            $rev = 0.0;
+            foreach ($rOrders as $o) {
+                if ($o['visit_outcome'] === 'Order Booked' && $o['dispatch_status'] !== 'Cancelled') {
+                    $booked++;
+                    if (!empty($o['is_repeat_order'])) {
+                        $oldC++;
+                    } else {
+                        $newC++;
+                    }
+                    $rev += (float)$o['total_amount'];
+                }
+            }
+            $newShops = count($rShops);
+            $retAdded = 0;
+            $whlAdded = 0;
+            foreach ($rShops as $sa) {
+                if ($sa['account_type'] === 'retailer') {
+                    $retAdded++;
+                } else {
+                    $whlAdded++;
+                }
+            }
+            $sampCount = count($rSamples);
+            $sampPcs = 0;
+            foreach ($rSamples as $sp) {
+                $sampPcs += (int)$sp['qty_pieces'];
+            }
+
+            $repCheckinAt = ($beat && !empty($beat['reporting_checkin_at'])) ? iso_ist((string)$beat['reporting_checkin_at']) : null;
+            $firstPhotoAt = ($beat && !empty($beat['first_outlet_checkin_at'])) ? iso_ist((string)$beat['first_outlet_checkin_at']) : null;
+            $firstLoginAt = $rLogin ? $rLogin['firstLoginAt'] : null;
+
+            // Count all outlet visits/orders, new shops, and samples done AFTER the first storefront photo click
+            $clicksAfterFirst = 0;
+            if ($firstPhotoAt !== null) {
+                $firstMs = strtotime($firstPhotoAt);
+                foreach ($rOrders as $o) {
+                    if (strtotime((string)$o['created_at']) >= $firstMs) {
+                        $clicksAfterFirst++;
+                    }
+                }
+                foreach ($rShops as $sa) {
+                    if (strtotime((string)$sa['created_at']) >= $firstMs) {
+                        $clicksAfterFirst++;
+                    }
+                }
+                foreach ($rSamples as $sp) {
+                    if (strtotime((string)$sp['created_at']) >= $firstMs) {
+                        $clicksAfterFirst++;
+                    }
+                }
+            }
+
+            // Compute route KM & Working Duration (from 1st storefront photo to last ping/order)
+            $routePts = [];
+            if ($beat && is_valid_gps_pair($beat['reporting_lat'], $beat['reporting_lng'])) {
+                $routePts[] = ['lat' => (float)$beat['reporting_lat'], 'lng' => (float)$beat['reporting_lng'], 'source' => 'checkin', 'ts' => strtotime((string)($beat['reporting_checkin_at'] ?? "$d 07:45:00"))];
+            }
+            foreach ($rLocs as $lp) {
+                $routePts[] = ['lat' => (float)$lp['lat'], 'lng' => (float)$lp['lng'], 'source' => (string)$lp['source'], 'ts' => strtotime((string)$lp['created_at'])];
+            }
+            foreach ($rOrders as $o) {
+                if (is_valid_gps_pair($o['checkin_lat'], $o['checkin_lng'])) {
+                    $routePts[] = ['lat' => (float)$o['checkin_lat'], 'lng' => (float)$o['checkin_lng'], 'source' => 'order', 'ts' => strtotime((string)$o['created_at'])];
+                }
+            }
+            usort($routePts, static fn($a, $b) => $a['ts'] <=> $b['ts']);
+            $dayKm = compute_route_km($routePts);
+
+            $closeIso = null;
+            $workMins = 0;
+            if ($firstPhotoAt !== null) {
+                $startTs = strtotime($firstPhotoAt);
+                $endTs = $startTs;
+                foreach ($routePts as $rp) {
+                    if ($rp['ts'] > $endTs) {
+                        $endTs = $rp['ts'];
+                    }
+                }
+                foreach ($rOrders as $o) {
+                    $ots = strtotime((string)$o['created_at']);
+                    if ($ots > $endTs) {
+                        $endTs = $ots;
+                    }
+                }
+                $closeIso = (new DateTimeImmutable('@' . $endTs))->setTimezone($istTz)->format('c');
+                $workMins = max(0, (int)round(($endTs - $startTs) / 60));
+            }
+
+            $isPresent = $repCheckinAt !== null || $firstPhotoAt !== null || $visits > 0 || $newShops > 0 || $sampCount > 0;
+            $targetRev = $beat ? (float)$beat['target_revenue'] : 18450.0;
+
+            if ($isPresent) {
+                $repAgg[$rid]['daysPresent']++;
+            }
+            $repAgg[$rid]['visits'] += $visits;
+            $repAgg[$rid]['bookedOrders'] += $booked;
+            $repAgg[$rid]['newCounterOrders'] += $newC;
+            $repAgg[$rid]['oldCounterOrders'] += $oldC;
+            $repAgg[$rid]['newShopsAdded'] += $newShops;
+            $repAgg[$rid]['retailersAdded'] += $retAdded;
+            $repAgg[$rid]['wholesalersAdded'] += $whlAdded;
+            $repAgg[$rid]['samplesCount'] += $sampCount;
+            $repAgg[$rid]['samplePieces'] += $sampPcs;
+            $repAgg[$rid]['clicksAfterFirstPhoto'] += $clicksAfterFirst;
+            $repAgg[$rid]['totalKm'] = round($repAgg[$rid]['totalKm'] + $dayKm, 1);
+            $repAgg[$rid]['targetRevenue'] += $targetRev;
+            $repAgg[$rid]['achievedRevenue'] = round($repAgg[$rid]['achievedRevenue'] + $rev, 2);
+
+            $dailyRows[] = [
+                'date' => $d,
+                'repId' => $rid,
+                'repName' => $repAgg[$rid]['repName'],
+                'zoneName' => $beat ? (string)$beat['zone_name'] : $repAgg[$rid]['zone'],
+                'isPresent' => $isPresent,
+                'firstLoginAt' => $firstLoginAt,
+                'reportingCheckinAt' => $repCheckinAt,
+                'firstOutletCheckinAt' => $firstPhotoAt,
+                'firstOutletPhotoUrl' => ($beat && !empty($beat['first_outlet_photo_url'])) ? (string)$beat['first_outlet_photo_url'] : null,
+                'closingAt' => $closeIso,
+                'workingMinutes' => $workMins,
+                'clicksAfterFirstPhoto' => $clicksAfterFirst,
+                'visits' => $visits,
+                'bookedOrders' => $booked,
+                'newCounterOrders' => $newC,
+                'oldCounterOrders' => $oldC,
+                'newShopsAdded' => $newShops,
+                'retailersAdded' => $retAdded,
+                'wholesalersAdded' => $whlAdded,
+                'samplesCount' => $sampCount,
+                'samplePieces' => $sampPcs,
+                'distanceKm' => $dayKm,
+                'targetRevenue' => round($targetRev, 2),
+                'achievedRevenue' => round($rev, 2),
+            ];
+        }
+
+        usort($dailyRows, static fn($a, $b) => strcmp($b['date'], $a['date']) ?: strcmp($a['repName'], $b['repName']));
+        $repSummary = array_values($repAgg);
+        usort($repSummary, static fn($a, $b) => $b['achievedRevenue'] <=> $a['achievedRevenue'] ?: $b['visits'] <=> $a['visits']);
+        $zoneSummary = array_values($zoneTotals);
+        usort($zoneSummary, static fn($a, $b) => $b['revenue'] <=> $a['revenue'] ?: $b['visits'] <=> $a['visits']);
+
+        $newShopsTotal = 0;
+        foreach ($newAccByRepDate as $list) {
+            $newShopsTotal += count($list);
+        }
+
+        json_response(200, [
+            'dateFrom' => $rawFrom,
+            'dateTo' => $rawTo,
+            'totals' => [
+                'visits' => $totalVisits,
+                'bookedOrders' => $totalOrders,
+                'newShopsAdded' => $newShopsTotal,
+                'revenue' => round($totalRevenue, 2),
+                'samplesCount' => array_sum(array_column($repSummary, 'samplesCount')),
+                'samplePieces' => array_sum(array_column($repSummary, 'samplePieces')),
+                'totalKm' => round(array_sum(array_column($repSummary, 'totalKm')), 1),
+            ],
+            'repSummary' => $repSummary,
+            'dailyRows' => $dailyRows,
+            'zoneSummary' => $zoneSummary,
+            'orderRows' => $orderRows,
+        ]);
+    }
+
     return false;
 }

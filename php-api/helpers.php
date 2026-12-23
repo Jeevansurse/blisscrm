@@ -361,3 +361,37 @@ function append_unique_remark_tag(string $remarks, string $prefix, string $tag):
     }
     return trim(($clean !== '' ? $clean . ' ' : '') . '[' . $tag . ']');
 }
+
+/**
+ * Computes route distance (km) from chronological lat/lng waypoints while filtering GPS jitter & coarse jumps.
+ * @param array<int, array{lat: float, lng: float, source?: string}> $points
+ */
+function compute_route_km(array $points): float
+{
+    $totalKm = 0.0;
+    $prevLat = null;
+    $prevLng = null;
+    foreach ($points as $pt) {
+        $lat = isset($pt['lat']) ? (float)$pt['lat'] : 0.0;
+        $lng = isset($pt['lng']) ? (float)$pt['lng'] : 0.0;
+        if (!is_valid_gps_pair($lat, $lng)) {
+            continue;
+        }
+        if ($prevLat !== null && $prevLng !== null) {
+            $distKm = haversine_meters($prevLat, $prevLng, $lat, $lng) / 1000.0;
+            $src = (string)($pt['source'] ?? 'heartbeat');
+            if ($src === 'heartbeat' && $distKm < 0.03) {
+                continue;
+            }
+            if ($src === 'heartbeat' && $distKm > 40.0) {
+                continue;
+            }
+            if ($distKm < 80.0) {
+                $totalKm += $distKm;
+            }
+        }
+        $prevLat = $lat;
+        $prevLng = $lng;
+    }
+    return round($totalKm, 1);
+}

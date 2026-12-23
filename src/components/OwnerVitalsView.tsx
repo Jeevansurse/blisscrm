@@ -13,13 +13,16 @@ import {
   X,
 } from 'lucide-react';
 import type { Row, Sheet } from 'write-excel-file/browser';
-import { BootstrapPayload, UserRole } from '../types';
+import { BootstrapPayload, RangeReportPayload, UserRole } from '../types';
 import {
   buildEODWhatsAppReport,
   buildRepDailyReports,
+  DateRangePreset,
   formatINR,
   formatTimeIST,
+  resolveDateRange,
 } from '../utils/istDate';
+import { DateRangeBar } from './DateRangeBar';
 import { NumInput } from './NumInput';
 import { PaginationBar } from './PaginationBar';
 import { EditableOrderTarget, OrderRateApprovalModal } from './OrderRateApprovalModal';
@@ -37,6 +40,7 @@ interface OwnerVitalsViewProps {
   onSaveBeat: (payload: any) => Promise<void>;
   onApproveOrder?: (orderId: string) => Promise<void>;
   onEditOrder?: (orderId: string, payload: any) => Promise<void>;
+  onFetchRangeReport?: (dateFrom: string, dateTo: string) => Promise<RangeReportPayload>;
   onRefresh?: () => void;
   refreshing?: boolean;
 }
@@ -48,6 +52,7 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
   onSaveBeat,
   onApproveOrder,
   onEditOrder,
+  onFetchRangeReport,
   onRefresh,
   refreshing,
 }) => {
@@ -64,7 +69,43 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
   const [sampleRepFilter, setSampleRepFilter] = useState<string>('All');
   const [samplePage, setSamplePage] = useState(1);
   const [exportingSamples, setExportingSamples] = useState(false);
+  const [rangePreset, setRangePreset] = useState<DateRangePreset>('today');
+  const [rangeMonthStr, setRangeMonthStr] = useState<string>(() => data.dateIST.slice(0, 7));
+  const [rangeCustomFrom, setRangeCustomFrom] = useState<string>(() => data.dateIST);
+  const [rangeCustomTo, setRangeCustomTo] = useState<string>(() => data.dateIST);
+  const [rangeReport, setRangeReport] = useState<RangeReportPayload | null>(null);
+  const [loadingRange, setLoadingRange] = useState(false);
+  const [rangeError, setRangeError] = useState<string | null>(null);
+  const [exportingRangeXlsx, setExportingRangeXlsx] = useState(false);
+  const [attendanceRepFilter, setAttendanceRepFilter] = useState<string>('ALL');
+  const [attendancePage, setAttendancePage] = useState(1);
   const [beatError, setBeatError] = useState<string | null>(null);
+
+  const activeRange = useMemo(
+    () =>
+      resolveDateRange(rangePreset, data.dateIST, rangeMonthStr, rangeCustomFrom, rangeCustomTo),
+    [rangePreset, data.dateIST, rangeMonthStr, rangeCustomFrom, rangeCustomTo]
+  );
+
+  useEffect(() => {
+    if (!onFetchRangeReport) return;
+    let cancelled = false;
+    setLoadingRange(true);
+    setRangeError(null);
+    onFetchRangeReport(activeRange.dateFrom, activeRange.dateTo)
+      .then((res) => {
+        if (!cancelled) setRangeReport(res);
+      })
+      .catch((err: any) => {
+        if (!cancelled) setRangeError(err?.message || 'Could not load range report.');
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingRange(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [onFetchRangeReport, activeRange.dateFrom, activeRange.dateTo, data.orders.length, data.dailyBeats.length]);
   const [beatNotice, setBeatNotice] = useState<string | null>(null);
   const [beatForm, setBeatForm] = useState(() => {
     const firstRep = data.users.find((u) => u.role === 'sales_rep' && u.isActive);
@@ -343,6 +384,7 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
         accounts: data.accounts,
         users: data.users,
         dailyBeats: data.dailyBeats,
+        repLocations: data.repLocations,
       }),
     [
       data.dateIST,
@@ -361,6 +403,7 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
       data.accounts,
       data.users,
       data.dailyBeats,
+      data.repLocations,
     ]
   );
 
@@ -463,6 +506,233 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
     a.download = `bliss-crm-field-report-${data.dateIST}.csv`;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const filteredAttendanceRows = useMemo(() => {
+    const rows = rangeReport?.dailyRows || [];
+    if (attendanceRepFilter === 'ALL') return rows;
+    return rows.filter((r) => r.repId === attendanceRepFilter);
+  }, [rangeReport?.dailyRows, attendanceRepFilter]);
+
+  useEffect(() => {
+    setAttendancePage(1);
+  }, [attendanceRepFilter, activeRange.dateFrom, activeRange.dateTo]);
+
+  const paginatedAttendanceRows = useMemo(
+    () => filteredAttendanceRows.slice((attendancePage - 1) * 10, attendancePage * 10),
+    [filteredAttendanceRows, attendancePage]
+  );
+
+  const exportDetailedRangeExcel = async () => {
+    if (!rangeReport || exportingRangeXlsx) return;
+    setExportingRangeXlsx(true);
+    setRangeError(null);
+    try {
+      const headerStyle = {
+        fontWeight: 'bold' as const,
+        backgroundColor: '#f4f4f5',
+        textColor: '#18181b',
+      };
+      const totalStyle = {
+        fontWeight: 'bold' as const,
+        backgroundColor: '#fef3c7',
+        textColor: '#18181b',
+      };
+
+      // Sheet 1: Rep Summary
+      const repHeaders: Row = [
+        { value: 'Sales Rep', type: String, ...headerStyle },
+        { value: 'Assigned Zone', type: String, ...headerStyle },
+        { value: 'Days Present', type: String, ...headerStyle },
+        { value: 'Visits', type: String, ...headerStyle },
+        { value: 'Booked Orders', type: String, ...headerStyle },
+        { value: 'New Counter', type: String, ...headerStyle },
+        { value: 'Old Counter', type: String, ...headerStyle },
+        { value: 'New Shops Added', type: String, ...headerStyle },
+        { value: 'Samples (Pcs)', type: String, ...headerStyle },
+        { value: 'Clicks After 1st Photo', type: String, ...headerStyle },
+        { value: 'Total KM', type: String, ...headerStyle },
+        { value: 'Target (INR)', type: String, ...headerStyle },
+        { value: 'Booking Value (INR)', type: String, ...headerStyle },
+        { value: 'Achievement %', type: String, ...headerStyle },
+      ];
+      const repRows: Row[] = rangeReport.repSummary.map((r) => {
+        const ach = r.targetRevenue > 0 ? Math.round((r.achievedRevenue / r.targetRevenue) * 100) : 0;
+        return [
+          { value: r.repName, type: String, fontWeight: 'bold' as const },
+          { value: r.zone || '', type: String },
+          { value: r.daysPresent, type: Number },
+          { value: r.visits, type: Number },
+          { value: r.bookedOrders, type: Number },
+          { value: r.newCounterOrders, type: Number },
+          { value: r.oldCounterOrders, type: Number },
+          { value: r.newShopsAdded, type: Number },
+          { value: r.samplePieces, type: Number },
+          { value: r.clicksAfterFirstPhoto, type: Number },
+          { value: r.totalKm, type: Number, format: '0.0' },
+          { value: r.targetRevenue, type: Number, format: '#,##0.00' },
+          { value: r.achievedRevenue, type: Number, format: '#,##0.00' },
+          { value: `${ach}%`, type: String },
+        ];
+      });
+      const repTotalRow: Row = [
+        { value: `TOTAL (${rangeReport.repSummary.length} Reps)`, type: String, ...totalStyle },
+        { value: `${rangeReport.dateFrom} to ${rangeReport.dateTo}`, type: String, ...totalStyle },
+        { value: rangeReport.repSummary.reduce((s, r) => s + r.daysPresent, 0), type: Number, ...totalStyle },
+        { value: rangeReport.totals.visits, type: Number, ...totalStyle },
+        { value: rangeReport.totals.bookedOrders, type: Number, ...totalStyle },
+        { value: rangeReport.repSummary.reduce((s, r) => s + r.newCounterOrders, 0), type: Number, ...totalStyle },
+        { value: rangeReport.repSummary.reduce((s, r) => s + r.oldCounterOrders, 0), type: Number, ...totalStyle },
+        { value: rangeReport.totals.newShopsAdded, type: Number, ...totalStyle },
+        { value: rangeReport.totals.samplePieces, type: Number, ...totalStyle },
+        { value: rangeReport.repSummary.reduce((s, r) => s + r.clicksAfterFirstPhoto, 0), type: Number, ...totalStyle },
+        { value: rangeReport.totals.totalKm, type: Number, format: '0.0', ...totalStyle },
+        { value: rangeReport.repSummary.reduce((s, r) => s + r.targetRevenue, 0), type: Number, format: '#,##0.00', ...totalStyle },
+        { value: rangeReport.totals.revenue, type: Number, format: '#,##0.00', ...totalStyle },
+        { value: '', type: String, ...totalStyle },
+      ];
+
+      // Sheet 2: Attendance & Daily Activity
+      const attHeaders: Row = [
+        { value: 'Date (IST)', type: String, ...headerStyle },
+        { value: 'Sales Rep', type: String, ...headerStyle },
+        { value: 'Status', type: String, ...headerStyle },
+        { value: 'App Login Time', type: String, ...headerStyle },
+        { value: 'Check-In Time', type: String, ...headerStyle },
+        { value: '1st Storefront Photo', type: String, ...headerStyle },
+        { value: 'Clicks After 1st Photo', type: String, ...headerStyle },
+        { value: 'Closing Time', type: String, ...headerStyle },
+        { value: 'Working Hours', type: String, ...headerStyle },
+        { value: 'Daily KM', type: String, ...headerStyle },
+        { value: 'Visits', type: String, ...headerStyle },
+        { value: 'Orders', type: String, ...headerStyle },
+        { value: 'New Shops', type: String, ...headerStyle },
+        { value: 'Samples (Pcs)', type: String, ...headerStyle },
+        { value: 'Booking Value (INR)', type: String, ...headerStyle },
+      ];
+      const attRows: Row[] = rangeReport.dailyRows.map((d) => {
+        const hrs = Math.floor((d.workingMinutes || 0) / 60);
+        const mins = (d.workingMinutes || 0) % 60;
+        const workStr = d.workingMinutes > 0 ? `${hrs}h ${String(mins).padStart(2, '0')}m` : '—';
+        return [
+          { value: d.date, type: String },
+          { value: d.repName, type: String, fontWeight: 'bold' as const },
+          { value: d.isPresent ? 'Present' : 'Absent', type: String },
+          { value: d.firstLoginAt ? formatTimeIST(d.firstLoginAt) : '—', type: String },
+          { value: d.reportingCheckinAt ? formatTimeIST(d.reportingCheckinAt) : '—', type: String },
+          { value: d.firstOutletCheckinAt ? formatTimeIST(d.firstOutletCheckinAt) : '—', type: String },
+          { value: d.clicksAfterFirstPhoto, type: Number },
+          { value: d.closingAt ? formatTimeIST(d.closingAt) : '—', type: String },
+          { value: workStr, type: String },
+          { value: d.distanceKm, type: Number, format: '0.0' },
+          { value: d.visits, type: Number },
+          { value: d.bookedOrders, type: Number },
+          { value: d.newShopsAdded, type: Number },
+          { value: d.samplePieces, type: Number },
+          { value: d.achievedRevenue, type: Number, format: '#,##0.00' },
+        ];
+      });
+
+      // Sheet 3: Detailed Orders
+      const ordHeaders: Row = [
+        { value: 'Order Date', type: String, ...headerStyle },
+        { value: 'Time (IST)', type: String, ...headerStyle },
+        { value: 'Sales Rep', type: String, ...headerStyle },
+        { value: 'Outlet / Shop', type: String, ...headerStyle },
+        { value: 'Tier', type: String, ...headerStyle },
+        { value: 'Zone', type: String, ...headerStyle },
+        { value: 'Outcome', type: String, ...headerStyle },
+        { value: 'Repeat Order', type: String, ...headerStyle },
+        { value: 'Outers', type: String, ...headerStyle },
+        { value: 'Items Summary', type: String, ...headerStyle },
+        { value: 'Amount (INR)', type: String, ...headerStyle },
+        { value: 'Dispatch Status', type: String, ...headerStyle },
+        { value: 'Remarks', type: String, ...headerStyle },
+      ];
+      const ordRows: Row[] = rangeReport.orderRows.map((o) => [
+        { value: o.orderDate, type: String },
+        { value: formatTimeIST(o.createdAt), type: String },
+        { value: o.repName, type: String },
+        { value: o.accountName, type: String },
+        { value: o.accountType.toUpperCase(), type: String },
+        { value: o.zone, type: String },
+        { value: o.visitOutcome, type: String },
+        { value: o.isRepeatOrder ? 'Yes' : 'No', type: String },
+        { value: o.outers, type: Number },
+        { value: o.itemsSummary || '', type: String, wrap: true },
+        { value: o.totalAmount, type: Number, format: '#,##0.00' },
+        { value: o.dispatchStatus, type: String },
+        { value: o.remarks || '', type: String, wrap: true },
+      ]);
+
+      // Sheet 4: Zone Summary
+      const zHeaders: Row = [
+        { value: 'Market Zone', type: String, ...headerStyle },
+        { value: 'Total Visits', type: String, ...headerStyle },
+        { value: 'Booked Orders', type: String, ...headerStyle },
+        { value: 'New Shops Added', type: String, ...headerStyle },
+        { value: 'Booking Value (INR)', type: String, ...headerStyle },
+      ];
+      const zRows: Row[] = rangeReport.zoneSummary.map((z) => [
+        { value: z.zone, type: String, fontWeight: 'bold' as const },
+        { value: z.visits, type: Number },
+        { value: z.orders, type: Number },
+        { value: z.newShops, type: Number },
+        { value: z.revenue, type: Number, format: '#,##0.00' },
+      ]);
+
+      const sheets: Sheet<File>[] = [
+        {
+          sheet: 'Rep Summary',
+          data: [repHeaders, ...repRows, repTotalRow],
+          stickyRowsCount: 1,
+          columns: [
+            { width: 24 }, { width: 18 }, { width: 12 }, { width: 10 }, { width: 12 },
+            { width: 12 }, { width: 12 }, { width: 14 }, { width: 12 }, { width: 18 },
+            { width: 11 }, { width: 14 }, { width: 16 }, { width: 13 },
+          ],
+        },
+        {
+          sheet: 'Attendance & Activity',
+          data: [attHeaders, ...attRows],
+          stickyRowsCount: 1,
+          columns: [
+            { width: 13 }, { width: 22 }, { width: 10 }, { width: 14 }, { width: 14 },
+            { width: 16 }, { width: 18 }, { width: 14 }, { width: 14 }, { width: 11 },
+            { width: 9 }, { width: 9 }, { width: 11 }, { width: 12 }, { width: 16 },
+          ],
+        },
+        {
+          sheet: 'Detailed Orders',
+          data: [ordHeaders, ...ordRows],
+          stickyRowsCount: 1,
+          columns: [
+            { width: 13 }, { width: 12 }, { width: 22 }, { width: 26 }, { width: 12 },
+            { width: 16 }, { width: 15 }, { width: 11 }, { width: 9 }, { width: 42 },
+            { width: 15 }, { width: 14 }, { width: 28 },
+          ],
+        },
+        {
+          sheet: 'Zone Summary',
+          data: [zHeaders, ...zRows],
+          stickyRowsCount: 1,
+          columns: [
+            { width: 24 }, { width: 13 }, { width: 14 }, { width: 15 }, { width: 18 },
+          ],
+        },
+      ];
+
+      const { default: writeXlsxFile } = await import('write-excel-file/browser');
+      const fileSlug =
+        rangeReport.dateFrom === rangeReport.dateTo
+          ? rangeReport.dateFrom
+          : `${rangeReport.dateFrom}_to_${rangeReport.dateTo}`;
+      await writeXlsxFile(sheets).toFile(`bliss-vitals-detailed-report-${fileSlug}.xlsx`);
+    } catch (err: any) {
+      setRangeError(err?.message || 'Could not export detailed Excel report.');
+    } finally {
+      setExportingRangeXlsx(false);
+    }
   };
 
   const allShopSamples = data.shopSamples || [];
@@ -674,6 +944,121 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
 
   return (
     <div className="space-y-6">
+      {/* Global Vitals Date Range Filter & Detailed Excel Download */}
+      <section className="bg-white border border-zinc-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="space-y-1">
+          <h2 className="font-display text-sm font-semibold text-zinc-900">
+            Performance, Attendance &amp; Date-Range Reports
+          </h2>
+          <DateRangeBar
+            preset={rangePreset}
+            monthStr={rangeMonthStr}
+            customFrom={rangeCustomFrom}
+            customTo={rangeCustomTo}
+            maxDate={data.dateIST}
+            loading={loadingRange}
+            label={`Range: ${activeRange.label}`}
+            onChange={({ preset, monthStr, customFrom, customTo }) => {
+              setRangePreset(preset);
+              if (monthStr !== undefined) setRangeMonthStr(monthStr);
+              if (customFrom !== undefined) setRangeCustomFrom(customFrom);
+              if (customTo !== undefined) setRangeCustomTo(customTo);
+            }}
+          />
+        </div>
+        {onFetchRangeReport && (
+          <button
+            type="button"
+            disabled={!rangeReport || loadingRange || exportingRangeXlsx}
+            onClick={exportDetailedRangeExcel}
+            className="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
+          >
+            <FileSpreadsheet className="w-4 h-4" />
+            {exportingRangeXlsx
+              ? 'Generating Excel...'
+              : 'Download Detailed Report (.xlsx)'}
+          </button>
+        )}
+      </section>
+
+      {rangeError && (
+        <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800">
+          {rangeError}
+        </div>
+      )}
+
+      {rangePreset !== 'today' && rangeReport && (
+        <section className="bg-white border border-amber-200 rounded-2xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="font-display text-base font-semibold text-zinc-900">
+                Rep-Wise Summary ({activeRange.label})
+              </h3>
+              <p className="text-xs text-zinc-500">
+                Visits: <strong>{rangeReport.totals.visits}</strong> · Booked Orders:{' '}
+                <strong>{rangeReport.totals.bookedOrders}</strong> · New Shops:{' '}
+                <strong>{rangeReport.totals.newShopsAdded}</strong> · Samples:{' '}
+                <strong>{rangeReport.totals.samplePieces} pcs</strong> · Route KM:{' '}
+                <strong>{rangeReport.totals.totalKm.toFixed(1)} km</strong> · Booking Value:{' '}
+                <strong className="text-emerald-700">{formatINR(rangeReport.totals.revenue)}</strong>
+              </p>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-zinc-200 text-zinc-500">
+                  <th className="py-2 pr-3 font-medium">Sales Rep</th>
+                  <th className="py-2 pr-3 font-medium text-right">Days</th>
+                  <th className="py-2 pr-3 font-medium text-right">Visits</th>
+                  <th className="py-2 pr-3 font-medium text-right">Orders</th>
+                  <th className="py-2 pr-3 font-medium text-right">New Shops</th>
+                  <th className="py-2 pr-3 font-medium text-right">Samples</th>
+                  <th className="py-2 pr-3 font-medium text-right">After 1st Photo</th>
+                  <th className="py-2 pr-3 font-medium text-right">KM</th>
+                  <th className="py-2 font-medium text-right">Booking / Target</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-100">
+                {rangeReport.repSummary.map((r) => {
+                  const pct =
+                    r.targetRevenue > 0 ? Math.round((r.achievedRevenue / r.targetRevenue) * 100) : 0;
+                  return (
+                    <tr key={r.repId} className="hover:bg-zinc-50/70">
+                      <td className="py-2.5 pr-3 font-semibold text-zinc-900">
+                        {r.repName}
+                        {r.zone && <span className="block text-[10px] font-normal text-zinc-500">{r.zone}</span>}
+                      </td>
+                      <td className="py-2.5 pr-3 text-right font-mono-num">{r.daysPresent}</td>
+                      <td className="py-2.5 pr-3 text-right font-mono-num">{r.visits}</td>
+                      <td className="py-2.5 pr-3 text-right font-mono-num font-semibold text-emerald-700">
+                        {r.bookedOrders}
+                      </td>
+                      <td className="py-2.5 pr-3 text-right font-mono-num text-violet-700 font-semibold">
+                        {r.newShopsAdded}
+                      </td>
+                      <td className="py-2.5 pr-3 text-right font-mono-num">{r.samplePieces} pcs</td>
+                      <td className="py-2.5 pr-3 text-right font-mono-num font-semibold text-amber-800">
+                        {r.clicksAfterFirstPhoto}
+                      </td>
+                      <td className="py-2.5 pr-3 text-right font-mono-num">{r.totalKm.toFixed(1)}</td>
+                      <td className="py-2.5 text-right font-mono-num whitespace-nowrap">
+                        <strong>{formatINR(r.achievedRevenue)}</strong>{' '}
+                        <span className="text-zinc-400">/ {formatINR(r.targetRevenue)}</span>{' '}
+                        <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">
+                          {pct}%
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
       {/* Executive 5-Column Vitals Strip */}
       <section className="grid grid-cols-2 lg:grid-cols-5 gap-4">
         <div className="bg-white border border-zinc-200 rounded-2xl p-5">
@@ -1215,6 +1600,125 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
             </tbody>
           </table>
         </div>
+
+        {/* Rep Attendance System: App Login Time, Check-In, 1st Storefront Photo & After-1st-Photo Clicks */}
+        {rangeReport && (
+          <div className="pt-4 border-t border-zinc-200 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h4 className="font-display text-sm font-semibold text-zinc-900">
+                  Attendance &amp; Activity Verification ({activeRange.label})
+                </h4>
+                <p className="text-[11px] text-zinc-500">
+                  Tracks daily App Login time, Morning Check-In, 1st Storefront Photo, and outlet clicks recorded after the first photo.
+                </p>
+              </div>
+              <select
+                value={attendanceRepFilter}
+                onChange={(e) => setAttendanceRepFilter(e.target.value)}
+                className="min-h-[34px] px-2.5 rounded-lg border border-zinc-200 bg-zinc-50 text-xs text-zinc-800"
+              >
+                <option value="ALL">All Sales Reps ({filteredAttendanceRows.length} logs)</option>
+                {salesReps.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.fullName}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {filteredAttendanceRows.length === 0 ? (
+              <p className="text-xs text-zinc-500 py-3">
+                No attendance logs found for {activeRange.label}.
+              </p>
+            ) : (
+              <>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b border-zinc-200 text-zinc-500">
+                        <th className="py-2 pr-3 font-medium">Date</th>
+                        <th className="py-2 pr-3 font-medium">Sales Rep</th>
+                        <th className="py-2 pr-3 font-medium">Status</th>
+                        <th className="py-2 pr-3 font-medium">App Login</th>
+                        <th className="py-2 pr-3 font-medium">Check-In</th>
+                        <th className="py-2 pr-3 font-medium">1st Photo</th>
+                        <th className="py-2 pr-3 font-medium text-right">Clicks After 1st Photo</th>
+                        <th className="py-2 pr-3 font-medium">Working</th>
+                        <th className="py-2 font-medium text-right">KM</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-100">
+                      {paginatedAttendanceRows.map((a) => {
+                        const hrs = Math.floor((a.workingMinutes || 0) / 60);
+                        const mins = (a.workingMinutes || 0) % 60;
+                        const workLabel =
+                          a.workingMinutes > 0
+                            ? `${hrs}h ${String(mins).padStart(2, '0')}m`
+                            : '—';
+                        return (
+                          <tr key={`${a.repId}-${a.date}`} className="hover:bg-zinc-50/70">
+                            <td className="py-2 pr-3 font-mono-num text-zinc-600">{a.date}</td>
+                            <td className="py-2 pr-3 font-semibold text-zinc-900">{a.repName}</td>
+                            <td className="py-2 pr-3">
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                                  a.isPresent
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : 'bg-zinc-100 text-zinc-500'
+                                }`}
+                              >
+                                {a.isPresent ? 'Present' : 'Absent'}
+                              </span>
+                            </td>
+                            <td className="py-2 pr-3 font-mono-num text-zinc-700">
+                              {a.firstLoginAt ? formatTimeIST(a.firstLoginAt) : '—'}
+                            </td>
+                            <td className="py-2 pr-3 font-mono-num text-zinc-700">
+                              {a.reportingCheckinAt ? formatTimeIST(a.reportingCheckinAt) : '—'}
+                            </td>
+                            <td className="py-2 pr-3 font-mono-num">
+                              {a.firstOutletCheckinAt ? (
+                                <span className="inline-flex items-center gap-1.5 text-emerald-700 font-medium">
+                                  {formatTimeIST(a.firstOutletCheckinAt)}
+                                  {a.firstOutletPhotoUrl && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setInspectPhoto(a.firstOutletPhotoUrl)}
+                                      className="text-amber-800 underline text-[11px] cursor-pointer"
+                                    >
+                                      Photo
+                                    </button>
+                                  )}
+                                </span>
+                              ) : (
+                                <span className="text-zinc-400">Pending</span>
+                              )}
+                            </td>
+                            <td className="py-2 pr-3 text-right font-mono-num font-bold text-amber-900">
+                              {a.clicksAfterFirstPhoto}
+                            </td>
+                            <td className="py-2 pr-3 font-mono-num text-zinc-700">{workLabel}</td>
+                            <td className="py-2 text-right font-mono-num font-semibold text-zinc-800">
+                              {a.distanceKm.toFixed(1)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                <PaginationBar
+                  page={attendancePage}
+                  pageSize={10}
+                  totalItems={filteredAttendanceRows.length}
+                  onPageChange={setAttendancePage}
+                  label="attendance logs"
+                />
+              </>
+            )}
+          </div>
+        )}
       </section>
 
       {/* Live Field Activity Feed */}

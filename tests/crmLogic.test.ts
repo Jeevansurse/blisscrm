@@ -23,7 +23,9 @@ import {
   buildEODWhatsAppReport,
   buildRepDailyReports,
   buildShopkeeperWhatsAppReceipt,
+  computeRepDailyKm,
   formatINR,
+  resolveDateRange,
 } from '../src/utils/istDate';
 import { isValidNumericDraft } from '../src/components/NumInput';
 import { buildInvoicePrintHtml } from '../src/utils/printInvoice';
@@ -830,5 +832,33 @@ describe('Bliss CRM Core Business Logic', () => {
     expect(buildGoogleMapsNavUrl(19.8765, 75.3432)).toBe(
       'https://www.google.com/maps/dir/?api=1&destination=19.8765,75.3432'
     );
+  });
+
+  it('resolves Today / 3 Days / 7 Days / Month / Custom date ranges and calculates route KM', () => {
+    expect(resolveDateRange('today', '2026-12-24')).toEqual({
+      dateFrom: '2026-12-24',
+      dateTo: '2026-12-24',
+      label: 'Today (2026-12-24)',
+    });
+    expect(resolveDateRange('3_days', '2026-12-24').dateFrom).toBe('2026-12-22');
+    expect(resolveDateRange('7_days', '2026-12-24').dateFrom).toBe('2026-12-18');
+    expect(resolveDateRange('month', '2026-12-24', '2026-12')).toEqual({
+      dateFrom: '2026-12-01',
+      dateTo: '2026-12-24',
+      label: '2026-12 (2026-12-01 to 2026-12-24)',
+    });
+    expect(resolveDateRange('custom', '2026-12-24', undefined, '2026-12-15', '2026-12-10')).toEqual({
+      dateFrom: '2026-12-10',
+      dateTo: '2026-12-15',
+      label: '2026-12-10 to 2026-12-15',
+    });
+
+    const km = computeRepDailyKm([
+      { lat: 19.876, lng: 75.343, source: 'checkin', ts: 1000 },
+      { lat: 19.87605, lng: 75.34305, source: 'heartbeat', ts: 2000 }, // <30m jitter skipped
+      { lat: 19.900, lng: 75.343, source: 'order', ts: 3000 },
+    ]);
+    expect(km).toBeGreaterThan(2);
+    expect(km).toBeLessThan(3);
   });
 });

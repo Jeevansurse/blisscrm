@@ -50,6 +50,15 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
         $today = today_ist();
         $settings = format_billing_settings(ensure_billing_settings($pdo));
 
+        $rawFrom = $_GET['dateFrom'] ?? null;
+        $rawTo = $_GET['dateTo'] ?? null;
+        $hasRange = is_string($rawFrom) && is_string($rawTo)
+            && preg_match(DATE_RE, $rawFrom) === 1
+            && preg_match(DATE_RE, $rawTo) === 1
+            && $rawFrom <= $rawTo;
+        $dateFrom = $hasRange ? $rawFrom : null;
+        $dateTo = $hasRange ? $rawTo : null;
+
         $userMap = [];
         foreach ($pdo->query('SELECT id, full_name FROM users')->fetchAll() as $u) {
             $userMap[(string)$u['id']] = (string)$u['full_name'];
@@ -61,7 +70,18 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
             $accMap[(string)$a['id']] = $a;
         }
 
-        $invRows = $pdo->query('SELECT * FROM invoices ORDER BY doc_date DESC, created_at DESC, id DESC LIMIT 300')->fetchAll();
+        if ($dateFrom !== null && $dateTo !== null) {
+            $invStmt = $pdo->prepare(
+                'SELECT * FROM invoices
+                 WHERE doc_date BETWEEN :dfrom AND :dto
+                 ORDER BY doc_date DESC, created_at DESC, id DESC
+                 LIMIT 1000'
+            );
+            $invStmt->execute([':dfrom' => $dateFrom, ':dto' => $dateTo]);
+            $invRows = $invStmt->fetchAll();
+        } else {
+            $invRows = $pdo->query('SELECT * FROM invoices ORDER BY doc_date DESC, created_at DESC, id DESC LIMIT 300')->fetchAll();
+        }
         $invIds = array_map(static fn($r) => (string)$r['id'], $invRows);
         $itemsByInv = [];
         if (count($invIds) > 0) {
@@ -131,9 +151,58 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
             ];
         }
 
-        $payRows = $pdo->query('SELECT * FROM party_payments ORDER BY payment_date DESC, id DESC LIMIT 400')->fetchAll();
-        $formattedPayments = array_map(static function (array $p) use ($accMap, $userMap): array {
+        if ($dateFrom !== null && $dateTo !== null) {
+            $payStmt = $pdo->prepare(
+                "SELECT * FROM party_payments
+                 WHERE (payment_date BETWEEN :dfrom AND :dto) OR verification_status = 'Pending Verification'
+                 ORDER BY payment_date DESC, id DESC
+                 LIMIT 1000"
+            );
+            $payStmt->execute([':dfrom' => $dateFrom, ':dto' => $dateTo]);
+            $payRows = $payStmt->fetchAll();
+        } else {
+            $payRows = $pdo->query('SELECT * FROM party_payments ORDER BY payment_date DESC, id DESC LIMIT 400')->fetchAll();
+        }
+
+        // Load linked order totals & line summaries so cash/UPI drilldowns show order details in 1 load
+        $payOrderIds = array_values(array_unique(array_filter(array_map(
+            static fn(array $p): string => (string)($p['order_id'] ?? ''),
+            $payRows
+        ))));
+        $orderSummaryById = [];
+        $orderTotalById = [];
+        if (count($payOrderIds) > 0) {
+            $oph = implode(',', array_fill(0, count($payOrderIds), '?'));
+            $oHeadStmt = $pdo->prepare("SELECT id, order_date, total_amount FROM orders WHERE id IN ($oph)");
+            $oHeadStmt->execute($payOrderIds);
+            foreach ($oHeadStmt->fetchAll() as $oh) {
+                $orderTotalById[(string)$oh['id']] = [
+                    'orderDate' => (string)$oh['order_date'],
+                    'totalAmount' => (float)$oh['total_amount'],
+                ];
+            }
+            $oItStmt = $pdo->prepare(
+                "SELECT oi.order_id, oi.fragrance, oi.qty_outers, p.product_name
+                 FROM order_items oi
+                 LEFT JOIN products p ON p.id = oi.product_id
+                 WHERE oi.order_id IN ($oph)
+                 ORDER BY oi.id ASC"
+            );
+            $oItStmt->execute($payOrderIds);
+            $tmpParts = [];
+            foreach ($oItStmt->fetchAll() as $oi) {
+                $oidKey = (string)$oi['order_id'];
+                $pName = $oi['product_name'] ?: 'SKU';
+                $tmpParts[$oidKey][] = "{$pName} ({$oi['fragrance']}) × {$oi['qty_outers']}";
+            }
+            foreach ($tmpParts as $oidKey => $parts) {
+                $orderSummaryById[$oidKey] = implode(', ', $parts);
+            }
+        }
+
+        $formattedPayments = array_map(static function (array $p) use ($accMap, $userMap, $orderSummaryById, $orderTotalById): array {
             $aid = (string)$p['account_id'];
+            $oid = $p['order_id'] !== null ? (string)$p['order_id'] : null;
             $acc = $accMap[$aid] ?? null;
             return [
                 'id' => (int)$p['id'],
@@ -142,7 +211,10 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
                 'partyName' => $acc ? (string)$acc['business_name'] : 'Unknown Shop',
                 'partyZone' => $acc ? (string)$acc['zone'] : '',
                 'invoiceId' => $p['invoice_id'] !== null ? (string)$p['invoice_id'] : null,
-                'orderId' => $p['order_id'] !== null ? (string)$p['order_id'] : null,
+                'orderId' => $oid,
+                'orderDate' => $oid && isset($orderTotalById[$oid]) ? $orderTotalById[$oid]['orderDate'] : null,
+                'orderTotalAmount' => $oid && isset($orderTotalById[$oid]) ? $orderTotalById[$oid]['totalAmount'] : null,
+                'orderItemsSummary' => $oid && isset($orderSummaryById[$oid]) ? $orderSummaryById[$oid] : null,
                 'entryType' => (string)$p['entry_type'],
                 'paymentMode' => (string)$p['payment_mode'],
                 'amount' => (float)$p['amount'],
@@ -304,6 +376,8 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
 
         json_response(200, [
             'dateIST' => $today,
+            'dateFrom' => $dateFrom,
+            'dateTo' => $dateTo,
             'settings' => $settings,
             'invoices' => $formattedInvoices,
             'payments' => $formattedPayments,

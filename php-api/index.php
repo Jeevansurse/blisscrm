@@ -148,6 +148,46 @@ function format_user(array $u): array
     ];
 }
 
+function ensure_login_logs_table(PDO $pdo): void
+{
+    static $ensured = false;
+    if ($ensured) {
+        return;
+    }
+    $pdo->exec(
+        'CREATE TABLE IF NOT EXISTS auth_login_logs (
+           id BIGINT AUTO_INCREMENT PRIMARY KEY,
+           user_id CHAR(36) NOT NULL,
+           login_date DATE NOT NULL,
+           first_login_at DATETIME NOT NULL,
+           last_login_at DATETIME NOT NULL,
+           UNIQUE KEY uq_auth_login_user_date (user_id, login_date),
+           INDEX idx_auth_login_date (login_date)
+         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
+    );
+    $ensured = true;
+}
+
+function record_daily_login_activity(PDO $pdo, string $userId, bool $updateLastLogin = false): void
+{
+    ensure_login_logs_table($pdo);
+    $d = today_ist();
+    if ($updateLastLogin) {
+        $stmt = $pdo->prepare(
+            'INSERT INTO auth_login_logs (user_id, login_date, first_login_at, last_login_at)
+             VALUES (:uid, :d, NOW(), NOW())
+             ON DUPLICATE KEY UPDATE last_login_at = NOW()'
+        );
+        $stmt->execute([':uid' => $userId, ':d' => $d]);
+    } else {
+        $stmt = $pdo->prepare(
+            'INSERT IGNORE INTO auth_login_logs (user_id, login_date, first_login_at, last_login_at)
+             VALUES (:uid, :d, NOW(), NOW())'
+        );
+        $stmt->execute([':uid' => $userId, ':d' => $d]);
+    }
+}
+
 function require_auth(PDO $pdo): array
 {
     $token = get_bearer_token();
@@ -169,6 +209,7 @@ function require_auth(PDO $pdo): array
     if (!$user) {
         json_response(401, ['error' => 'Invalid or expired session. Please sign in again.']);
     }
+    record_daily_login_activity($pdo, (string)$user['id'], false);
     return $user;
 }
 
@@ -1162,6 +1203,8 @@ try {
         $ins->bindValue(':uid', $user['id'], PDO::PARAM_STR);
         $ins->bindValue(':days', $ttlDays, PDO::PARAM_INT);
         $ins->execute();
+
+        record_daily_login_activity($pdo, (string)$user['id'], true);
 
         json_response(200, [
             'token' => $token,
