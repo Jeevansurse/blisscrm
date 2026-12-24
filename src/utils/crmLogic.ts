@@ -420,8 +420,11 @@ export function classifySankrantiProduct(productName?: string | null): Sankranti
   return null;
 }
 
-export function isSankrantiOfferActive(orderDate?: string | null): boolean {
-  if (!orderDate) return false;
+export function isSankrantiOfferActive(
+  orderDate?: string | null,
+  offerEnabled: boolean = true
+): boolean {
+  if (!offerEnabled || !orderDate) return false;
   const d = orderDate.slice(0, 10);
   return d >= SANKRANTI_OFFER_START && d <= SANKRANTI_OFFER_END;
 }
@@ -467,14 +470,15 @@ export interface SankrantiOfferResult {
 export function calculateSankrantiOffer(
   accountTier: CustomerTier | string | undefined,
   orderDate: string | undefined | null,
-  items: Array<{ productName?: string | null; qtyOuters: number }>
+  items: Array<{ productName?: string | null; qtyOuters: number }>,
+  offerEnabled: boolean = true
 ): SankrantiOfferResult {
-  const isActiveDate = isSankrantiOfferActive(orderDate);
+  const isActiveDate = isSankrantiOfferActive(orderDate, offerEnabled);
   const isEligibleTier = accountTier === 'retailer';
   let zipper115gOuters = 0;
   let latkan20gOuters = 0;
 
-  if (isActiveDate && isEligibleTier) {
+  if (offerEnabled && isActiveDate && isEligibleTier) {
     for (const item of items) {
       const qty = Math.max(0, Math.floor(Number(item.qtyOuters) || 0));
       if (qty <= 0) continue;

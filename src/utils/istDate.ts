@@ -549,6 +549,7 @@ export function buildShopkeeperWhatsAppReceipt(params: {
   items: CartItem[];
   totalAmount: number;
   moqNotice?: string | null;
+  sankrantiEnabled?: boolean;
 }): string {
   const lines = params.items
     .map(
@@ -556,7 +557,12 @@ export function buildShopkeeperWhatsAppReceipt(params: {
         `• ${i.productName} (${i.fragrance}) — ${i.qtyOuters} Outers × ₹${i.appliedRate} = ₹${i.lineTotal.toLocaleString('en-IN')} [${i.schemeApplied}]`
     )
     .join('\n');
-  const sankranti = calculateSankrantiOffer(params.tier, params.dateIST, params.items);
+  const sankranti = calculateSankrantiOffer(
+    params.tier,
+    params.dateIST,
+    params.items,
+    params.sankrantiEnabled ?? true
+  );
   const extraLines: string[] = [];
   if (sankranti.totalFreeLatkanPcs > 0) {
     extraLines.push(`🎁 *${sankranti.summaryLabel}*`);

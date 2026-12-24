@@ -909,6 +909,13 @@ export default function App() {
                   onRecalculateMargins={async () => {
                     await authedCall('/api/prices/recalculate-margins', 'POST', {});
                   }}
+                  onToggleSankrantiOffer={
+                    actualRole === 'superadmin' && effectiveRole === 'superadmin'
+                      ? async (enabled: boolean) => {
+                          await authedCall('/api/settings/sankranti-offer', 'PATCH', { enabled });
+                        }
+                      : undefined
+                  }
                   onUpdateAccount={(accountId, payload) =>
                     authedCall(`/api/accounts/${accountId}`, 'PATCH', payload)
                   }

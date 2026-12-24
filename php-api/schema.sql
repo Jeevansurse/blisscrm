@@ -289,6 +289,7 @@ CREATE TABLE IF NOT EXISTS billing_settings (
   next_invoice_seq INT NOT NULL DEFAULT 1,
   next_estimate_seq INT NOT NULL DEFAULT 1,
   next_challan_seq INT NOT NULL DEFAULT 1,
+  sankranti_offer_enabled TINYINT(1) NOT NULL DEFAULT 1,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

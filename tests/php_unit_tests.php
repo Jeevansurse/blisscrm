@@ -139,4 +139,12 @@ assert_same('Office / Digital Desk (Super Admin)', format_order_rep_label(['full
 assert_same('Office / Digital Desk (Coordinator)', format_order_rep_label(['full_name' => 'Coordinator', 'role' => 'marketing_coordinator']), 'marketing_coordinator shows Office / Digital Desk label');
 assert_same('Unknown Rep', format_order_rep_label(null), 'null user falls back safely');
 
+// 14. Super Admin global toggle disables Sankranti free bonus
+$skDisabled = calculate_sankranti_offer('retailer', '2026-12-24', [
+    ['product_name' => 'Zipper 115g', 'qty_outers' => 4],
+    ['product_name' => 'Latkan 20g (Regular)', 'qty_outers' => 6],
+], false);
+assert_same(0, $skDisabled['totalFreeLatkanPcs'], 'global toggle OFF suppresses free latkan pcs');
+assert_same('', $skDisabled['summaryLabel'], 'global toggle OFF leaves summaryLabel empty');
+
 echo "PHP_UNIT_TESTS_PASSED\n";

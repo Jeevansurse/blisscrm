@@ -500,9 +500,10 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
     [displayCart]
   );
 
+  const sankrantiEnabled = data.sankrantiOfferEnabled !== false;
   const sankrantiOffer = useMemo(
-    () => calculateSankrantiOffer(activeTier, data.dateIST, displayCart),
-    [activeTier, data.dateIST, displayCart]
+    () => calculateSankrantiOffer(activeTier, data.dateIST, displayCart, sankrantiEnabled),
+    [activeTier, data.dateIST, displayCart, sankrantiEnabled]
   );
 
   const handleVisitPhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -607,6 +608,7 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
               items: displayCart,
               totalAmount: cartTotal,
               moqNotice: moqNoticeText,
+              sankrantiEnabled,
             })
           : undefined;
 
@@ -1525,7 +1527,7 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
                 </div>
               )}
 
-              {activeTier === 'retailer' && isSankrantiOfferActive(data.dateIST) && (
+              {activeTier === 'retailer' && isSankrantiOfferActive(data.dateIST, sankrantiEnabled) ? (
                 <div className="rounded-xl border border-amber-300 bg-gradient-to-r from-amber-50 to-orange-50 px-3.5 py-2.5 text-xs space-y-1">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-bold text-amber-950">
@@ -1552,7 +1554,11 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
                     </p>
                   )}
                 </div>
-              )}
+              ) : activeTier === 'retailer' && !sankrantiEnabled && isSankrantiOfferActive(data.dateIST, true) ? (
+                <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2 text-[11px] text-zinc-700">
+                  <strong>Sankranti Offer: OFF (Paused by Super Admin)</strong> — Standard Regular Rate active (0 Free Latkan Pieces).
+                </div>
+              ) : null}
 
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
                 <div className="sm:col-span-5">
@@ -2118,7 +2124,8 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
                             const sk = calculateSankrantiOffer(
                               o.accountType,
                               o.orderDate,
-                              o.items
+                              o.items,
+                              sankrantiEnabled
                             );
                             return sk.totalFreeLatkanPcs > 0 ? (
                               <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 border border-emerald-300 text-[10px] font-bold">
@@ -2214,6 +2221,7 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
                                     lineTotal: Number(it.lineTotal),
                                   })),
                                   totalAmount: Number(o.totalAmount),
+                                  sankrantiEnabled,
                                 });
                                 navigator.clipboard.writeText(receipt);
                                 setFeedback({

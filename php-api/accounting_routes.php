@@ -33,6 +33,7 @@ function format_billing_settings(array $s): array
         'nextInvoiceSeq' => (int)($s['next_invoice_seq'] ?? 1),
         'nextEstimateSeq' => (int)($s['next_estimate_seq'] ?? 1),
         'nextChallanSeq' => (int)($s['next_challan_seq'] ?? 1),
+        'sankrantiOfferEnabled' => !isset($s['sankranti_offer_enabled']) || (bool)(int)$s['sankranti_offer_enabled'],
     ];
 }
 

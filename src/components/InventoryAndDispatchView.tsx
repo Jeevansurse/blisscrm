@@ -245,7 +245,8 @@ export const InventoryAndDispatchView: React.FC<InventoryAndDispatchViewProps> =
                       const sk = calculateSankrantiOffer(
                         order.accountType,
                         order.orderDate,
-                        order.items
+                        order.items,
+                        data.sankrantiOfferEnabled !== false
                       );
                       return sk.totalFreeLatkanPcs > 0 ? (
                         <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-900 border border-emerald-300 text-[11px] font-bold">

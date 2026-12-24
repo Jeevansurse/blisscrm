@@ -1101,6 +1101,7 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
     return [
         'currentUser' => format_user($currentUser),
         'dateIST' => $dateIST,
+        'sankrantiOfferEnabled' => is_sankranti_offer_enabled_globally($pdo),
         'accountsTotalCount' => $accountsTotalCount,
         'users' => $formattedUsers,
         'products' => $formattedProducts,

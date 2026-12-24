@@ -301,15 +301,15 @@ function calculate_latkan_20g_free_latkan(int $outers): int
     return $sixBlocks * 18 + $remFree;
 }
 
-function calculate_sankranti_offer(string $accountTier, ?string $orderDate, array $items): array
+function calculate_sankranti_offer(string $accountTier, ?string $orderDate, array $items, bool $offerEnabled = true): array
 {
     $dateStr = $orderDate ? substr((string)$orderDate, 0, 10) : '';
-    $isActiveDate = $dateStr >= SANKRANTI_OFFER_START && $dateStr <= SANKRANTI_OFFER_END;
+    $isActiveDate = $offerEnabled && ($dateStr >= SANKRANTI_OFFER_START && $dateStr <= SANKRANTI_OFFER_END);
     $isEligibleTier = ($accountTier === 'retailer');
     $zipper115gOuters = 0;
     $latkan20gOuters = 0;
 
-    if ($isActiveDate && $isEligibleTier) {
+    if ($offerEnabled && $isActiveDate && $isEligibleTier) {
         foreach ($items as $item) {
             $qty = max(0, (int)($item['qtyOuters'] ?? ($item['qty_outers'] ?? 0)));
             if ($qty <= 0) {
@@ -409,4 +409,18 @@ function format_order_rep_label(?array $userRow): string
         return "Office / Digital Desk ({$name})";
     }
     return $name;
+}
+
+function is_sankranti_offer_enabled_globally(PDO $pdo): bool
+{
+    try {
+        $stmt = $pdo->query('SELECT sankranti_offer_enabled FROM billing_settings WHERE id = 1 LIMIT 1');
+        $val = $stmt->fetchColumn();
+        if ($val === false || $val === null) {
+            return true;
+        }
+        return (bool)(int)$val;
+    } catch (Throwable $e) {
+        return true;
+    }
 }

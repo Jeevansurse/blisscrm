@@ -254,7 +254,12 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
     const taxMode: TaxMode = 'NONE';
     const defHsn = settings?.defaultHsn || '33074100';
     const defGst = 0;
-    const sk = calculateSankrantiOffer(ord.accountType, ord.orderDate, ord.items);
+    const sk = calculateSankrantiOffer(
+      ord.accountType,
+      ord.orderDate,
+      ord.items,
+      bootstrapData.sankrantiOfferEnabled !== false
+    );
     setDraftModal({
       docType,
       taxMode,
@@ -1326,7 +1331,8 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                                   const sk = calculateSankrantiOffer(
                                     o.accountType,
                                     o.orderDate,
-                                    o.items
+                                    o.items,
+                                    bootstrapData.sankrantiOfferEnabled !== false
                                   );
                                   return sk.totalFreeLatkanPcs > 0 ? (
                                     <span className="mt-0.5 inline-block px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 border border-emerald-300 text-[10px] font-semibold">
@@ -1456,7 +1462,8 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                                   const sk = calculateSankrantiOffer(
                                     o.accountType,
                                     o.orderDate,
-                                    o.items
+                                    o.items,
+                                    bootstrapData.sankrantiOfferEnabled !== false
                                   );
                                   return sk.totalFreeLatkanPcs > 0 ? (
                                     <span className="ml-1.5 inline-block px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 border border-emerald-300 text-[10px] font-semibold">

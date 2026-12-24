@@ -411,6 +411,36 @@ function handle_catalog_routes(PDO $pdo, string $method, string $route): bool
         ]);
     }
 
+    // PATCH /api/settings/sankranti-offer (Super Admin global master toggle: Yes = Apply Offer, No = Regular Rate)
+    if ($method === 'PATCH' && $route === '/settings/sankranti-offer') {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin']);
+
+        $body = read_json_body();
+        if (!array_key_exists('enabled', $body) || !is_bool($body['enabled'])) {
+            json_response(400, ['error' => 'Boolean field "enabled" is required.']);
+        }
+        $enabled = $body['enabled'] ? 1 : 0;
+        $pdo->exec("INSERT IGNORE INTO billing_settings (id, company_name) VALUES (1, 'AI Enterprises — Bliss Premium Agarbatti')");
+        try {
+            $pdo->prepare('UPDATE billing_settings SET sankranti_offer_enabled = :en WHERE id = 1')
+                ->execute([':en' => $enabled]);
+        } catch (Throwable $e) {
+            if (stripos($e->getMessage(), 'sankranti_offer_enabled') !== false) {
+                $pdo->exec('ALTER TABLE billing_settings ADD COLUMN sankranti_offer_enabled TINYINT(1) NOT NULL DEFAULT 1');
+                $pdo->prepare('UPDATE billing_settings SET sankranti_offer_enabled = :en WHERE id = 1')
+                    ->execute([':en' => $enabled]);
+            } else {
+                throw $e;
+            }
+        }
+
+        json_response(200, [
+            'ok' => true,
+            'sankrantiOfferEnabled' => (bool)$enabled,
+        ]);
+    }
+
     // POST /api/users (Create team user with local password)
     if ($method === 'POST' && $route === '/users') {
         $user = require_auth($pdo);

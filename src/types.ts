@@ -306,6 +306,7 @@ export interface ProductionBatch {
 export interface BootstrapPayload {
   currentUser: UserProfile;
   dateIST: string;
+  sankrantiOfferEnabled?: boolean;
   accountsTotalCount?: number;
   users: UserProfile[];
   products: Product[];
@@ -357,6 +358,7 @@ export interface BillingSettings {
   nextInvoiceSeq: number;
   nextEstimateSeq: number;
   nextChallanSeq: number;
+  sankrantiOfferEnabled?: boolean;
 }
 
 export interface InvoiceItemRecord {

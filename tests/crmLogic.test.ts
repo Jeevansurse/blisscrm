@@ -822,6 +822,39 @@ describe('Bliss CRM Core Business Logic', () => {
         { productName: 'Mixed 20gm Box', qtyOuters: 6 },
       ]).totalFreeLatkanPcs
     ).toBe(0);
+
+    // Super Admin Master Toggle OFF disables free Latkan Pcs globally while rates stay standard
+    const offOffer = calculateSankrantiOffer(
+      'retailer',
+      '2026-12-24',
+      [
+        { productName: 'Zipper 115g', qtyOuters: 4 },
+        { productName: 'Latkan 20g (Regular)', qtyOuters: 6 },
+      ],
+      false
+    );
+    expect(offOffer.isActiveDate).toBe(false);
+    expect(offOffer.totalFreeLatkanPcs).toBe(0);
+    expect(offOffer.summaryLabel).toBe('');
+    const waOff = buildShopkeeperWhatsAppReceipt({
+      businessName: 'Ambika Kirana',
+      tier: 'retailer',
+      dateIST: '2026-12-24',
+      items: [
+        {
+          productId: 1,
+          productName: 'Zipper 115g',
+          fragrance: 'Lavender + Lavender Gold',
+          qtyOuters: 2,
+          appliedRate: 840,
+          schemeApplied: '1 Outer = 24+4',
+          lineTotal: 1680,
+        },
+      ],
+      totalAmount: 1680,
+      sankrantiEnabled: false,
+    });
+    expect(waOff).not.toContain('FREE Latkan');
   });
 
   it('selects highest-accuracy valid GPS sample and builds direct navigation URLs', () => {

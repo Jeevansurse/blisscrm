@@ -90,7 +90,8 @@ function handle_order_routes(PDO $pdo, string $method, string $route): bool
                 }
             }
             [$validatedItems, $computedTotal] = compute_validated_order_items($pdo, $items, $effectiveTier);
-            $sankranti = calculate_sankranti_offer($tier, $orderDate, $validatedItems);
+            $sankrantiEnabled = is_sankranti_offer_enabled_globally($pdo);
+            $sankranti = calculate_sankranti_offer($tier, $orderDate, $validatedItems, $sankrantiEnabled);
             if ($sankranti['totalFreeLatkanPcs'] > 0) {
                 $sankrantiTag = $sankranti['summaryLabel'];
             }
@@ -363,7 +364,8 @@ function handle_order_routes(PDO $pdo, string $method, string $route): bool
             $remarks = array_key_exists('remarks', $body) && is_string($body['remarks'])
                 ? substr(trim($body['remarks']), 0, 500)
                 : (string)($existing['remarks'] ?? '');
-            $sankranti = calculate_sankranti_offer($tier, (string)$existing['order_date'], $validatedItems);
+            $sankrantiEnabled = is_sankranti_offer_enabled_globally($pdo);
+            $sankranti = calculate_sankranti_offer($tier, (string)$existing['order_date'], $validatedItems, $sankrantiEnabled);
             $remarks = append_unique_remark_tag($remarks, 'Sankranti Offer:', $sankranti['summaryLabel']);
             $remarks = substr($remarks, 0, 500);
             $reasonToSave = $rateChangeReason !== '' ? $rateChangeReason : ($existing['rate_change_reason'] ?? null);

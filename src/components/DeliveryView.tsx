@@ -452,15 +452,16 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
       }),
       { pending: 0, dispatched: 0, delivered: 0, totalOuters: 0, totalAmount: 0 }
     );
+    const sankrantiEnabled = data.sankrantiOfferEnabled !== false;
     const totalFreeLatkanPcs = filteredOrders.reduce((sum, o) => {
       if (o.dispatchStatus === 'Cancelled') return sum;
       return (
         sum +
-        calculateSankrantiOffer(o.accountType, o.orderDate, o.items).totalFreeLatkanPcs
+        calculateSankrantiOffer(o.accountType, o.orderDate, o.items, sankrantiEnabled).totalFreeLatkanPcs
       );
     }, 0);
     return { ...base, totalFreeLatkanPcs };
-  }, [packingSummary, filteredOrders]);
+  }, [packingSummary, filteredOrders, data.sankrantiOfferEnabled]);
 
   const handleDownloadPackingExcel = async () => {
     if (packingSummary.length === 0 || exporting) return;
@@ -715,10 +716,12 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
 
       const orderRows: Row[] = sortedForExport.map((o) => {
         const outers = o.items.reduce((s, it) => s + Number(it.qtyOuters || 0), 0);
+        const sankrantiEnabled = data.sankrantiOfferEnabled !== false;
         const freeLatkan = calculateSankrantiOffer(
           o.accountType,
           o.orderDate,
-          o.items
+          o.items,
+          sankrantiEnabled
         ).totalFreeLatkanPcs;
         const itemsSummary = o.items
           .map((it) => `${it.productName || `SKU #${it.productId}`} (${it.fragrance}) x ${it.qtyOuters}`)
@@ -754,7 +757,12 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
           o.dispatchStatus === 'Cancelled'
             ? sum
             : sum +
-              calculateSankrantiOffer(o.accountType, o.orderDate, o.items).totalFreeLatkanPcs,
+              calculateSankrantiOffer(
+                o.accountType,
+                o.orderDate,
+                o.items,
+                data.sankrantiOfferEnabled !== false
+              ).totalFreeLatkanPcs,
         0
       );
       const totalOrderAmountAll = sortedForExport.reduce(
@@ -1532,7 +1540,12 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                             Rep: {o.repName} · {o.orderDate} ({formatTimeIST(o.createdAt)})
                           </p>
                           {(() => {
-                            const sk = calculateSankrantiOffer(o.accountType, o.orderDate, o.items);
+                            const sk = calculateSankrantiOffer(
+                              o.accountType,
+                              o.orderDate,
+                              o.items,
+                              data.sankrantiOfferEnabled !== false
+                            );
                             return sk.totalFreeLatkanPcs > 0 ? (
                               <span className="mt-1 inline-block px-2 py-0.5 rounded bg-emerald-100 border border-emerald-300 text-emerald-900 text-[10px] font-bold">
                                 +{sk.totalFreeLatkanPcs} FREE Latkan Pcs (Sankranti Offer)
@@ -1929,7 +1942,12 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                       </div>
                     ))}
                     {(() => {
-                      const sk = calculateSankrantiOffer(o.accountType, o.orderDate, o.items);
+                      const sk = calculateSankrantiOffer(
+                        o.accountType,
+                        o.orderDate,
+                        o.items,
+                        data.sankrantiOfferEnabled !== false
+                      );
                       return sk.totalFreeLatkanPcs > 0 ? (
                         <p className="text-emerald-900 bg-emerald-50 border border-emerald-300 rounded-lg px-2.5 py-1.5 font-semibold">
                           {sk.summaryLabel}
@@ -2172,7 +2190,8 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                 const sk = calculateSankrantiOffer(
                   dispatchModalOrder.accountType,
                   dispatchModalOrder.orderDate,
-                  dispatchModalOrder.items
+                  dispatchModalOrder.items,
+                  data.sankrantiOfferEnabled !== false
                 );
                 return sk.totalFreeLatkanPcs > 0 ? (
                   <div className="mt-1.5 pt-1.5 border-t border-emerald-200 bg-emerald-50 rounded-lg px-2.5 py-1.5 text-emerald-900 font-semibold">

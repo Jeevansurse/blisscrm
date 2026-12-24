@@ -40,6 +40,7 @@ interface ProductionAndPricingViewProps {
     notes: string
   ) => Promise<void>;
   onRecalculateMargins?: () => Promise<void>;
+  onToggleSankrantiOffer?: (enabled: boolean) => Promise<void>;
   onUpdateAccount: (accountId: string, payload: any) => Promise<void>;
   onSearchAccounts?: (q: string, tier: string) => Promise<Account[]>;
   onCreateUser: (payload: {
@@ -90,6 +91,7 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
   onDeleteProduct,
   onUpdatePrice,
   onRecalculateMargins,
+  onToggleSankrantiOffer,
   onUpdateAccount,
   onSearchAccounts,
   onCreateUser,
@@ -103,6 +105,10 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
   >('batches');
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [togglingSankranti, setTogglingSankranti] = useState(false);
+  const sankrantiOfferEnabled = data.sankrantiOfferEnabled !== false;
+  const canToggleSankranti =
+    actualRole === 'superadmin' && activeRole === 'superadmin' && Boolean(onToggleSankrantiOffer);
 
   const activeProducts = useMemo(
     () => data.products.filter((p) => p.isActive),
@@ -983,11 +989,72 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
                 New Wholesalers get a 1-time <strong>₹5,000</strong> Trial MOQ; subsequent orders require <strong>₹20,000</strong> MOQ (below MOQ automatically bills at Retailer rate).
               </p>
             </div>
-            <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-amber-950">
-              <p className="font-semibold">Makar Sankranti Offer (6 Dec 2026 – 14 Jan 2027 · Retailers Only)</p>
-              <p className="text-[11px] text-amber-900 mt-0.5">
-                <strong>115g Zipper / Mixed 115g:</strong> 1→6, 2→18, 4→40 Free Latkan Pcs ·{' '}
-                <strong>20g Latkan Reg/Prem &amp; Mixed 20gm Latkan:</strong> 1→6, 3→12, 6→18 Free Latkan Pcs.
+            <div
+              className={`rounded-xl border px-3.5 py-2.5 ${
+                sankrantiOfferEnabled
+                  ? 'border-amber-200 bg-amber-50/80 text-amber-950'
+                  : 'border-zinc-200 bg-zinc-50 text-zinc-800'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <p className="font-semibold">
+                    Makar Sankranti Offer (6 Dec 2026 – 14 Jan 2027 · Retailers Only)
+                  </p>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                      sankrantiOfferEnabled
+                        ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                        : 'bg-zinc-200 text-zinc-700'
+                    }`}
+                  >
+                    {sankrantiOfferEnabled ? 'ON · Free Latkan Active' : 'OFF · Regular Rate'}
+                  </span>
+                </div>
+                {canToggleSankranti && onToggleSankrantiOffer && (
+                  <button
+                    type="button"
+                    disabled={togglingSankranti}
+                    onClick={async () => {
+                      const next = !sankrantiOfferEnabled;
+                      setTogglingSankranti(true);
+                      setErrorMsg(null);
+                      try {
+                        await onToggleSankrantiOffer(next);
+                        setNotice(
+                          next
+                            ? 'Makar Sankranti Offer turned ON — eligible Retailer orders now include Free Latkan pieces.'
+                            : 'Makar Sankranti Offer turned OFF — all orders now proceed at Regular Rate (0 Free Latkan pieces).'
+                        );
+                      } catch (err: any) {
+                        setErrorMsg(err?.message || 'Could not update Sankranti Offer status.');
+                      } finally {
+                        setTogglingSankranti(false);
+                      }
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold text-white transition-colors cursor-pointer disabled:opacity-50 ${
+                      sankrantiOfferEnabled
+                        ? 'bg-zinc-800 hover:bg-zinc-900'
+                        : 'bg-emerald-700 hover:bg-emerald-800'
+                    }`}
+                  >
+                    {togglingSankranti
+                      ? 'Saving...'
+                      : sankrantiOfferEnabled
+                      ? 'Turn OFF (Use Regular Rate)'
+                      : 'Turn ON Sankranti Offer'}
+                  </button>
+                )}
+              </div>
+              <p className={`text-[11px] mt-0.5 ${sankrantiOfferEnabled ? 'text-amber-900' : 'text-zinc-600'}`}>
+                {sankrantiOfferEnabled ? (
+                  <>
+                    <strong>115g Zipper / Mixed 115g:</strong> 1→6, 2→18, 4→40 Free Latkan Pcs ·{' '}
+                    <strong>20g Latkan Reg/Prem &amp; Mixed 20gm Latkan:</strong> 1→6, 3→12, 6→18 Free Latkan Pcs.
+                  </>
+                ) : (
+                  'Paused by Super Admin — orders proceed with standard catalog Regular Rates and 0 Free Latkan pieces.'
+                )}
               </p>
             </div>
           </div>
