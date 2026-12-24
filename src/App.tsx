@@ -892,6 +892,9 @@ export default function App() {
                   onUpdateProduct={(productId, payload) =>
                     authedCall(`/api/products/${productId}`, 'PATCH', payload)
                   }
+                  onDeleteProduct={(productId) =>
+                    authedCall(`/api/products/${productId}`, 'DELETE')
+                  }
                   onUpdatePrice={(id, priceWithScheme, priceWithoutScheme, notes) =>
                     authedCall(`/api/prices/${id}`, 'PATCH', {
                       priceWithScheme,

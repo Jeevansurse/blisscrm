@@ -252,15 +252,14 @@ function evaluate_wholesaler_moq(string $accountTier, int $bookedOrderCount, flo
 
 function classify_sankranti_product(?string $productName): ?string
 {
-    $n = strtolower(trim((string)$productName));
+    $n = strtolower((string)preg_replace('/\s+/', ' ', trim((string)$productName)));
     if ($n === '') {
         return null;
     }
-    if (str_contains($n, '115') && str_contains($n, 'zipper')) {
+    if (in_array($n, ['zipper 115g', 'mixed 115 gm zipper'], true)) {
         return 'zipper_115g';
     }
-    if ((str_contains($n, '20g') || str_contains($n, '20 g') || str_contains($n, '20 gm'))
-        && (str_contains($n, 'latkan') || str_contains($n, 'mix'))) {
+    if (in_array($n, ['latkan 20g (regular)', 'latkan 20g (premium)', 'mixed 20gm latkan', 'mix 20g outer'], true)) {
         return 'latkan_20g';
     }
     return null;

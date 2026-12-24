@@ -280,6 +280,48 @@ function handle_catalog_routes(PDO $pdo, string $method, string $route): bool
         json_response(200, $sel->fetch() ?: []);
     }
 
+    // DELETE /api/products/:id (Safe Delete for unused SKUs; Safe Archive is_active=0 when linked to orders/invoices/batches)
+    if ($method === 'DELETE' && preg_match('#^/products/(\d+)$#', $route, $m)) {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin', 'marketing_coordinator']);
+
+        $productId = (int)$m[1];
+        $sel = $pdo->prepare('SELECT id, product_name FROM products WHERE id = :id LIMIT 1');
+        $sel->execute([':id' => $productId]);
+        $existing = $sel->fetch();
+        if (!$existing) {
+            json_response(404, ['error' => 'Product not found.']);
+        }
+
+        $usedStmt = $pdo->prepare(
+            'SELECT
+                (SELECT COUNT(*) FROM order_items WHERE product_id = :p1)
+                + (SELECT COUNT(*) FROM inventory_ledger WHERE product_id = :p2)
+                + (SELECT COUNT(*) FROM production_batches WHERE product_id = :p3)
+                + (SELECT COUNT(*) FROM invoice_items WHERE product_id = :p4) AS ref_count'
+        );
+        $usedStmt->execute([':p1' => $productId, ':p2' => $productId, ':p3' => $productId, ':p4' => $productId]);
+        $refCount = (int)$usedStmt->fetchColumn();
+
+        if ($refCount === 0) {
+            $pdo->prepare('DELETE FROM products WHERE id = :id')->execute([':id' => $productId]);
+            json_response(200, [
+                'ok' => true,
+                'mode' => 'deleted',
+                'id' => $productId,
+                'message' => "\"{$existing['product_name']}\" deleted permanently (it had no orders, stock, or invoice records).",
+            ]);
+        }
+
+        $pdo->prepare('UPDATE products SET is_active = 0 WHERE id = :id')->execute([':id' => $productId]);
+        json_response(200, [
+            'ok' => true,
+            'mode' => 'archived',
+            'id' => $productId,
+            'message' => "\"{$existing['product_name']}\" is used in past orders/stock/invoices, so it was archived (Inactive) — hidden from new orders while keeping all past invoices & tallies 100% safe.",
+        ]);
+    }
+
     // PATCH /api/prices/:id
     if ($method === 'PATCH' && preg_match('#^/prices/(\d+)$#', $route, $m)) {
         $user = require_auth($pdo);

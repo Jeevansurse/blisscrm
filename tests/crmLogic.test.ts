@@ -813,6 +813,15 @@ describe('Bliss CRM Core Business Logic', () => {
       calculateSankrantiOffer('wholesaler', '2026-12-24', [{ productName: 'Zipper 115g', qtyOuters: 4 }])
         .totalFreeLatkanPcs
     ).toBe(0);
+
+    // Custom / Per Dozen / Box SKUs must NEVER receive Sankranti free pcs
+    expect(
+      calculateSankrantiOffer('retailer', '2026-12-24', [
+        { productName: 'Mixed 20 gm Latkan per dozen', qtyOuters: 6 },
+        { productName: 'Mixed 115 gm Zippers Per Dozen', qtyOuters: 4 },
+        { productName: 'Mixed 20gm Box', qtyOuters: 6 },
+      ]).totalFreeLatkanPcs
+    ).toBe(0);
   });
 
   it('selects highest-accuracy valid GPS sample and builds direct navigation URLs', () => {

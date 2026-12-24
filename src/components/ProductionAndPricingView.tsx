@@ -32,6 +32,7 @@ interface ProductionAndPricingViewProps {
   onUpdateRawMaterial: (id: number, currentStock: number, minReorderLevel: number) => Promise<void>;
   onCreateProduct: (payload: any) => Promise<void>;
   onUpdateProduct: (productId: number, payload: any) => Promise<void>;
+  onDeleteProduct?: (productId: number) => Promise<any>;
   onUpdatePrice: (
     id: number,
     priceWithScheme: number,
@@ -86,6 +87,7 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
   onUpdateRawMaterial,
   onCreateProduct,
   onUpdateProduct,
+  onDeleteProduct,
   onUpdatePrice,
   onRecalculateMargins,
   onUpdateAccount,
@@ -159,6 +161,8 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
   >({});
   const [savingPriceId, setSavingPriceId] = useState<number | null>(null);
   const [syncingMargins, setSyncingMargins] = useState(false);
+  const [deletingProductId, setDeletingProductId] = useState<number | null>(null);
+  const [showArchivedProducts, setShowArchivedProducts] = useState(false);
 
   // Team role edits & new user creation
   const [userDrafts, setUserDrafts] = useState<
@@ -928,6 +932,15 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
             </div>
             {canManageData && (
               <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex items-center gap-1.5 text-xs text-zinc-600 px-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={showArchivedProducts}
+                    onChange={(e) => setShowArchivedProducts(e.target.checked)}
+                    className="h-3.5 w-3.5 accent-amber-800"
+                  />
+                  Show Archived
+                </label>
                 {onRecalculateMargins && (
                   <button
                     type="button"
@@ -1109,7 +1122,9 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-100">
-                {data.products.map((prod) => {
+                {data.products
+                  .filter((prod) => showArchivedProducts || prod.isActive)
+                  .map((prod) => {
                   const tiers = (['retailer', 'wholesaler', 'distributor'] as const).map((t) =>
                     data.prices.find((pr) => pr.productId === prod.id && pr.tier === t)
                   );
@@ -1253,14 +1268,52 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
                       })}
                       {canManageData && (
                         <td className="py-3 text-right align-top">
-                          <button
-                            type="button"
-                            onClick={() => openProductEditor(prod)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700 font-medium cursor-pointer"
-                          >
-                            <Edit3 className="w-3 h-3" />
-                            Edit
-                          </button>
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => openProductEditor(prod)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700 font-medium cursor-pointer"
+                            >
+                              <Edit3 className="w-3 h-3" />
+                              Edit
+                            </button>
+                            {onDeleteProduct && (
+                              <button
+                                type="button"
+                                disabled={deletingProductId === prod.id}
+                                onClick={async () => {
+                                  if (
+                                    !window.confirm(
+                                      `Delete or archive "${prod.productName}"?\n\n• If it was never used on any order, invoice, or stock batch, it will be deleted permanently.\n• If it has past orders or invoices, it will be safely marked Inactive/Archived so invoices stay 100% intact.`
+                                    )
+                                  ) {
+                                    return;
+                                  }
+                                  setDeletingProductId(prod.id);
+                                  setNotice(null);
+                                  setErrorMsg(null);
+                                  try {
+                                    const res = await onDeleteProduct(prod.id);
+                                    setNotice(
+                                      res?.message ||
+                                        `Updated "${prod.productName}" cleanly without affecting past invoices.`
+                                    );
+                                  } catch (err: any) {
+                                    setErrorMsg(
+                                      err?.message || 'Could not remove or archive product.'
+                                    );
+                                  } finally {
+                                    setDeletingProductId(null);
+                                  }
+                                }}
+                                title="Safely delete unused SKU or archive if used in orders/invoices"
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-red-200 bg-white hover:bg-red-50 text-red-700 font-medium cursor-pointer disabled:opacity-50"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                {deletingProductId === prod.id ? '...' : 'Delete'}
+                              </button>
+                            )}
+                          </div>
                         </td>
                       )}
                     </tr>

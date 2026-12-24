@@ -404,15 +404,18 @@ export type SankrantiOfferRange = 'zipper_115g' | 'latkan_20g' | null;
  * - 20g Latkan Range: Latkan 20g (Regular), Latkan 20g (Premium), Mixed 20gm Latkan
  */
 export function classifySankrantiProduct(productName?: string | null): SankrantiOfferRange {
-  const n = (productName || '').trim().toLowerCase();
+  const n = (productName || '').trim().toLowerCase().replace(/\s+/g, ' ');
   if (!n) return null;
-  if (n.includes('115') && n.includes('zipper')) {
+  if (n === 'zipper 115g' || n === 'mixed 115 gm zipper') {
     return 'zipper_115g';
   }
-  if (n.includes('20g') || n.includes('20 g') || n.includes('20 gm')) {
-    if (n.includes('latkan') || n.includes('mix')) {
-      return 'latkan_20g';
-    }
+  if (
+    n === 'latkan 20g (regular)' ||
+    n === 'latkan 20g (premium)' ||
+    n === 'mixed 20gm latkan' ||
+    n === 'mix 20g outer'
+  ) {
+    return 'latkan_20g';
   }
   return null;
 }

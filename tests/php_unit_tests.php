@@ -118,6 +118,13 @@ $skWholesaler = calculate_sankranti_offer('wholesaler', '2026-12-24', [
 ]);
 assert_same(0, $skWholesaler['totalFreeLatkanPcs'], 'wholesaler excluded from retailer sankranti offer');
 
+$skCustomDozen = calculate_sankranti_offer('retailer', '2026-12-24', [
+    ['product_name' => 'Mixed 20 gm Latkan per dozen', 'qty_outers' => 6],
+    ['product_name' => 'Mixed 115 gm Zippers Per Dozen', 'qty_outers' => 4],
+    ['product_name' => 'Mixed 20gm Box', 'qty_outers' => 6],
+]);
+assert_same(0, $skCustomDozen['totalFreeLatkanPcs'], 'custom dozen/box SKUs get zero sankranti offer');
+
 // 12. Route KM calculation with jitter filter
 $km = compute_route_km([
     ['lat' => 19.876, 'lng' => 75.343, 'source' => 'checkin'],
