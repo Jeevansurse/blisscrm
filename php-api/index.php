@@ -918,7 +918,7 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
             'accountPhone' => $acc ? (string)$acc['phone'] : '',
             'accountLat' => $accLat,
             'accountLng' => $accLng,
-            'repName' => $rep ? (string)$rep['full_name'] : 'Unknown Rep',
+            'repName' => format_order_rep_label($rep),
             'items' => $itemsByOrder[$o['id']] ?? [],
         ];
     };
@@ -1324,10 +1324,10 @@ try {
                 foreach ($accStmt->fetchAll() as $a) {
                     $accMap[(string)$a['id']] = $a;
                 }
-                $uRows = $pdo->query('SELECT id, full_name FROM users')->fetchAll();
+                $uRows = $pdo->query('SELECT id, full_name, role FROM users')->fetchAll();
                 $uMap = [];
                 foreach ($uRows as $u) {
-                    $uMap[(string)$u['id']] = (string)$u['full_name'];
+                    $uMap[(string)$u['id']] = format_order_rep_label($u);
                 }
                 foreach ($rows as $o) {
                     $acc = $accMap[(string)$o['account_id']] ?? null;

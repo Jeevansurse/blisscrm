@@ -12,6 +12,7 @@ import {
   Phone,
   Plus,
   Search,
+  ShieldAlert,
   ShoppingBag,
   Trash2,
   X,
@@ -86,6 +87,9 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
 
   const [selectedRepId, setSelectedRepId] = useState<string>(() => {
     if (data.currentUser.role === 'sales_rep') return data.currentUser.id;
+    if (activeRole === 'marketing_coordinator' || activeRole === 'superadmin') {
+      return data.currentUser.id;
+    }
     return data.users.find((u) => u.role === 'sales_rep' && u.isActive)?.id || '';
   });
   const [logRepFilter, setLogRepFilter] = useState<string>('All');
@@ -232,10 +236,13 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
       setSelectedRepId(data.currentUser.id);
       return;
     }
-    if (!selectedRepId || !salesReps.some((r) => r.id === selectedRepId)) {
-      setSelectedRepId(salesReps[0]?.id || '');
+    if (canRemotePunch && selectedRepId === data.currentUser.id) {
+      return;
     }
-  }, [salesReps, selectedRepId, data.currentUser.id, data.currentUser.role]);
+    if (!selectedRepId || !salesReps.some((r) => r.id === selectedRepId)) {
+      setSelectedRepId(canRemotePunch ? data.currentUser.id : salesReps[0]?.id || '');
+    }
+  }, [salesReps, selectedRepId, canRemotePunch, data.currentUser.id, data.currentUser.role]);
 
   useEffect(() => {
     if (!selectedAccountId && data.accounts[0]) {
@@ -1039,6 +1046,13 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
               Read-Only Field Monitoring Mode ({activeRole === 'owner' ? 'Chairman / Owner' : 'Admin'}) — Field check-ins and order booking are disabled for this role.
             </span>
           </div>
+        ) : canRemotePunch && selectedRepId === data.currentUser.id ? (
+          <div className="mt-5 pt-4 border-t border-zinc-100 rounded-xl bg-indigo-50/70 border border-indigo-200 px-4 py-3 flex items-center justify-between gap-3 text-xs text-indigo-950">
+            <span className="inline-flex items-center gap-2 font-medium">
+              <ShieldAlert className="w-4 h-4 text-indigo-700 shrink-0" />
+              Office / Digital Desk ({data.currentUser.fullName}) selected — Orders will be logged as Office / Digital Desk. Select a Field Rep above to record 7:45 AM / 9:30 AM field attendance.
+            </span>
+          </div>
         ) : (
           <div className="mt-5 pt-4 border-t border-zinc-100 grid grid-cols-1 md:grid-cols-2 gap-3">
             <div className="flex items-center justify-between gap-3 rounded-xl bg-zinc-50 border border-zinc-200/80 px-4 py-3">
@@ -1194,7 +1208,9 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
                         const rBeat = data.dailyBeats.find((b) => b.salesRepId === r.id);
                         const zoneLabel = rBeat?.zoneName
                           ? `${rBeat.zoneName} (Today)`
-                          : r.assignedZone || 'All Zones';
+                          : r.assignedZone && r.assignedZone.trim().toLowerCase() !== 'all'
+                          ? r.assignedZone
+                          : 'All Zones (No Beat Today)';
                         return (
                           <option key={r.id} value={r.id}>
                             {r.fullName} — {zoneLabel}
@@ -1914,7 +1930,12 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
                 onChange={(e) => setLogRepFilter(e.target.value)}
                 className="min-h-[36px] border border-zinc-200 rounded-lg px-2.5 text-xs bg-zinc-50 text-zinc-800"
               >
-                <option value="All">All Field Reps ({salesReps.length})</option>
+                <option value="All">All Reps &amp; Office Desk</option>
+                {canRemotePunch && (
+                  <option value={data.currentUser.id}>
+                    Office / Digital Desk ({data.currentUser.fullName})
+                  </option>
+                )}
                 {salesReps.map((r) => (
                   <option key={r.id} value={r.id}>
                     {r.fullName}

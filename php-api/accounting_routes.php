@@ -477,7 +477,7 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
             : null;
 
         if ($orderId !== null) {
-            $ordStmt = $pdo->prepare('SELECT o.*, u.full_name AS rep_name FROM orders o LEFT JOIN users u ON u.id = o.sales_rep_id WHERE o.id = :oid LIMIT 1');
+            $ordStmt = $pdo->prepare('SELECT o.*, u.full_name AS rep_name, u.role AS rep_role FROM orders o LEFT JOIN users u ON u.id = o.sales_rep_id WHERE o.id = :oid LIMIT 1');
             $ordStmt->execute([':oid' => $orderId]);
             $ordRow = $ordStmt->fetch();
             if ($ordRow) {
@@ -485,7 +485,10 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
                     json_response(400, ['error' => 'Approval Pending: Sales Manager or Chairman must approve the order rates before generating this bill.']);
                 }
                 if ($bookedByName === null && !empty($ordRow['rep_name'])) {
-                    $bookedByName = (string)$ordRow['rep_name'];
+                    $bookedByName = format_order_rep_label([
+                        'full_name' => $ordRow['rep_name'],
+                        'role' => $ordRow['rep_role'] ?? 'sales_rep',
+                    ]);
                 }
                 if ($orderRef === null) {
                     $dtOrd = new DateTimeImmutable((string)$ordRow['created_at'], $istTz);

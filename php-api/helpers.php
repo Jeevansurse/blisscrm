@@ -394,3 +394,19 @@ function compute_route_km(array $points): float
     }
     return round($totalKm, 1);
 }
+
+function format_order_rep_label(?array $userRow): string
+{
+    if (!$userRow) {
+        return 'Unknown Rep';
+    }
+    $name = trim((string)($userRow['full_name'] ?? ''));
+    if ($name === '') {
+        return 'Unknown Rep';
+    }
+    $role = (string)($userRow['role'] ?? 'sales_rep');
+    if ($role !== 'sales_rep') {
+        return "Office / Digital Desk ({$name})";
+    }
+    return $name;
+}

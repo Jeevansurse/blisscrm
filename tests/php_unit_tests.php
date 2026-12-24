@@ -133,4 +133,10 @@ $km = compute_route_km([
 ]);
 assert_same(true, $km > 2.0 && $km < 3.0, 'route km filters <30m jitter and sums real distance');
 
+// 13. Order rep label formatting for Office/Digital Desk vs Field Sales Rep
+assert_same('Mr. Nagori Saiffuddin', format_order_rep_label(['full_name' => 'Mr. Nagori Saiffuddin', 'role' => 'sales_rep']), 'sales_rep shows plain name');
+assert_same('Office / Digital Desk (Super Admin)', format_order_rep_label(['full_name' => 'Super Admin', 'role' => 'superadmin']), 'superadmin shows Office / Digital Desk label');
+assert_same('Office / Digital Desk (Coordinator)', format_order_rep_label(['full_name' => 'Coordinator', 'role' => 'marketing_coordinator']), 'marketing_coordinator shows Office / Digital Desk label');
+assert_same('Unknown Rep', format_order_rep_label(null), 'null user falls back safely');
+
 echo "PHP_UNIT_TESTS_PASSED\n";
