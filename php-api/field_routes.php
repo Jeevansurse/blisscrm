@@ -1083,7 +1083,7 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
     // GET /api/reports/range?dateFrom=YYYY-MM-DD&dateTo=YYYY-MM-DD (Vitals range summary, Attendance & Detailed Excel data)
     if ($method === 'GET' && $route === '/reports/range') {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'owner', 'admin', 'marketing_coordinator', 'sales_manager']);
+        require_roles($user, ['superadmin']);
 
         $today = today_ist();
         $rawFrom = $_GET['dateFrom'] ?? $today;

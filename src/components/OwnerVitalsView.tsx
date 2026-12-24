@@ -81,6 +81,8 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
   const [attendancePage, setAttendancePage] = useState(1);
   const [beatError, setBeatError] = useState<string | null>(null);
 
+  const canAccessRangeReports = actualRole === 'superadmin' && activeRole === 'superadmin';
+
   const activeRange = useMemo(
     () =>
       resolveDateRange(rangePreset, data.dateIST, rangeMonthStr, rangeCustomFrom, rangeCustomTo),
@@ -88,7 +90,11 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
   );
 
   useEffect(() => {
-    if (!onFetchRangeReport) return;
+    if (!canAccessRangeReports || !onFetchRangeReport) {
+      setRangeReport(null);
+      setRangeError(null);
+      return;
+    }
     let cancelled = false;
     setLoadingRange(true);
     setRangeError(null);
@@ -105,7 +111,7 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [onFetchRangeReport, activeRange.dateFrom, activeRange.dateTo, data.orders.length, data.dailyBeats.length]);
+  }, [canAccessRangeReports, onFetchRangeReport, activeRange.dateFrom, activeRange.dateTo, data.orders.length, data.dailyBeats.length]);
   const [beatNotice, setBeatNotice] = useState<string | null>(null);
   const [beatForm, setBeatForm] = useState(() => {
     const firstRep = data.users.find((u) => u.role === 'sales_rep' && u.isActive);
@@ -944,119 +950,123 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Global Vitals Date Range Filter & Detailed Excel Download */}
-      <section className="bg-white border border-zinc-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="space-y-1">
-          <h2 className="font-display text-sm font-semibold text-zinc-900">
-            Performance, Attendance &amp; Date-Range Reports
-          </h2>
-          <DateRangeBar
-            preset={rangePreset}
-            monthStr={rangeMonthStr}
-            customFrom={rangeCustomFrom}
-            customTo={rangeCustomTo}
-            maxDate={data.dateIST}
-            loading={loadingRange}
-            label={`Range: ${activeRange.label}`}
-            onChange={({ preset, monthStr, customFrom, customTo }) => {
-              setRangePreset(preset);
-              if (monthStr !== undefined) setRangeMonthStr(monthStr);
-              if (customFrom !== undefined) setRangeCustomFrom(customFrom);
-              if (customTo !== undefined) setRangeCustomTo(customTo);
-            }}
-          />
-        </div>
-        {onFetchRangeReport && (
-          <button
-            type="button"
-            disabled={!rangeReport || loadingRange || exportingRangeXlsx}
-            onClick={exportDetailedRangeExcel}
-            className="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
-          >
-            <FileSpreadsheet className="w-4 h-4" />
-            {exportingRangeXlsx
-              ? 'Generating Excel...'
-              : 'Download Detailed Report (.xlsx)'}
-          </button>
-        )}
-      </section>
-
-      {rangeError && (
-        <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800">
-          {rangeError}
-        </div>
-      )}
-
-      {rangePreset !== 'today' && rangeReport && (
-        <section className="bg-white border border-amber-200 rounded-2xl p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="font-display text-base font-semibold text-zinc-900">
-                Rep-Wise Summary ({activeRange.label})
-              </h3>
-              <p className="text-xs text-zinc-500">
-                Visits: <strong>{rangeReport.totals.visits}</strong> · Booked Orders:{' '}
-                <strong>{rangeReport.totals.bookedOrders}</strong> · New Shops:{' '}
-                <strong>{rangeReport.totals.newShopsAdded}</strong> · Samples:{' '}
-                <strong>{rangeReport.totals.samplePieces} pcs</strong> · Route KM:{' '}
-                <strong>{rangeReport.totals.totalKm.toFixed(1)} km</strong> · Booking Value:{' '}
-                <strong className="text-emerald-700">{formatINR(rangeReport.totals.revenue)}</strong>
-              </p>
+      {/* Global Vitals Date Range Filter & Detailed Excel Download (Super Admin only) */}
+      {canAccessRangeReports && (
+        <>
+          <section className="bg-white border border-zinc-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-1">
+              <h2 className="font-display text-sm font-semibold text-zinc-900">
+                Performance, Attendance &amp; Date-Range Reports
+              </h2>
+              <DateRangeBar
+                preset={rangePreset}
+                monthStr={rangeMonthStr}
+                customFrom={rangeCustomFrom}
+                customTo={rangeCustomTo}
+                maxDate={data.dateIST}
+                loading={loadingRange}
+                label={`Range: ${activeRange.label}`}
+                onChange={({ preset, monthStr, customFrom, customTo }) => {
+                  setRangePreset(preset);
+                  if (monthStr !== undefined) setRangeMonthStr(monthStr);
+                  if (customFrom !== undefined) setRangeCustomFrom(customFrom);
+                  if (customTo !== undefined) setRangeCustomTo(customTo);
+                }}
+              />
             </div>
-          </div>
+            {onFetchRangeReport && (
+              <button
+                type="button"
+                disabled={!rangeReport || loadingRange || exportingRangeXlsx}
+                onClick={exportDetailedRangeExcel}
+                className="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
+              >
+                <FileSpreadsheet className="w-4 h-4" />
+                {exportingRangeXlsx
+                  ? 'Generating Excel...'
+                  : 'Download Detailed Report (.xlsx)'}
+              </button>
+            )}
+          </section>
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-zinc-200 text-zinc-500">
-                  <th className="py-2 pr-3 font-medium">Sales Rep</th>
-                  <th className="py-2 pr-3 font-medium text-right">Days</th>
-                  <th className="py-2 pr-3 font-medium text-right">Visits</th>
-                  <th className="py-2 pr-3 font-medium text-right">Orders</th>
-                  <th className="py-2 pr-3 font-medium text-right">New Shops</th>
-                  <th className="py-2 pr-3 font-medium text-right">Samples</th>
-                  <th className="py-2 pr-3 font-medium text-right">After 1st Photo</th>
-                  <th className="py-2 pr-3 font-medium text-right">KM</th>
-                  <th className="py-2 font-medium text-right">Booking / Target</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-100">
-                {rangeReport.repSummary.map((r) => {
-                  const pct =
-                    r.targetRevenue > 0 ? Math.round((r.achievedRevenue / r.targetRevenue) * 100) : 0;
-                  return (
-                    <tr key={r.repId} className="hover:bg-zinc-50/70">
-                      <td className="py-2.5 pr-3 font-semibold text-zinc-900">
-                        {r.repName}
-                        {r.zone && <span className="block text-[10px] font-normal text-zinc-500">{r.zone}</span>}
-                      </td>
-                      <td className="py-2.5 pr-3 text-right font-mono-num">{r.daysPresent}</td>
-                      <td className="py-2.5 pr-3 text-right font-mono-num">{r.visits}</td>
-                      <td className="py-2.5 pr-3 text-right font-mono-num font-semibold text-emerald-700">
-                        {r.bookedOrders}
-                      </td>
-                      <td className="py-2.5 pr-3 text-right font-mono-num text-violet-700 font-semibold">
-                        {r.newShopsAdded}
-                      </td>
-                      <td className="py-2.5 pr-3 text-right font-mono-num">{r.samplePieces} pcs</td>
-                      <td className="py-2.5 pr-3 text-right font-mono-num font-semibold text-amber-800">
-                        {r.clicksAfterFirstPhoto}
-                      </td>
-                      <td className="py-2.5 pr-3 text-right font-mono-num">{r.totalKm.toFixed(1)}</td>
-                      <td className="py-2.5 text-right font-mono-num whitespace-nowrap">
-                        <strong>{formatINR(r.achievedRevenue)}</strong>{' '}
-                        <span className="text-zinc-400">/ {formatINR(r.targetRevenue)}</span>{' '}
-                        <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">
-                          {pct}%
-                        </span>
-                      </td>
+          {rangeError && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800">
+              {rangeError}
+            </div>
+          )}
+
+          {rangePreset !== 'today' && rangeReport && (
+            <section className="bg-white border border-amber-200 rounded-2xl p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-display text-base font-semibold text-zinc-900">
+                    Rep-Wise Summary ({activeRange.label})
+                  </h3>
+                  <p className="text-xs text-zinc-500">
+                    Visits: <strong>{rangeReport.totals.visits}</strong> · Booked Orders:{' '}
+                    <strong>{rangeReport.totals.bookedOrders}</strong> · New Shops:{' '}
+                    <strong>{rangeReport.totals.newShopsAdded}</strong> · Samples:{' '}
+                    <strong>{rangeReport.totals.samplePieces} pcs</strong> · Route KM:{' '}
+                    <strong>{rangeReport.totals.totalKm.toFixed(1)} km</strong> · Booking Value:{' '}
+                    <strong className="text-emerald-700">{formatINR(rangeReport.totals.revenue)}</strong>
+                  </p>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-zinc-200 text-zinc-500">
+                      <th className="py-2 pr-3 font-medium">Sales Rep</th>
+                      <th className="py-2 pr-3 font-medium text-right">Days</th>
+                      <th className="py-2 pr-3 font-medium text-right">Visits</th>
+                      <th className="py-2 pr-3 font-medium text-right">Orders</th>
+                      <th className="py-2 pr-3 font-medium text-right">New Shops</th>
+                      <th className="py-2 pr-3 font-medium text-right">Samples</th>
+                      <th className="py-2 pr-3 font-medium text-right">After 1st Photo</th>
+                      <th className="py-2 pr-3 font-medium text-right">KM</th>
+                      <th className="py-2 font-medium text-right">Booking / Target</th>
                     </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </section>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-100">
+                    {rangeReport.repSummary.map((r) => {
+                      const pct =
+                        r.targetRevenue > 0 ? Math.round((r.achievedRevenue / r.targetRevenue) * 100) : 0;
+                      return (
+                        <tr key={r.repId} className="hover:bg-zinc-50/70">
+                          <td className="py-2.5 pr-3 font-semibold text-zinc-900">
+                            {r.repName}
+                            {r.zone && <span className="block text-[10px] font-normal text-zinc-500">{r.zone}</span>}
+                          </td>
+                          <td className="py-2.5 pr-3 text-right font-mono-num">{r.daysPresent}</td>
+                          <td className="py-2.5 pr-3 text-right font-mono-num">{r.visits}</td>
+                          <td className="py-2.5 pr-3 text-right font-mono-num font-semibold text-emerald-700">
+                            {r.bookedOrders}
+                          </td>
+                          <td className="py-2.5 pr-3 text-right font-mono-num text-violet-700 font-semibold">
+                            {r.newShopsAdded}
+                          </td>
+                          <td className="py-2.5 pr-3 text-right font-mono-num">{r.samplePieces} pcs</td>
+                          <td className="py-2.5 pr-3 text-right font-mono-num font-semibold text-amber-800">
+                            {r.clicksAfterFirstPhoto}
+                          </td>
+                          <td className="py-2.5 pr-3 text-right font-mono-num">{r.totalKm.toFixed(1)}</td>
+                          <td className="py-2.5 text-right font-mono-num whitespace-nowrap">
+                            <strong>{formatINR(r.achievedRevenue)}</strong>{' '}
+                            <span className="text-zinc-400">/ {formatINR(r.targetRevenue)}</span>{' '}
+                            <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">
+                              {pct}%
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+        </>
       )}
 
       {/* Executive 5-Column Vitals Strip */}
@@ -1602,7 +1612,7 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
         </div>
 
         {/* Rep Attendance System: App Login Time, Check-In, 1st Storefront Photo & After-1st-Photo Clicks */}
-        {rangeReport && (
+        {canAccessRangeReports && rangeReport && (
           <div className="pt-4 border-t border-zinc-200 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
