@@ -56,6 +56,7 @@ interface DeliveryViewProps {
       proofDataUrl?: string;
       reason?: string;
       rescheduledDate?: string;
+      cancelLinkedInvoice?: boolean;
     }
   ) => Promise<void>;
   onUpdateAccountLocation?: (
@@ -114,6 +115,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
     mode: 'Cancelled' | 'Rescheduled';
   } | null>(null);
   const [actionReason, setActionReason] = useState('');
+  const [cancelLinkedInvoice, setCancelLinkedInvoice] = useState(false);
   const [rescheduledDateInput, setRescheduledDateInput] = useState(() => shiftISTDate(data.dateIST, 1));
   const [editingOrderTarget, setEditingOrderTarget] = useState<EditableOrderTarget | null>(null);
   const [exporting, setExporting] = useState(false);
@@ -602,6 +604,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
       proofDataUrl?: string;
       reason?: string;
       rescheduledDate?: string;
+      cancelLinkedInvoice?: boolean;
     },
     fixPinOnDeliver = false
   ) => {
@@ -639,6 +642,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
       setUpiProof(null);
       setUpdateShopPin(false);
       setActionReason('');
+      setCancelLinkedInvoice(false);
     } catch (err: any) {
       setErrorMsg(err?.message || 'Could not update delivery status.');
     } finally {
@@ -668,6 +672,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
   const openCancelOrReschedule = (order: OrderRecord, mode: 'Cancelled' | 'Rescheduled') => {
     setCancelReschedTarget({ order, mode });
     setActionReason('');
+    setCancelLinkedInvoice(false);
     setRescheduledDateInput(shiftISTDate(data.dateIST, 1));
     setErrorMsg(null);
   };
@@ -1538,6 +1543,11 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                           </div>
                           <p className="text-zinc-500 mt-0.5">
                             Rep: {o.repName} · {o.orderDate} ({formatTimeIST(o.createdAt)})
+                            {o.invoiceNumber && (
+                              <span className="ml-1.5 inline-block px-1.5 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200 font-mono-num text-[10px] font-semibold">
+                                {o.invoiceNumber}
+                              </span>
+                            )}
                           </p>
                           {(() => {
                             const sk = calculateSankrantiOffer(
@@ -1642,6 +1652,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                                       currentTotalAmount: Number(o.totalAmount),
                                       alreadyCollectedAmount: Number(o.collectedAmount || 0),
                                       rateChangeReason: o.rateChangeReason || '',
+                                      invoiceNumber: o.invoiceNumber || null,
                                       items: o.items.map((it) => ({
                                         productId: it.productId,
                                         productName: it.productName,
@@ -1996,6 +2007,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                                   currentTotalAmount: Number(o.totalAmount),
                                   alreadyCollectedAmount: Number(o.collectedAmount || 0),
                                   rateChangeReason: o.rateChangeReason || '',
+                                  invoiceNumber: o.invoiceNumber || null,
                                   items: o.items.map((it) => ({
                                     productId: it.productId,
                                     productName: it.productName,
@@ -2235,6 +2247,12 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
               </label>
             )}
 
+            {errorMsg && (
+              <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+                {errorMsg}
+              </div>
+            )}
+
             <div className="flex gap-2">
               <button
                 type="button"
@@ -2273,6 +2291,9 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                 reason: actionReason.trim(),
                 rescheduledDate:
                   cancelReschedTarget.mode === 'Rescheduled' ? rescheduledDateInput : undefined,
+                ...(cancelReschedTarget.mode === 'Cancelled' && cancelLinkedInvoice
+                  ? { cancelLinkedInvoice: true }
+                  : {}),
               });
             }}
             className="w-full max-w-md bg-white rounded-2xl border border-zinc-200 p-5 space-y-4 shadow-xl"
@@ -2344,6 +2365,31 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                   Shop map pin was wrong — save my current GPS location as the accurate shop pin for future deliveries.
                 </span>
               </label>
+            )}
+
+            {cancelReschedTarget.mode === 'Cancelled' &&
+              cancelReschedTarget.order.invoiceNumber &&
+              actualRole === 'superadmin' &&
+              activeRole === 'superadmin' && (
+                <label className="flex items-start gap-2.5 p-3 rounded-xl border border-amber-300 bg-amber-50/80 text-xs text-amber-950 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={cancelLinkedInvoice}
+                    onChange={(e) => setCancelLinkedInvoice(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 accent-red-700"
+                  />
+                  <span>
+                    Also cancel linked Tax Invoice{' '}
+                    <strong className="font-mono-num">{cancelReschedTarget.order.invoiceNumber}</strong>{' '}
+                    in Billing &amp; Accounts so this reversal completes cleanly.
+                  </span>
+                </label>
+              )}
+
+            {errorMsg && (
+              <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+                {errorMsg}
+              </div>
             )}
 
             <div className="flex gap-2">
@@ -2604,6 +2650,12 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
               </label>
             )}
 
+            {errorMsg && (
+              <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+                {errorMsg}
+              </div>
+            )}
+
             <div className="flex gap-2">
               <button
                 type="button"
@@ -2644,6 +2696,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
             remarks,
             rateChangeReason,
             approve,
+            syncInvoiceAction,
             extraCollectedAmount,
             extraCollectedMode,
             extraCollectionDate,
@@ -2654,6 +2707,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
               remarks,
               rateChangeReason,
               approve,
+              syncInvoiceAction,
               extraCollectedAmount,
               extraCollectedMode,
               extraCollectionDate,

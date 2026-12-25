@@ -424,3 +424,99 @@ function is_sankranti_offer_enabled_globally(PDO $pdo): bool
         return true;
     }
 }
+
+/**
+ * Rebuilds an active linked TAX_INVOICE's lines and totals from overridden order items inside an active transaction.
+ */
+function sync_active_tax_invoice_for_order(PDO $pdo, array $invRow, array $validatedItems, array $productNamesMap): string
+{
+    $invId = (string)$invRow['id'];
+    $taxMode = (string)($invRow['tax_mode'] ?? 'NONE');
+    $setRow = $pdo->query('SELECT default_hsn, default_gst_pct FROM billing_settings WHERE id = 1 LIMIT 1')->fetch();
+    $defHsn = $setRow && !empty($setRow['default_hsn']) ? (string)$setRow['default_hsn'] : '33074100';
+    $defGst = $taxMode === 'NONE' ? 0.0 : ($setRow ? (float)$setRow['default_gst_pct'] : 5.0);
+
+    $oldItStmt = $pdo->prepare('SELECT product_id, hsn_code, gst_pct FROM invoice_items WHERE invoice_id = :iid');
+    $oldItStmt->execute([':iid' => $invId]);
+    $oldMeta = [];
+    foreach ($oldItStmt->fetchAll() as $row) {
+        if ($row['product_id'] !== null) {
+            $oldMeta[(int)$row['product_id']] = [
+                'hsn' => (string)$row['hsn_code'],
+                'gst' => (float)$row['gst_pct'],
+            ];
+        }
+    }
+
+    $rawItems = [];
+    foreach ($validatedItems as $oi) {
+        $pid = (int)$oi['product_id'];
+        $meta = $oldMeta[$pid] ?? null;
+        $rawItems[] = [
+            'productId' => $pid,
+            'itemName' => $productNamesMap[$pid] ?? ("SKU #$pid"),
+            'hsnCode' => $meta && $meta['hsn'] !== '' ? $meta['hsn'] : $defHsn,
+            'fragrance' => (string)$oi['fragrance'],
+            'qty' => (int)$oi['qty_outers'],
+            'unitLabel' => 'Outer',
+            'rate' => (float)$oi['applied_rate'],
+            'schemeApplied' => $oi['scheme_applied'],
+            'gstPct' => $taxMode === 'NONE' ? 0.0 : ($meta ? $meta['gst'] : $defGst),
+        ];
+    }
+
+    $totals = calculate_invoice_totals(
+        $rawItems,
+        (float)($invRow['discount_amount'] ?? 0.0),
+        (float)($invRow['freight_charge'] ?? 0.0),
+        $taxMode
+    );
+
+    $pdo->prepare(
+        'UPDATE invoices
+         SET subtotal = :sub,
+             taxable_amount = :taxable,
+             cgst_amount = :cgst,
+             sgst_amount = :sgst,
+             igst_amount = :igst,
+             round_off = :rnd,
+             grand_total = :grand
+         WHERE id = :id'
+    )->execute([
+        ':sub' => number_format($totals['subtotal'], 2, '.', ''),
+        ':taxable' => number_format($totals['taxableAmount'], 2, '.', ''),
+        ':cgst' => number_format($totals['cgstAmount'], 2, '.', ''),
+        ':sgst' => number_format($totals['sgstAmount'], 2, '.', ''),
+        ':igst' => number_format($totals['igstAmount'], 2, '.', ''),
+        ':rnd' => number_format($totals['roundOff'], 2, '.', ''),
+        ':grand' => number_format($totals['grandTotal'], 2, '.', ''),
+        ':id' => $invId,
+    ]);
+
+    $pdo->prepare('DELETE FROM invoice_items WHERE invoice_id = :iid')->execute([':iid' => $invId]);
+    $insItem = $pdo->prepare(
+        'INSERT INTO invoice_items
+         (invoice_id, product_id, item_name, hsn_code, fragrance, qty, unit_label, rate, scheme_applied, gst_pct, taxable_value, tax_amount, line_total)
+         VALUES
+         (:iid, :pid, :name, :hsn, :frag, :qty, :unit, :rate, :scheme, :gst, :tval, :tamt, :ltot)'
+    );
+    foreach ($totals['items'] as $it) {
+        $insItem->execute([
+            ':iid' => $invId,
+            ':pid' => $it['productId'],
+            ':name' => substr($it['itemName'], 0, 191),
+            ':hsn' => substr($it['hsnCode'], 0, 32),
+            ':frag' => substr($it['fragrance'], 0, 120),
+            ':qty' => $it['qty'],
+            ':unit' => substr($it['unitLabel'], 0, 24),
+            ':rate' => number_format($it['rate'], 2, '.', ''),
+            ':scheme' => $it['schemeApplied'] !== null ? substr($it['schemeApplied'], 0, 191) : null,
+            ':gst' => number_format($it['gstPct'], 2, '.', ''),
+            ':tval' => number_format($it['taxableValue'], 2, '.', ''),
+            ':tamt' => number_format($it['taxAmount'], 2, '.', ''),
+            ':ltot' => number_format($it['lineTotal'], 2, '.', ''),
+        ]);
+    }
+
+    return (string)$invRow['doc_number'];
+}

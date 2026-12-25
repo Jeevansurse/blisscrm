@@ -308,13 +308,21 @@ function handle_order_routes(PDO $pdo, string $method, string $route): bool
                 $pdo->rollBack();
                 json_response(400, ['error' => 'Please enter a reason note explaining the rate, quantity, or cash adjustment.']);
             }
+            $syncInvoiceAction = ($isSuperOverrideRole && isset($body['syncInvoiceAction']) && is_string($body['syncInvoiceAction']))
+                ? trim($body['syncInvoiceAction'])
+                : 'block';
+            if (!in_array($syncInvoiceAction, ['sync', 'cancel_old', 'block'], true)) {
+                $syncInvoiceAction = 'block';
+            }
+            $issuedInv = null;
+            $invoiceSyncNote = '';
             if ($ratesOrItemsChanged) {
-                $invCheck = $pdo->prepare("SELECT doc_number FROM invoices WHERE order_id = :oid AND doc_type = 'TAX_INVOICE' AND status != 'Cancelled' LIMIT 1");
+                $invCheck = $pdo->prepare("SELECT * FROM invoices WHERE order_id = :oid AND doc_type = 'TAX_INVOICE' AND status != 'Cancelled' ORDER BY created_at DESC LIMIT 1 FOR UPDATE");
                 $invCheck->execute([':oid' => $orderId]);
-                $issuedInv = $invCheck->fetch();
-                if ($issuedInv) {
+                $issuedInv = $invCheck->fetch() ?: null;
+                if ($issuedInv && $syncInvoiceAction === 'block') {
                     $pdo->rollBack();
-                    json_response(400, ['error' => "Tax Invoice {$issuedInv['doc_number']} is already issued for this order. Cancel that invoice first or issue a Credit Note for the difference."]);
+                    json_response(400, ['error' => "Tax Invoice {$issuedInv['doc_number']} is already issued for this order. Choose 'Sync & Update Invoice {$issuedInv['doc_number']}' in the override modal, or cancel that invoice first."]);
                 }
             }
 
@@ -394,12 +402,23 @@ function handle_order_routes(PDO $pdo, string $method, string $route): bool
                 ]);
             }
 
+            if ($issuedInv && $ratesOrItemsChanged) {
+                if ($syncInvoiceAction === 'sync') {
+                    $syncedDocNo = sync_active_tax_invoice_for_order($pdo, $issuedInv, $validatedItems, $pNames);
+                    $invoiceSyncNote = " [Synced Invoice {$syncedDocNo}]";
+                } elseif ($syncInvoiceAction === 'cancel_old') {
+                    $pdo->prepare("UPDATE invoices SET status = 'Cancelled' WHERE id = :iid")
+                        ->execute([':iid' => (string)$issuedInv['id']]);
+                    $invoiceSyncNote = " [Cancelled Old Invoice {$issuedInv['doc_number']}]";
+                }
+            }
+
             $actionType = $isDeliveredEdit
                 ? 'POST_DELIVERY_ADJUSTED'
                 : ($markApproved
                     ? ($ratesOrItemsChanged ? 'RATES_EDITED_AND_APPROVED' : 'APPROVED')
                     : 'RATES_EDITED');
-            $auditReason = $rateChangeReason;
+            $auditReason = trim($rateChangeReason . $invoiceSyncNote);
             if ($isDeliveredEdit && $extraCollectedAmount > 0.0) {
                 $paidStmt = $pdo->prepare(
                     "SELECT COALESCE(SUM(amount), 0)
@@ -605,9 +624,16 @@ function handle_order_routes(PDO $pdo, string $method, string $route): bool
                 $invCheck = $pdo->prepare("SELECT doc_number FROM invoices WHERE order_id = :oid AND doc_type = 'TAX_INVOICE' AND status != 'Cancelled' LIMIT 1");
                 $invCheck->execute([':oid' => $orderId]);
                 $invRow = $invCheck->fetch();
+                $cancelLinkedInv = ($role === 'superadmin') && !empty($body['cancelLinkedInvoice']);
                 if ($invRow) {
-                    $pdo->rollBack();
-                    json_response(400, ['error' => "Order has active Tax Invoice {$invRow['doc_number']}. Cancel that invoice first in Billing & Accounts."]);
+                    if ($cancelLinkedInv) {
+                        $pdo->prepare("UPDATE invoices SET status = 'Cancelled' WHERE order_id = :oid AND doc_type = 'TAX_INVOICE' AND status != 'Cancelled'")
+                            ->execute([':oid' => $orderId]);
+                        $reason = trim($reason . " [Cancelled Invoice {$invRow['doc_number']}]");
+                    } else {
+                        $pdo->rollBack();
+                        json_response(400, ['error' => "Order has active Tax Invoice {$invRow['doc_number']}. Tick 'Also cancel linked Tax Invoice {$invRow['doc_number']}' or cancel it in Billing & Accounts first."]);
+                    }
                 }
                 $verPayCheck = $pdo->prepare("SELECT COUNT(*) FROM party_payments WHERE order_id = :oid AND entry_type = 'PAYMENT' AND verification_status = 'Verified'");
                 $verPayCheck->execute([':oid' => $orderId]);

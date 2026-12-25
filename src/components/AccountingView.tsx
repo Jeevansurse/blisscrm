@@ -248,6 +248,36 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
     return `REF-${ddmmyy}-${orderId.replace(/[^a-zA-Z0-9]/g, '').slice(-4).toUpperCase() || '0001'}`;
   };
 
+  const openOrderOverrideForInvoice = (inv: InvoiceRecord) => {
+    if (!inv.orderId) return;
+    const ord = billableOrders.find((b) => b.orderId === inv.orderId);
+    if (!ord) return;
+    setEditingOrderTarget({
+      orderId: ord.orderId,
+      orderDate: ord.orderDate,
+      accountName: ord.accountName,
+      accountZone: ord.accountZone,
+      accountType: ord.accountType,
+      repName: ord.repName,
+      dispatchStatus: ord.dispatchStatus,
+      approvalStatus: ord.approvalStatus,
+      remarks: ord.remarks || '',
+      originalTotalAmount: ord.originalTotalAmount ?? ord.totalAmount,
+      currentTotalAmount: ord.totalAmount,
+      alreadyCollectedAmount: ord.collectedAmount ?? 0,
+      rateChangeReason: ord.rateChangeReason || '',
+      invoiceNumber: inv.docNumber,
+      items: ord.items.map((it) => ({
+        productId: it.productId,
+        productName: it.productName,
+        fragrance: it.fragrance,
+        qtyOuters: it.qtyOuters,
+        appliedRate: Number(it.appliedRate),
+        schemeApplied: it.schemeApplied,
+      })),
+    });
+  };
+
   const openOrderToDocument = (ord: BillableOrderSummary, docType: DocType) => {
     const settings = overview?.settings;
     // Default ALL bills to Non-GST (Exclusive of GST); authorised roles can toggle GST ON in modal
@@ -1664,6 +1694,36 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                     >
                       <Copy className="w-3.5 h-3.5" />
                     </button>
+                    {canManageInvoices && inv.status === 'Issued' && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await callAccounting(`/api/accounting/invoices/${inv.id}`, 'PATCH', {
+                            status: 'Cancelled',
+                          });
+                          await onRefreshBootstrap?.();
+                          setNotice(`Cancelled ${inv.docNumber}.`);
+                        }}
+                        className="px-2.5 min-h-[34px] rounded-lg border border-red-200 bg-red-50 text-red-700 font-semibold cursor-pointer inline-flex items-center gap-1"
+                        title="Cancel Document"
+                      >
+                        <XCircle className="w-3.5 h-3.5" />
+                        Cancel
+                      </button>
+                    )}
+                    {canSuperOverrideDelivered &&
+                      inv.docType === 'TAX_INVOICE' &&
+                      inv.status === 'Issued' &&
+                      inv.orderId &&
+                      billableOrders.some((b) => b.orderId === inv.orderId) && (
+                        <button
+                          type="button"
+                          onClick={() => openOrderOverrideForInvoice(inv)}
+                          className="px-2.5 min-h-[34px] rounded-lg border border-amber-300 bg-amber-50 text-amber-900 font-semibold cursor-pointer"
+                        >
+                          Override Qty
+                        </button>
+                      )}
                     {canManageInvoices && inv.docType === 'ESTIMATE' && inv.status === 'Issued' && (
                       <button
                         type="button"
@@ -1782,6 +1842,20 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                                   Make Invoice
                                 </button>
                               )}
+                            {canSuperOverrideDelivered &&
+                              inv.docType === 'TAX_INVOICE' &&
+                              inv.status === 'Issued' &&
+                              inv.orderId &&
+                              billableOrders.some((b) => b.orderId === inv.orderId) && (
+                                <button
+                                  type="button"
+                                  onClick={() => openOrderOverrideForInvoice(inv)}
+                                  className="px-2 py-1 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-[11px] font-semibold cursor-pointer"
+                                  title="Override Quantities / Sync Invoice"
+                                >
+                                  Override Qty
+                                </button>
+                              )}
                             {canManageInvoices && inv.status === 'Issued' && (
                               <button
                                 type="button"
@@ -1789,6 +1863,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                                   await callAccounting(`/api/accounting/invoices/${inv.id}`, 'PATCH', {
                                     status: 'Cancelled',
                                   });
+                                  await onRefreshBootstrap?.();
                                   setNotice(`Cancelled ${inv.docNumber}.`);
                                 }}
                                 className="p-1.5 rounded-lg border border-red-200 text-red-700 hover:bg-red-50 cursor-pointer"
@@ -3509,6 +3584,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
             remarks,
             rateChangeReason,
             approve,
+            syncInvoiceAction,
             extraCollectedAmount,
             extraCollectedMode,
             extraCollectionDate,
@@ -3519,6 +3595,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
               remarks,
               rateChangeReason,
               approve,
+              syncInvoiceAction,
               extraCollectedAmount,
               extraCollectedMode,
               extraCollectionDate,
