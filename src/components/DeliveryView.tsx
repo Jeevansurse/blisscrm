@@ -27,6 +27,7 @@ import {
   buildGoogleMapsNavUrl,
   calculateSankrantiOffer,
   haversineMeters,
+  maskSuperadminDisplay,
 } from '../utils/crmLogic';
 import { acquireAccurateGps } from '../utils/gps';
 import { compressStorefrontPhoto } from '../utils/imageCompress';
@@ -66,6 +67,21 @@ interface DeliveryViewProps {
     latitude: number,
     longitude: number
   ) => Promise<void>;
+  onCreateTrip?: (payload: {
+    tripDate: string;
+    zoneName: string;
+    driverId?: string;
+    vehicleNo?: string;
+    orderIds: string[];
+  }) => Promise<any>;
+  onHandoverTrip?: (
+    tripId: string,
+    payload: {
+      actualCashHanded?: number;
+      handoverNotes?: string;
+      verify?: boolean;
+    }
+  ) => Promise<any>;
 }
 
 type SortMode = 'shop' | 'address' | 'recent' | 'date_desc';
@@ -86,6 +102,8 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
   onApproveOrder,
   onUpdateDeliveryStatus,
   onUpdateAccountLocation,
+  onCreateTrip,
+  onHandoverTrip,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [zoneFilter, setZoneFilter] = useState('All');
@@ -126,6 +144,13 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [showUpiQr, setShowUpiQr] = useState(false);
+  const [returnedQtyMap, setReturnedQtyMap] = useState<Record<string, number>>({});
+  const [returnReason, setReturnReason] = useState('');
+  const [showTripModal, setShowTripModal] = useState(false);
+  const [tripForm, setTripForm] = useState({ zoneName: 'All', driverId: '', vehicleNo: '' });
+  const [selectedTripOrderIds, setSelectedTripOrderIds] = useState<string[]>([]);
+  const [creatingTrip, setCreatingTrip] = useState(false);
+  const [handoverDrafts, setHandoverDrafts] = useState<Record<string, { cash: string; notes: string }>>({});
   const [orderPage, setOrderPage] = useState(1);
 
   useEffect(() => {
@@ -209,9 +234,14 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
     ['superadmin', 'marketing_coordinator'].includes(activeRole);
   const canReviewRates =
     (activeRole === 'owner' || !isReadOnlyMonitor) &&
-    ['superadmin', 'marketing_coordinator', 'sales_manager', 'accountant', 'owner'].includes(
-      activeRole
-    );
+    [
+      'superadmin',
+      'marketing_coordinator',
+      'marketing_manager',
+      'sales_manager',
+      'accountant',
+      'owner',
+    ].includes(activeRole);
   const showActionColumn =
     canMarkDispatched ||
     canMarkDelivered ||
@@ -611,6 +641,8 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
       cancelLinkedInvoice?: boolean;
       customerAskedGstBill?: boolean;
       billGivenAtDelivery?: boolean;
+      returnedItems?: Array<{ productId: number; fragrance: string; returnedQty: number }>;
+      returnReason?: string;
     },
     fixPinOnDeliver = false
   ) => {
@@ -673,6 +705,8 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
     setCollectionNote('');
     setUpiProof(null);
     setShowUpiQr(false);
+    setReturnedQtyMap({});
+    setReturnReason('');
     setUpdateShopPin(false);
     setAskedGstBill(null);
     setBillGiven(null);
@@ -1229,6 +1263,114 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
           </div>
         </div>
 
+        {((data.deliveryTrips || []).length > 0 || (canMarkDispatched && onCreateTrip)) && (
+          <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xs font-bold uppercase tracking-wide text-indigo-950 flex items-center gap-1.5">
+                  <Truck className="w-4 h-4 text-indigo-700" />
+                  Route Trip Batches &amp; EOD Cash Handover ({(data.deliveryTrips || []).length})
+                </h3>
+                <p className="text-[11px] text-indigo-900/75">
+                  Group approved orders by driver/vehicle and reconcile end-of-day cash handover.
+                </p>
+              </div>
+              {canMarkDispatched && onCreateTrip && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const eligible = baseOrders.filter(
+                      (o) =>
+                        o.dispatchStatus !== 'Cancelled' &&
+                        o.approvalStatus !== 'Pending Approval' &&
+                        !o.deliveryTripId
+                    );
+                    setSelectedTripOrderIds(eligible.map((o) => o.id));
+                    setTripForm({
+                      zoneName: zoneFilter,
+                      driverId: data.users.find((u) => u.role === 'delivery' && u.isActive)?.id || '',
+                      vehicleNo: '',
+                    });
+                    setShowTripModal(true);
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-indigo-700 hover:bg-indigo-800 text-white text-[11px] font-semibold cursor-pointer"
+                >
+                  + Create Route Batch
+                </button>
+              )}
+            </div>
+            {(data.deliveryTrips || []).length > 0 && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                {(data.deliveryTrips || []).map((tr) => {
+                  const draft = handoverDrafts[tr.id] || {
+                    cash: tr.actualCashHanded !== null ? String(tr.actualCashHanded) : String(tr.expectedCash || ''),
+                    notes: tr.handoverNotes || '',
+                  };
+                  const canVerifyTrip = ['superadmin', 'marketing_coordinator', 'accountant', 'owner'].includes(activeRole);
+                  return (
+                    <div key={tr.id} className="rounded-xl border border-indigo-200/80 bg-white p-3 text-xs space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <span className="font-mono-num font-bold text-zinc-900">{tr.tripCode}</span>
+                          <span className="ml-1.5 text-[11px] text-zinc-600">
+                            · {tr.driverName} {tr.vehicleNo ? `(${tr.vehicleNo})` : ''} · {tr.zoneName}
+                          </span>
+                        </div>
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
+                          tr.status === 'Handed Over'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-amber-100 text-amber-900'
+                        }`}>
+                          {tr.status}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-zinc-600 font-mono-num">
+                        Trip Value: <strong>{formatINR(tr.expectedCash)}</strong>
+                        {tr.actualCashHanded !== null ? ` · Handed Over: ${formatINR(tr.actualCashHanded)}` : ''}
+                        {tr.verifiedByName ? ` · Verified by ${maskSuperadminDisplay(tr.verifiedByName, activeRole)}` : ''}
+                      </p>
+                      {tr.status !== 'Handed Over' && onHandoverTrip && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                          <input
+                            value={draft.cash}
+                            onChange={(e) =>
+                              setHandoverDrafts((prev) => ({ ...prev, [tr.id]: { ...draft, cash: e.target.value } }))
+                            }
+                            placeholder="Cash handed ₹"
+                            className="w-28 min-h-[32px] border border-zinc-200 rounded-lg px-2 text-xs font-mono-num"
+                          />
+                          <input
+                            value={draft.notes}
+                            onChange={(e) =>
+                              setHandoverDrafts((prev) => ({ ...prev, [tr.id]: { ...draft, notes: e.target.value } }))
+                            }
+                            placeholder="Return cartons / EOD note"
+                            className="flex-1 min-w-[120px] min-h-[32px] border border-zinc-200 rounded-lg px-2 text-xs"
+                          />
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await onHandoverTrip(tr.id, {
+                                actualCashHanded: Number(draft.cash || 0),
+                                handoverNotes: draft.notes,
+                                verify: canVerifyTrip,
+                              });
+                              setNotice(canVerifyTrip ? `Verified EOD handover for ${tr.tripCode}.` : `Submitted cash handover for ${tr.tripCode}.`);
+                            }}
+                            className="px-2.5 min-h-[32px] rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-semibold cursor-pointer"
+                          >
+                            {canVerifyTrip ? 'Verify EOD' : 'Submit EOD'}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
         {packingSummary.length > 0 && (
           <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-4 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1474,8 +1616,13 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                   const isExpanded = expandedOrderId === o.id;
                   const isPendingApproval =
                     o.approvalStatus === 'Pending Approval' && o.dispatchStatus !== 'Cancelled';
+                  const roleCanAdjustOrder =
+                    activeRole !== 'marketing_manager' ||
+                    o.accountType === 'wholesaler' ||
+                    o.accountType === 'distributor';
                   const canAdjustThisOrder =
                     (canReviewRates &&
+                      roleCanAdjustOrder &&
                       (o.dispatchStatus === 'Pending' ||
                         o.dispatchStatus === 'Dispatched' ||
                         o.dispatchStatus === 'Rescheduled')) ||
@@ -2243,82 +2390,6 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
               </span>
             </label>
 
-            {onUpdateAccountLocation && (
-              <label className="flex items-start gap-2.5 p-3 rounded-xl border border-zinc-200 bg-zinc-50 text-xs text-zinc-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={updateShopPin}
-                  onChange={(e) => setUpdateShopPin(e.target.checked)}
-                  className="mt-0.5 h-4 w-4 accent-emerald-700"
-                />
-                <span>
-                  Shop map pin was wrong — save my current GPS location as the accurate shop pin for future deliveries.
-                </span>
-              </label>
-            )}
-
-            <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 space-y-3 text-xs">
-              <p className="font-semibold text-amber-950">GST Bill Check (Mandatory)</p>
-              <div className="space-y-1.5">
-                <p className="text-[11px] font-medium text-zinc-800">
-                  1. Did customer ask for GST Bill?
-                </p>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setAskedGstBill(true)}
-                    className={`min-h-[36px] rounded-lg border font-semibold cursor-pointer ${
-                      askedGstBill === true
-                        ? 'bg-emerald-700 text-white border-emerald-700'
-                        : 'bg-white text-zinc-700 border-zinc-200'
-                    }`}
-                  >
-                    Yes
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setAskedGstBill(false)}
-                    className={`min-h-[36px] rounded-lg border font-semibold cursor-pointer ${
-                      askedGstBill === false
-                        ? 'bg-zinc-900 text-white border-zinc-900'
-                        : 'bg-white text-zinc-700 border-zinc-200'
-                    }`}
-                  >
-                    No
-                  </button>
-                </div>
-              </div>
-              <div className="space-y-1.5">
-                <p className="text-[11px] font-medium text-zinc-800">
-                  2. Is Bill given to customer?
-                </p>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setBillGiven(true)}
-                    className={`min-h-[36px] rounded-lg border font-semibold cursor-pointer ${
-                      billGiven === true
-                        ? 'bg-emerald-700 text-white border-emerald-700'
-                        : 'bg-white text-zinc-700 border-zinc-200'
-                    }`}
-                  >
-                    Yes
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setBillGiven(false)}
-                    className={`min-h-[36px] rounded-lg border font-semibold cursor-pointer ${
-                      billGiven === false
-                        ? 'bg-zinc-900 text-white border-zinc-900'
-                        : 'bg-white text-zinc-700 border-zinc-200'
-                    }`}
-                  >
-                    No
-                  </button>
-                </div>
-              </div>
-            </div>
-
             {errorMsg && (
               <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
                 {errorMsg}
@@ -2425,82 +2496,6 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
               />
             </div>
 
-            {onUpdateAccountLocation && (
-              <label className="flex items-start gap-2.5 p-3 rounded-xl border border-zinc-200 bg-zinc-50 text-xs text-zinc-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={updateShopPin}
-                  onChange={(e) => setUpdateShopPin(e.target.checked)}
-                  className="mt-0.5 h-4 w-4 accent-emerald-700"
-                />
-                <span>
-                  Shop map pin was wrong — save my current GPS location as the accurate shop pin for future deliveries.
-                </span>
-              </label>
-            )}
-
-            <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 space-y-3 text-xs">
-              <p className="font-semibold text-amber-950">GST Bill Check (Mandatory)</p>
-              <div className="space-y-1.5">
-                <p className="text-[11px] font-medium text-zinc-800">
-                  1. Did customer ask for GST Bill?
-                </p>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setAskedGstBill(true)}
-                    className={`min-h-[36px] rounded-lg border font-semibold cursor-pointer ${
-                      askedGstBill === true
-                        ? 'bg-emerald-700 text-white border-emerald-700'
-                        : 'bg-white text-zinc-700 border-zinc-200'
-                    }`}
-                  >
-                    Yes
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setAskedGstBill(false)}
-                    className={`min-h-[36px] rounded-lg border font-semibold cursor-pointer ${
-                      askedGstBill === false
-                        ? 'bg-zinc-900 text-white border-zinc-900'
-                        : 'bg-white text-zinc-700 border-zinc-200'
-                    }`}
-                  >
-                    No
-                  </button>
-                </div>
-              </div>
-              <div className="space-y-1.5">
-                <p className="text-[11px] font-medium text-zinc-800">
-                  2. Is Bill given to customer?
-                </p>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setBillGiven(true)}
-                    className={`min-h-[36px] rounded-lg border font-semibold cursor-pointer ${
-                      billGiven === true
-                        ? 'bg-emerald-700 text-white border-emerald-700'
-                        : 'bg-white text-zinc-700 border-zinc-200'
-                    }`}
-                  >
-                    Yes
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setBillGiven(false)}
-                    className={`min-h-[36px] rounded-lg border font-semibold cursor-pointer ${
-                      billGiven === false
-                        ? 'bg-zinc-900 text-white border-zinc-900'
-                        : 'bg-white text-zinc-700 border-zinc-200'
-                    }`}
-                  >
-                    No
-                  </button>
-                </div>
-              </div>
-            </div>
-
             {cancelReschedTarget.mode === 'Cancelled' &&
               cancelReschedTarget.order.invoiceNumber &&
               actualRole === 'superadmin' &&
@@ -2572,6 +2567,17 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                 );
                 return;
               }
+              const returnedItemsPayload = deliverModalOrder.items
+                .map((it) => {
+                  const key = `${it.productId}::${it.fragrance}`;
+                  const rq = Math.min(it.qtyOuters, Math.max(0, Number(returnedQtyMap[key] || 0)));
+                  return rq > 0 ? { productId: it.productId, fragrance: it.fragrance, returnedQty: rq } : null;
+                })
+                .filter((x): x is { productId: number; fragrance: string; returnedQty: number } => x !== null);
+              if (returnedItemsPayload.length > 0 && returnReason.trim().length < 3) {
+                setErrorMsg('Please enter a brief reason (e.g. Budget short / Damaged) for returned cartons.');
+                return;
+              }
               if (collectionChoice === 'credit') {
                 handleStatusUpdate(
                   deliverModalOrder,
@@ -2579,6 +2585,8 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                   {
                     customerAskedGstBill: askedGstBill,
                     billGivenAtDelivery: billGiven,
+                    returnedItems: returnedItemsPayload.length > 0 ? returnedItemsPayload : undefined,
+                    returnReason: returnedItemsPayload.length > 0 ? returnReason.trim() : undefined,
                   },
                   updateShopPin
                 );
@@ -2603,6 +2611,8 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                   proofDataUrl: collectedMode === 'UPI' ? upiProof?.dataUrl : undefined,
                   customerAskedGstBill: askedGstBill,
                   billGivenAtDelivery: billGiven,
+                  returnedItems: returnedItemsPayload.length > 0 ? returnedItemsPayload : undefined,
+                  returnReason: returnedItemsPayload.length > 0 ? returnReason.trim() : undefined,
                 },
                 updateShopPin
               );
@@ -2630,6 +2640,57 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                 <X className="w-4 h-4" />
               </button>
             </div>
+
+            {deliverModalOrder.items.length > 0 && (
+              <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-3 space-y-2 text-xs">
+                <p className="font-semibold text-zinc-800">
+                  Doorstep Partial Return (Optional — Auto-restocks Warehouse)
+                </p>
+                <div className="space-y-1.5 max-h-32 overflow-y-auto">
+                  {deliverModalOrder.items.map((it) => {
+                    const key = `${it.productId}::${it.fragrance}`;
+                    const rq = returnedQtyMap[key] || 0;
+                    return (
+                      <div key={key} className="flex items-center justify-between gap-2 bg-white border border-zinc-200 rounded-lg px-2.5 py-1.5">
+                        <div className="min-w-0">
+                          <p className="font-medium text-zinc-900 truncate">{it.productName || `SKU #${it.productId}`}</p>
+                          <p className="text-[10px] text-zinc-500">{it.fragrance} · Ordered: {it.qtyOuters}</p>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="text-[10px] text-zinc-500">Ret Qty:</span>
+                          <input
+                            type="number"
+                            min={0}
+                            max={it.qtyOuters}
+                            value={rq}
+                            onChange={(e) => {
+                              const nextRq = Math.max(0, Math.min(it.qtyOuters, Math.floor(Number(e.target.value) || 0)));
+                              const nextMap = { ...returnedQtyMap, [key]: nextRq };
+                              setReturnedQtyMap(nextMap);
+                              const adjusted = deliverModalOrder.items.reduce((sum, x) => {
+                                const k2 = `${x.productId}::${x.fragrance}`;
+                                const ret = nextMap[k2] || 0;
+                                return sum + Math.max(0, x.qtyOuters - ret) * Number(x.appliedRate || 0);
+                              }, 0);
+                              setCollectedAmount(String(Math.round(adjusted)));
+                            }}
+                            className="w-14 min-h-[30px] border border-zinc-200 rounded px-1.5 text-center font-mono-num"
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                {Object.values(returnedQtyMap).some((v) => v > 0) && (
+                  <input
+                    value={returnReason}
+                    onChange={(e) => setReturnReason(e.target.value)}
+                    placeholder="Reason for partial return (e.g. Shop short on cash / 1 outer damaged) *"
+                    className="w-full min-h-[34px] border border-amber-300 bg-white rounded-lg px-2.5 text-xs"
+                  />
+                )}
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-2 text-xs">
               <button
@@ -2893,6 +2954,104 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
               >
                 <CheckCircle2 className="w-4 h-4" />
                 {busyId === deliverModalOrder.id ? 'Saving...' : 'Confirm Delivered'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+      {showTripModal && onCreateTrip && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+          onClick={() => setShowTripModal(false)}
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (creatingTrip || selectedTripOrderIds.length === 0) return;
+              setCreatingTrip(true);
+              try {
+                const res = await onCreateTrip({
+                  tripDate: data.dateIST,
+                  zoneName: tripForm.zoneName,
+                  driverId: tripForm.driverId || undefined,
+                  vehicleNo: tripForm.vehicleNo.trim() || undefined,
+                  orderIds: selectedTripOrderIds,
+                });
+                setShowTripModal(false);
+                setNotice(`Created Route Trip ${res?.tripCode || ''} with ${selectedTripOrderIds.length} orders.`);
+              } catch (err: any) {
+                setErrorMsg(err?.message || 'Could not create route trip.');
+              } finally {
+                setCreatingTrip(false);
+              }
+            }}
+            className="w-full max-w-lg bg-white rounded-2xl border border-zinc-200 p-5 space-y-3.5 shadow-xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-base font-bold text-zinc-900">
+                Create Delivery Route Trip Batch
+              </h3>
+              <button type="button" onClick={() => setShowTripModal(false)} className="p-1 text-zinc-500 cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+              <select
+                value={tripForm.driverId}
+                onChange={(e) => setTripForm({ ...tripForm, driverId: e.target.value })}
+                className="min-h-[38px] border border-zinc-200 rounded-lg px-2.5 bg-white"
+              >
+                <option value="">Any Driver</option>
+                {data.users.filter((u) => u.role === 'delivery' && u.isActive).map((d) => (
+                  <option key={d.id} value={d.id}>{d.fullName}</option>
+                ))}
+              </select>
+              <input
+                value={tripForm.zoneName}
+                onChange={(e) => setTripForm({ ...tripForm, zoneName: e.target.value })}
+                placeholder="Zone / Beat Name"
+                className="min-h-[38px] border border-zinc-200 rounded-lg px-2.5"
+              />
+              <input
+                value={tripForm.vehicleNo}
+                onChange={(e) => setTripForm({ ...tripForm, vehicleNo: e.target.value })}
+                placeholder="Vehicle No (e.g. MH-20)"
+                className="min-h-[38px] border border-zinc-200 rounded-lg px-2.5"
+              />
+            </div>
+            <div className="max-h-48 overflow-y-auto space-y-1.5 border border-zinc-200 rounded-xl p-2.5 bg-zinc-50 text-xs">
+              {baseOrders
+                .filter((o) => o.dispatchStatus !== 'Cancelled' && o.approvalStatus !== 'Pending Approval' && !o.deliveryTripId)
+                .map((o) => (
+                  <label key={o.id} className="flex items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded-lg border border-zinc-100 cursor-pointer">
+                    <span className="flex items-center gap-2 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={selectedTripOrderIds.includes(o.id)}
+                        onChange={(e) =>
+                          setSelectedTripOrderIds((prev) =>
+                            e.target.checked ? [...prev, o.id] : prev.filter((id) => id !== o.id)
+                          )
+                        }
+                        className="accent-indigo-700"
+                      />
+                      <span className="truncate font-medium">{o.accountName} ({o.accountZone})</span>
+                    </span>
+                    <span className="font-mono-num font-semibold shrink-0">{formatINR(o.totalAmount)}</span>
+                  </label>
+                ))}
+            </div>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setShowTripModal(false)} className="px-4 py-2 rounded-xl border border-zinc-200 text-xs font-semibold cursor-pointer">
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={creatingTrip || selectedTripOrderIds.length === 0}
+                className="px-4 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 disabled:opacity-40 text-white text-xs font-semibold cursor-pointer"
+              >
+                {creatingTrip ? 'Creating...' : `Create Trip (${selectedTripOrderIds.length} Orders)`}
               </button>
             </div>
           </form>

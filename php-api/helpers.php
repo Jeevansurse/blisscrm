@@ -5,9 +5,9 @@
  */
 declare(strict_types=1);
 
-const VALID_ROLES = ['superadmin', 'admin', 'owner', 'marketing_coordinator', 'sales_manager', 'sales_rep', 'production', 'dispatch', 'delivery', 'accountant'];
-const VALID_DOC_TYPES = ['TAX_INVOICE', 'ESTIMATE', 'CHALLAN'];
-const VALID_TAX_MODES = ['CGST_SGST_INCLUSIVE', 'CGST_SGST', 'IGST', 'NONE'];
+const VALID_ROLES = ['superadmin', 'admin', 'owner', 'marketing_coordinator', 'marketing_manager', 'sales_manager', 'sales_rep', 'production', 'dispatch', 'delivery', 'accountant'];
+const VALID_DOC_TYPES = ['TAX_INVOICE', 'ESTIMATE', 'CHALLAN', 'CREDIT_NOTE'];
+const VALID_TAX_MODES = ['CGST_SGST_INCLUSIVE', 'IGST_INCLUSIVE', 'CGST_SGST', 'IGST', 'NONE'];
 const VALID_PAYMENT_ENTRY_TYPES = ['PAYMENT', 'CREDIT_NOTE', 'OPENING_DUE'];
 const VALID_PAYMENT_MODES = ['Cash', 'UPI', 'NEFT/IMPS', 'Cheque', 'Credit Note', 'Adjustment'];
 const VALID_OUTCOMES = ['Order Booked', 'No Order', 'Shop Closed', 'Follow-up Needed'];
@@ -161,9 +161,10 @@ function calculate_invoice_totals(
     $totalTax = 0.0;
     $taxableLinesSum = 0.0;
     $computedLines = [];
+    $isInclusiveMode = in_array($taxMode, ['CGST_SGST_INCLUSIVE', 'IGST_INCLUSIVE'], true);
     foreach ($normalized as $line) {
         $adjustedRaw = round($line['rawLine'] * $ratio, 2);
-        if ($taxMode === 'CGST_SGST_INCLUSIVE') {
+        if ($isInclusiveMode) {
             $taxableVal = round($adjustedRaw / (1.0 + ($line['gstPct'] / 100.0)), 2);
             $taxAmt = round($adjustedRaw - $taxableVal, 2);
             $lineTotal = $adjustedRaw;
@@ -190,14 +191,20 @@ function calculate_invoice_totals(
         ];
     }
 
-    if ($taxMode === 'CGST_SGST_INCLUSIVE') {
+    if ($isInclusiveMode) {
         $freightTaxable = $freight > 0.0 ? round($freight / 1.05, 2) : 0.0;
         $freightTax = $freight > 0.0 ? round($freight - $freightTaxable, 2) : 0.0;
         $taxableAmount = round($taxableLinesSum + $freightTaxable, 2);
         $totalTax = round($totalTax + $freightTax, 2);
-        $cgstAmount = round($totalTax / 2.0, 2);
-        $sgstAmount = round($totalTax - $cgstAmount, 2);
-        $igstAmount = 0.0;
+        if ($taxMode === 'IGST_INCLUSIVE') {
+            $cgstAmount = 0.0;
+            $sgstAmount = 0.0;
+            $igstAmount = $totalTax;
+        } else {
+            $cgstAmount = round($totalTax / 2.0, 2);
+            $sgstAmount = round($totalTax - $cgstAmount, 2);
+            $igstAmount = 0.0;
+        }
     } else {
         $taxableAmount = round(max(0.0, $subtotal - $discount) + $freight, 2);
         $cgstAmount = ($taxMode === 'CGST_SGST') ? round($totalTax / 2.0, 2) : 0.0;
@@ -415,6 +422,19 @@ function compute_route_km(array $points): float
     return round($totalKm, 1);
 }
 
+function format_public_actor_name(?array $userRow, string $fallback = 'Team Member'): string
+{
+    if (!$userRow) {
+        return $fallback;
+    }
+    $role = (string)($userRow['role'] ?? '');
+    $name = trim((string)($userRow['full_name'] ?? ''));
+    if ($role === 'superadmin' || strcasecmp($name, 'Super Admin') === 0) {
+        return 'Marketing Coordinator';
+    }
+    return $name !== '' ? $name : $fallback;
+}
+
 function format_order_rep_label(?array $userRow): string
 {
     if (!$userRow) {
@@ -425,6 +445,9 @@ function format_order_rep_label(?array $userRow): string
         return 'Unknown Rep';
     }
     $role = (string)($userRow['role'] ?? 'sales_rep');
+    if ($role === 'superadmin' || strcasecmp($name, 'Super Admin') === 0) {
+        return 'Office / Digital Desk (Marketing Coordinator)';
+    }
     if ($role !== 'sales_rep') {
         return "Office / Digital Desk ({$name})";
     }
@@ -587,11 +610,157 @@ function format_account_application_row(array $app, array $userMap): array
         'remarks' => $app['remarks'] !== null ? (string)$app['remarks'] : null,
         'status' => (string)$app['status'],
         'requestedBy' => (string)$app['requested_by'],
-        'requestedByName' => $reqUser ? (string)$reqUser['full_name'] : 'Field Rep',
-        'reviewedByName' => $revUser ? (string)$revUser['full_name'] : null,
+        'requestedByName' => format_public_actor_name($reqUser, 'Field Rep'),
+        'reviewedByName' => $revUser ? format_public_actor_name($revUser) : null,
         'reviewNotes' => $app['review_notes'] !== null ? (string)$app['review_notes'] : null,
         'createdAccountId' => $app['created_account_id'] !== null ? (string)$app['created_account_id'] : null,
         'createdAt' => iso_ist((string)$app['created_at']) ?? '',
         'reviewedAt' => iso_ist($app['reviewed_at'] ?? null),
     ];
+}
+
+function is_valid_gstin(string $gstin): bool
+{
+    $clean = strtoupper(trim($gstin));
+    return preg_match('/^(0[1-9]|[1-2][0-9]|3[0-8])[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/', $clean) === 1;
+}
+
+function extract_gstin_state_code(?string $gstin): string
+{
+    $clean = strtoupper(trim((string)$gstin));
+    if (preg_match('/^(0[1-9]|[1-2][0-9]|3[0-8])/', $clean, $m)) {
+        return $m[1];
+    }
+    return '27';
+}
+
+function sanitize_csv_cell(mixed $val): string
+{
+    $s = (string)$val;
+    if ($s !== '' && preg_match('/^[=+\-@\t\r]/', $s)) {
+        return "'" . $s;
+    }
+    return $s;
+}
+
+function is_allowed_maps_host(string $host): bool
+{
+    $h = strtolower(trim($host));
+    return in_array($h, [
+        'maps.app.goo.gl',
+        'goo.gl',
+        'maps.google.com',
+        'maps.google.co.in',
+        'www.google.com',
+        'www.google.co.in',
+        'google.com',
+    ], true);
+}
+
+function extract_coords_from_text(string $raw): ?array
+{
+    $text = trim($raw);
+    if ($text === '') {
+        return null;
+    }
+    $decoded = urldecode($text);
+    // 1. Direct "lat, lng"
+    if (preg_match('/^\s*(-?\d{1,2}\.\d{3,})\s*[,;\s]\s*(-?\d{1,3}\.\d{3,})\s*$/', $decoded, $m)) {
+        return is_valid_gps_pair($m[1], $m[2]);
+    }
+    // 2. Google Maps !3dLAT!4dLNG pin coords (most accurate exact pin!)
+    if (preg_match('/!3d(-?\d{1,2}\.\d{3,})!4d(-?\d{1,3}\.\d{3,})/', $decoded, $m)) {
+        return is_valid_gps_pair($m[1], $m[2]);
+    }
+    // 3. @LAT,LNG in path
+    if (preg_match('/@(-?\d{1,2}\.\d{3,})\s*,\s*(-?\d{1,3}\.\d{3,})/', $decoded, $m)) {
+        return is_valid_gps_pair($m[1], $m[2]);
+    }
+    // 4. ?q=LAT,LNG or ?ll=LAT,LNG or ?query=LAT,LNG or center=LAT,LNG
+    if (preg_match('/[?&](?:q|ll|query|center|daddr|saddr)=(-?\d{1,2}\.\d{3,})\s*,\s*(-?\d{1,3}\.\d{3,})/', $decoded, $m)) {
+        return is_valid_gps_pair($m[1], $m[2]);
+    }
+    return null;
+}
+
+/**
+ * Resolves raw coordinates or Google Maps share links (including maps.app.goo.gl)
+ * using a strict host allowlist to prevent SSRF.
+ * @return array{lat: float, lng: float, source: string}|null
+ */
+function resolve_google_maps_coords(string $raw): ?array
+{
+    $trimmed = trim($raw);
+    if ($trimmed === '') {
+        return null;
+    }
+    $direct = extract_coords_from_text($trimmed);
+    if ($direct !== null) {
+        $isUrl = str_starts_with(strtolower($trimmed), 'http://') || str_starts_with(strtolower($trimmed), 'https://');
+        return [
+            'lat' => $direct[0],
+            'lng' => $direct[1],
+            'source' => $isUrl ? 'map_link' : 'manual_coords',
+        ];
+    }
+
+    if (!preg_match('#^https?://#i', $trimmed)) {
+        return null;
+    }
+    $parts = parse_url($trimmed);
+    if (!$parts || empty($parts['host']) || !is_allowed_maps_host((string)$parts['host'])) {
+        return null;
+    }
+    if (!function_exists('curl_init')) {
+        return null;
+    }
+
+    $currentUrl = $trimmed;
+    for ($hop = 0; $hop < 4; $hop++) {
+        $p = parse_url($currentUrl);
+        if (!$p || empty($p['host']) || !is_allowed_maps_host((string)$p['host'])) {
+            return null;
+        }
+        $ch = curl_init($currentUrl);
+        if (!$ch) {
+            return null;
+        }
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_HEADER => true,
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_TIMEOUT => 4,
+            CURLOPT_CONNECTTIMEOUT => 3,
+            CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+            CURLOPT_USERAGENT => 'Mozilla/5.0 (compatible; BlissCRM-MapResolver/1.0)',
+        ]);
+        $resp = curl_exec($ch);
+        $hdrSize = (int)curl_getinfo($ch, CURLINFO_HEADER_SIZE);
+        $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        if (!is_string($resp) || $resp === '') {
+            return null;
+        }
+
+        $headersRaw = substr($resp, 0, $hdrSize);
+        $bodyRaw = substr($resp, $hdrSize);
+
+        if ($status >= 300 && $status < 400 && preg_match('/^Location:\s*(.+)$/im', $headersRaw, $lm)) {
+            $nextUrl = trim($lm[1]);
+            $hit = extract_coords_from_text($nextUrl);
+            if ($hit !== null) {
+                return ['lat' => $hit[0], 'lng' => $hit[1], 'source' => 'map_link'];
+            }
+            $currentUrl = $nextUrl;
+            continue;
+        }
+
+        // Inspect resolved body for !3d...!4d..., @lat,lng, or staticmap center=lat,lng
+        $hitBody = extract_coords_from_text($bodyRaw);
+        if ($hitBody !== null) {
+            return ['lat' => $hitBody[0], 'lng' => $hitBody[1], 'source' => 'map_link'];
+        }
+        break;
+    }
+    return null;
 }

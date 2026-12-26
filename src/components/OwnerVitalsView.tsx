@@ -26,6 +26,7 @@ import { DateRangeBar } from './DateRangeBar';
 import { NumInput } from './NumInput';
 import { PaginationBar } from './PaginationBar';
 import { EditableOrderTarget, OrderRateApprovalModal } from './OrderRateApprovalModal';
+import { maskSuperadminDisplay, sanitizeCsvCell } from '../utils/crmLogic';
 const LiveRepMap = lazy(() =>
   import('./LiveRepMap').then((m) => ({ default: m.LiveRepMap }))
 );
@@ -480,11 +481,13 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
       'GPS Lat',
       'GPS Lng',
     ];
-    const userById = new Map(data.users.map((u) => [u.id, u.fullName]));
+    const userById = new Map(
+      data.users.map((u) => [u.id, maskSuperadminDisplay(u.fullName, activeRole)])
+    );
     const rows = data.orders.map((o) => [
       o.orderDate,
       formatTimeIST(o.createdAt),
-      o.repName,
+      maskSuperadminDisplay(o.repName, activeRole),
       o.accountName,
       o.accountZone,
       o.accountType,
@@ -512,7 +515,7 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
         a.longitude ?? '',
       ]);
     const csv = [header, ...rows, ...newShopRows]
-      .map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','))
+      .map((r) => r.map((v) => `"${sanitizeCsvCell(v).replace(/"/g, '""')}"`).join(','))
       .join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -613,11 +616,13 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
         { value: 'Sales Rep', type: String, ...headerStyle },
         { value: 'Status', type: String, ...headerStyle },
         { value: 'App Login Time', type: String, ...headerStyle },
+        { value: 'Last Active Time', type: String, ...headerStyle },
+        { value: 'Active Span', type: String, ...headerStyle },
         { value: 'Check-In Time', type: String, ...headerStyle },
         { value: '1st Storefront Photo', type: String, ...headerStyle },
         { value: 'Clicks After 1st Photo', type: String, ...headerStyle },
         { value: 'Closing Time', type: String, ...headerStyle },
-        { value: 'Working Hours', type: String, ...headerStyle },
+        { value: 'Field Working Hours', type: String, ...headerStyle },
         { value: 'Daily KM', type: String, ...headerStyle },
         { value: 'Visits', type: String, ...headerStyle },
         { value: 'Orders', type: String, ...headerStyle },
@@ -629,11 +634,16 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
         const hrs = Math.floor((d.workingMinutes || 0) / 60);
         const mins = (d.workingMinutes || 0) % 60;
         const workStr = d.workingMinutes > 0 ? `${hrs}h ${String(mins).padStart(2, '0')}m` : '—';
+        const aHrs = Math.floor((d.activeMinutes || 0) / 60);
+        const aMins = (d.activeMinutes || 0) % 60;
+        const activeStr = (d.activeMinutes || 0) > 0 ? `${aHrs}h ${String(aMins).padStart(2, '0')}m` : '—';
         return [
           { value: d.date, type: String },
           { value: d.repName, type: String, fontWeight: 'bold' as const },
-          { value: d.isPresent ? 'Present' : 'Absent', type: String },
+          { value: d.attendanceNote || (d.isPresent ? 'Present' : 'Absent'), type: String },
           { value: d.firstLoginAt ? formatTimeIST(d.firstLoginAt) : '—', type: String },
+          { value: d.lastActiveAt ? formatTimeIST(d.lastActiveAt) : '—', type: String },
+          { value: activeStr, type: String },
           { value: d.reportingCheckinAt ? formatTimeIST(d.reportingCheckinAt) : '—', type: String },
           { value: d.firstOutletCheckinAt ? formatTimeIST(d.firstOutletCheckinAt) : '—', type: String },
           { value: d.clicksAfterFirstPhoto, type: Number },
@@ -712,11 +722,52 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
           data: [attHeaders, ...attRows],
           stickyRowsCount: 1,
           columns: [
-            { width: 13 }, { width: 22 }, { width: 10 }, { width: 14 }, { width: 14 },
-            { width: 16 }, { width: 18 }, { width: 14 }, { width: 14 }, { width: 11 },
-            { width: 9 }, { width: 9 }, { width: 11 }, { width: 12 }, { width: 16 },
+            { width: 13 }, { width: 22 }, { width: 24 }, { width: 14 }, { width: 14 },
+            { width: 12 }, { width: 14 }, { width: 16 }, { width: 18 }, { width: 14 },
+            { width: 14 }, { width: 11 }, { width: 9 }, { width: 9 }, { width: 11 },
+            { width: 12 }, { width: 16 },
           ],
         },
+        ...(rangeReport.staffAttendance && rangeReport.staffAttendance.length > 0
+          ? [
+              {
+                sheet: 'Staff & Ops Attendance',
+                stickyRowsCount: 1,
+                data: [
+                  [
+                    { value: 'Date (IST)', type: String, ...headerStyle },
+                    { value: 'Staff Name', type: String, ...headerStyle },
+                    { value: 'Role', type: String, ...headerStyle },
+                    { value: 'Status', type: String, ...headerStyle },
+                    { value: 'First Login', type: String, ...headerStyle },
+                    { value: 'Last Active', type: String, ...headerStyle },
+                    { value: 'Active Hours', type: String, ...headerStyle },
+                    { value: 'CRM Actions', type: String, ...headerStyle },
+                    { value: 'Work Breakdown', type: String, ...headerStyle },
+                  ],
+                  ...rangeReport.staffAttendance.map((st) => {
+                    const ah = Math.floor((st.activeMinutes || 0) / 60);
+                    const am = (st.activeMinutes || 0) % 60;
+                    return [
+                      { value: st.date, type: String },
+                      { value: maskSuperadminDisplay(st.staffName, activeRole), type: String, fontWeight: 'bold' as const },
+                      { value: st.roleLabel, type: String },
+                      { value: st.statusLabel, type: String },
+                      { value: st.firstLoginAt ? formatTimeIST(st.firstLoginAt) : '—', type: String },
+                      { value: st.lastActiveAt ? formatTimeIST(st.lastActiveAt) : '—', type: String },
+                      { value: st.activeMinutes > 0 ? `${ah}h ${String(am).padStart(2, '0')}m` : '—', type: String },
+                      { value: st.actionsCount, type: Number },
+                      { value: st.actionSummary, type: String, wrap: true },
+                    ];
+                  }),
+                ],
+                columns: [
+                  { width: 13 }, { width: 22 }, { width: 20 }, { width: 24 }, { width: 13 },
+                  { width: 13 }, { width: 12 }, { width: 12 }, { width: 42 },
+                ],
+              },
+            ]
+          : []),
         {
           sheet: 'Detailed Orders',
           data: [ordHeaders, ...ordRows],
@@ -831,7 +882,7 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
       headers,
       ...rows.map((r) => headers.map((h) => (r as Record<string, unknown>)[h] ?? '')),
     ]
-      .map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','))
+      .map((r) => r.map((v) => `"${sanitizeCsvCell(v).replace(/"/g, '""')}"`).join(','))
       .join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -926,6 +977,7 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
         targetVisits: Number(beatForm.targetVisits) || 45,
         targetConversions: Number(beatForm.targetConversions) || 25,
         targetNewShops: Math.max(0, Number(beatForm.targetNewShops) || 0),
+        targetRevenue: Math.max(1000, Number(beatForm.targetRevenue) || 18450),
         status: beatForm.status,
       });
       const repName =
@@ -1044,7 +1096,7 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
                       return (
                         <tr key={r.repId} className="hover:bg-zinc-50/70">
                           <td className="py-2.5 pr-3 font-semibold text-zinc-900">
-                            {r.repName}
+                            {maskSuperadminDisplay(r.repName, activeRole)}
                             {r.zone && <span className="block text-[10px] font-normal text-zinc-500">{r.zone}</span>}
                           </td>
                           <td className="py-2.5 pr-3 text-right font-mono-num">{r.daysPresent}</td>
@@ -1073,6 +1125,27 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
                   </tbody>
                 </table>
               </div>
+
+              {rangeReport.officeDeskSummary && rangeReport.officeDeskSummary.length > 0 && (
+                <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-3.5 space-y-2 text-xs">
+                  <p className="font-semibold text-indigo-950">
+                    Office / Digital Desk Bookings (No Personal Sales Rep Target)
+                  </p>
+                  <div className="flex flex-wrap gap-3">
+                    {rangeReport.officeDeskSummary.map((od) => (
+                      <div key={od.userId} className="bg-white border border-indigo-200 rounded-lg px-3 py-2">
+                        <span className="font-semibold text-zinc-900">
+                          {maskSuperadminDisplay(od.staffName, activeRole)}
+                        </span>
+                        <span className="text-zinc-500"> · {od.roleLabel}</span>
+                        <span className="ml-2 font-mono-num font-bold text-indigo-900">
+                          {od.bookedOrders} orders ({formatINR(od.achievedRevenue)})
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </section>
           )}
         </>
@@ -1659,11 +1732,11 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
                         <th className="py-2 pr-3 font-medium">Date</th>
                         <th className="py-2 pr-3 font-medium">Sales Rep</th>
                         <th className="py-2 pr-3 font-medium">Status</th>
-                        <th className="py-2 pr-3 font-medium">App Login</th>
+                        <th className="py-2 pr-3 font-medium">App Login → Last Active</th>
                         <th className="py-2 pr-3 font-medium">Check-In</th>
                         <th className="py-2 pr-3 font-medium">1st Photo</th>
                         <th className="py-2 pr-3 font-medium text-right">Clicks After 1st Photo</th>
-                        <th className="py-2 pr-3 font-medium">Working</th>
+                        <th className="py-2 pr-3 font-medium">Field Working</th>
                         <th className="py-2 font-medium text-right">KM</th>
                       </tr>
                     </thead>
@@ -1675,23 +1748,39 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
                           a.workingMinutes > 0
                             ? `${hrs}h ${String(mins).padStart(2, '0')}m`
                             : '—';
+                        const ah = Math.floor((a.activeMinutes || 0) / 60);
+                        const am = (a.activeMinutes || 0) % 60;
+                        const activeLabel =
+                          (a.activeMinutes || 0) > 0
+                            ? `${ah}h ${String(am).padStart(2, '0')}m`
+                            : null;
                         return (
                           <tr key={`${a.repId}-${a.date}`} className="hover:bg-zinc-50/70">
                             <td className="py-2 pr-3 font-mono-num text-zinc-600">{a.date}</td>
                             <td className="py-2 pr-3 font-semibold text-zinc-900">{a.repName}</td>
-                            <td className="py-2 pr-3">
+                            <td className="py-2 pr-3 whitespace-nowrap">
                               <span
                                 className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
                                   a.isPresent
                                     ? 'bg-emerald-100 text-emerald-800'
+                                    : a.visits > 0
+                                    ? 'bg-amber-100 text-amber-900'
                                     : 'bg-zinc-100 text-zinc-500'
                                 }`}
                               >
-                                {a.isPresent ? 'Present' : 'Absent'}
+                                {a.attendanceNote || (a.isPresent ? 'Present' : 'Absent')}
                               </span>
                             </td>
-                            <td className="py-2 pr-3 font-mono-num text-zinc-700">
-                              {a.firstLoginAt ? formatTimeIST(a.firstLoginAt) : '—'}
+                            <td className="py-2 pr-3 font-mono-num text-zinc-700 whitespace-nowrap">
+                              <span>{a.firstLoginAt ? formatTimeIST(a.firstLoginAt) : '—'}</span>
+                              {a.lastActiveAt && (
+                                <span className="text-zinc-400"> → {formatTimeIST(a.lastActiveAt)}</span>
+                              )}
+                              {activeLabel && (
+                                <span className="ml-1 text-[10px] font-semibold text-indigo-700">
+                                  ({activeLabel})
+                                </span>
+                              )}
                             </td>
                             <td className="py-2 pr-3 font-mono-num text-zinc-700">
                               {a.reportingCheckinAt ? formatTimeIST(a.reportingCheckinAt) : '—'}
@@ -1736,6 +1825,98 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
                 />
               </>
             )}
+
+            {rangeReport.staffSummary && rangeReport.staffSummary.length > 0 && (
+              <div className="pt-4 border-t border-zinc-200 space-y-3">
+                <div>
+                  <h4 className="font-display text-sm font-semibold text-zinc-900">
+                    Managers, Marketing Coordinator, Dispatch &amp; Delivery Attendance ({activeRange.label})
+                  </h4>
+                  <p className="text-[11px] text-zinc-500">
+                    Login time, last active timestamp, active hours, and verified CRM work actions (Sales Managers, Marketing Managers, Coordinator, Dispatch, Delivery &amp; Factory/Accounts).
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                  {rangeReport.staffSummary.map((st) => {
+                    const th = Math.floor((st.totalActiveMinutes || 0) / 60);
+                    const tm = (st.totalActiveMinutes || 0) % 60;
+                    return (
+                      <div key={st.userId} className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-3 text-xs space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-zinc-900 truncate">
+                            {maskSuperadminDisplay(st.staffName, activeRole)}
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold font-mono-num shrink-0">
+                            {st.daysPresent}d Present
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-zinc-500">{st.roleLabel}</p>
+                        <p className="text-[11px] font-mono-num text-zinc-700">
+                          Active: <strong>{th}h {String(tm).padStart(2, '0')}m</strong> · Actions: <strong>{st.totalActions}</strong>
+                          {st.daysLoggedInOnly > 0 ? ` · Login-only: ${st.daysLoggedInOnly}d` : ''}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {rangeReport.staffAttendance && rangeReport.staffAttendance.length > 0 && (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-zinc-200 text-zinc-500">
+                          <th className="py-2 pr-3 font-medium">Date</th>
+                          <th className="py-2 pr-3 font-medium">Staff Name &amp; Role</th>
+                          <th className="py-2 pr-3 font-medium">Status</th>
+                          <th className="py-2 pr-3 font-medium">Login → Last Active</th>
+                          <th className="py-2 pr-3 font-medium">Active Time</th>
+                          <th className="py-2 font-medium">Work Done</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-zinc-100">
+                        {rangeReport.staffAttendance.slice(0, 40).map((st) => {
+                          const ah = Math.floor((st.activeMinutes || 0) / 60);
+                          const am = (st.activeMinutes || 0) % 60;
+                          return (
+                            <tr key={`${st.userId}-${st.date}`} className="hover:bg-zinc-50/70">
+                              <td className="py-2 pr-3 font-mono-num text-zinc-600 whitespace-nowrap">{st.date}</td>
+                              <td className="py-2 pr-3">
+                                <span className="font-semibold text-zinc-900">
+                                  {maskSuperadminDisplay(st.staffName, activeRole)}
+                                </span>
+                                <span className="ml-1.5 text-[11px] text-zinc-500">({st.roleLabel})</span>
+                              </td>
+                              <td className="py-2 pr-3 whitespace-nowrap">
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                                    st.isPresent
+                                      ? 'bg-emerald-100 text-emerald-800'
+                                      : 'bg-amber-100 text-amber-900'
+                                  }`}
+                                >
+                                  {st.statusLabel}
+                                </span>
+                              </td>
+                              <td className="py-2 pr-3 font-mono-num text-zinc-700 whitespace-nowrap">
+                                {st.firstLoginAt ? formatTimeIST(st.firstLoginAt) : '—'}
+                                {st.lastActiveAt ? ` → ${formatTimeIST(st.lastActiveAt)}` : ''}
+                              </td>
+                              <td className="py-2 pr-3 font-mono-num font-semibold text-indigo-800 whitespace-nowrap">
+                                {st.activeMinutes > 0 ? `${ah}h ${String(am).padStart(2, '0')}m` : '—'}
+                              </td>
+                              <td className="py-2 text-zinc-700">
+                                <strong className="font-mono-num">{st.actionsCount}</strong> · {st.actionSummary}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
       </section>
@@ -1771,6 +1952,7 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
               const canReviewThis =
                 Boolean(onReviewB2BApplication) &&
                 (activeRole === 'sales_manager' ||
+                  activeRole === 'marketing_manager' ||
                   activeRole === 'superadmin' ||
                   activeRole === 'marketing_coordinator');
               return (
@@ -1941,7 +2123,7 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
                             {o.isRepeatOrder ? ' · Repeat' : ''}
                           </p>
                         </td>
-                        <td className="py-3 pr-3 text-zinc-700">{o.repName}</td>
+                        <td className="py-3 pr-3 text-zinc-700">{maskSuperadminDisplay(o.repName, activeRole)}</td>
                         <td className="py-3 pr-3">
                           <span
                             className={`font-semibold ${
@@ -2105,7 +2287,7 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
                                 {formatINR(o.originalTotalAmount ?? o.totalAmount)} → Final{' '}
                                 {formatINR(o.totalAmount)}
                                 {o.rateChangeReason ? ` · Reason: ${o.rateChangeReason}` : ''}
-                                {o.approvedByName ? ` (By ${o.approvedByName})` : ''}
+                                {o.approvedByName ? ` (By ${maskSuperadminDisplay(o.approvedByName, activeRole)})` : ''}
                               </p>
                             )}
                           </td>
@@ -2116,13 +2298,6 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
                 })}
               </tbody>
             </table>
-            <PaginationBar
-              page={samplePage}
-              pageSize={SAMPLE_PAGE_SIZE}
-              totalItems={filteredShopSamples.length}
-              onPageChange={setSamplePage}
-              label="sample drops"
-            />
           </div>
         )}
         <PaginationBar
@@ -2307,7 +2482,7 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
               </p>
               <p className="text-[11px] text-zinc-500 mt-0.5">
                 {data.dailyBeats[0]?.assignedByName
-                  ? `Last set by ${data.dailyBeats[0].assignedByName}`
+                  ? `Last set by ${maskSuperadminDisplay(data.dailyBeats[0].assignedByName, activeRole)}`
                   : 'Morning zone plans'}
               </p>
             </div>
@@ -2381,7 +2556,7 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
                         </td>
                         <td className="py-2.5 pr-3">
                           <p className="font-semibold text-zinc-900">{log.accountName}</p>
-                          <p className="text-zinc-500">Booked by {log.bookedByName}</p>
+                          <p className="text-zinc-500">Booked by {maskSuperadminDisplay(log.bookedByName, activeRole)}</p>
                         </td>
                         <td className="py-2.5 pr-3 whitespace-nowrap">
                           <span
@@ -2429,9 +2604,12 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
                             )}
                         </td>
                         <td className="py-2.5 whitespace-nowrap">
-                          <p className="font-semibold text-zinc-900">{log.actedByName}</p>
+                          <p className="font-semibold text-zinc-900">{maskSuperadminDisplay(log.actedByName, activeRole)}</p>
                           <p className="text-[11px] text-zinc-500 capitalize">
-                            {log.actedByRole.replace(/_/g, ' ')}
+                            {(activeRole !== 'superadmin' && log.actedByRole === 'superadmin'
+                              ? 'marketing_coordinator'
+                              : log.actedByRole
+                            ).replace(/_/g, ' ')}
                           </p>
                         </td>
                       </tr>

@@ -209,7 +209,7 @@ function require_auth(PDO $pdo): array
     if (!$user) {
         json_response(401, ['error' => 'Invalid or expired session. Please sign in again.']);
     }
-    record_daily_login_activity($pdo, (string)$user['id'], false);
+    record_daily_login_activity($pdo, (string)$user['id'], true);
     return $user;
 }
 
@@ -287,6 +287,17 @@ function validate_photo_url(mixed $photoUrl, string $prefix = 'photo'): ?string
     if ($binary === false || strlen($binary) < 16) {
         json_response(400, ['error' => 'Could not decode JPEG photo payload.']);
     }
+    $imgInfo = @getimagesizefromstring($binary);
+    if (
+        $imgInfo === false ||
+        !in_array((int)($imgInfo[2] ?? 0), [IMAGETYPE_JPEG, IMAGETYPE_PNG, IMAGETYPE_WEBP], true) ||
+        (int)($imgInfo[0] ?? 0) < 1 ||
+        (int)($imgInfo[1] ?? 0) < 1 ||
+        (int)($imgInfo[0] ?? 0) > 4096 ||
+        (int)($imgInfo[1] ?? 0) > 4096
+    ) {
+        json_response(400, ['error' => 'Uploaded photo failed image integrity check. Please capture a valid photo.']);
+    }
     $uploadDir = dirname(__DIR__) . '/uploads/photos';
     if (!is_dir($uploadDir)) {
         @mkdir($uploadDir, 0755, true);
@@ -357,6 +368,7 @@ function format_account_row(array $a, ?array $stats, DateTimeImmutable $refDateO
         'creditDays' => isset($a['credit_days']) ? (int)$a['credit_days'] : 15,
         'latitude' => $a['latitude'] !== null ? (float)$a['latitude'] : null,
         'longitude' => $a['longitude'] !== null ? (float)$a['longitude'] : null,
+        'locationSource' => isset($a['location_source']) && $a['location_source'] !== null ? (string)$a['location_source'] : null,
         'isRepeatCustomer' => (bool)$a['is_repeat_customer'],
         'isActive' => !isset($a['is_active']) || (bool)(int)$a['is_active'],
         'bookedOrderCount' => $stats ? (int)$stats['booked_order_count'] : 0,
@@ -464,7 +476,7 @@ function format_shop_sample_row(array $ss, array $accountMap, array $userMap): a
         'id' => (int)$ss['id'],
         'sampleDate' => (string)$ss['sample_date'],
         'salesRepId' => $repId,
-        'repName' => $rep ? (string)$rep['full_name'] : 'Field Rep',
+        'repName' => format_public_actor_name($rep, 'Field Rep'),
         'accountId' => $aid,
         'accountName' => $acc ? (string)$acc['business_name'] : 'Unknown Shop',
         'accountZone' => $acc ? (string)$acc['zone'] : '',
@@ -478,7 +490,7 @@ function format_shop_sample_row(array $ss, array $accountMap, array $userMap): a
         'checkinLng' => $ss['checkin_lng'] !== null ? (float)$ss['checkin_lng'] : null,
         'notes' => $ss['notes'] !== null ? (string)$ss['notes'] : null,
         'loggedBy' => $ss['logged_by'] !== null ? (string)$ss['logged_by'] : null,
-        'loggedByName' => $logger ? (string)$logger['full_name'] : ($rep ? (string)$rep['full_name'] : 'Team Member'),
+        'loggedByName' => $logger ? format_public_actor_name($logger) : format_public_actor_name($rep, 'Team Member'),
         'createdAt' => iso_ist((string)$ss['created_at']) ?? '',
     ];
 }
@@ -495,7 +507,7 @@ function fetch_order_payment_stats(PDO $pdo, array $orderIds): array
                 GROUP_CONCAT(DISTINCT payment_mode SEPARATOR '+') AS modes,
                 MAX(verification_status) AS verif_status
          FROM party_payments
-         WHERE entry_type = 'PAYMENT' AND order_id IN ($ph)
+         WHERE entry_type = 'PAYMENT' AND verification_status != 'Rejected' AND order_id IN ($ph)
          GROUP BY order_id"
     );
     $payStmt->execute($orderIds);
@@ -528,6 +540,7 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
     $refDateObj = DateTimeImmutable::createFromFormat('Y-m-d', $dateIST, $istTz) ?: new DateTimeImmutable('today', $istTz);
 
     $isAdminOrManager = in_array($role, ['superadmin', 'marketing_coordinator', 'owner', 'admin', 'sales_manager'], true);
+    $isMarketingManager = $role === 'marketing_manager';
     $isAccountant = $role === 'accountant';
     $isRep = $role === 'sales_rep';
     $isProduction = $role === 'production';
@@ -542,9 +555,13 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
     $formattedUsers = [];
     foreach ($usersRows as $u) {
         $userMap[(string)$u['id']] = $u;
-        if ($isAdminOrManager || $isAccountant || (string)$u['id'] === $userId) {
-            $formattedUsers[] = format_user($u);
-        } elseif ($isRep && (string)$u['role'] === 'sales_rep') {
+        if ($isAdminOrManager || $isAccountant || $isMarketingManager || (string)$u['id'] === $userId) {
+            $uFmt = format_user($u);
+            if ($role !== 'superadmin' && (string)($u['role'] ?? '') === 'superadmin') {
+                $uFmt['fullName'] = 'Marketing Coordinator';
+            }
+            $formattedUsers[] = $uFmt;
+        } elseif (($isRep && (string)$u['role'] === 'sales_rep') || ($isRouteStaff && in_array((string)$u['role'], ['delivery', 'dispatch'], true))) {
             $formattedUsers[] = [
                 'id' => (string)$u['id'],
                 'uid' => null,
@@ -589,7 +606,7 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
 
     // Role-scoped orders queries
     $dayOrders = [];
-    if ($isAdminOrManager) {
+    if ($isAdminOrManager || $isMarketingManager) {
         $ordersStmt = $pdo->prepare('SELECT * FROM orders WHERE order_date = :d ORDER BY created_at DESC');
         $ordersStmt->execute([':d' => $dateIST]);
         $dayOrders = $ordersStmt->fetchAll();
@@ -599,7 +616,7 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
         $dayOrders = $ordersStmt->fetchAll();
     }
 
-    $pendingDispatchRows = ($isAdminOrManager || $isProduction)
+    $pendingDispatchRows = ($isAdminOrManager || $isProduction || $isMarketingManager)
         ? $pdo->query(
             "SELECT * FROM orders
              WHERE visit_outcome = 'Order Booked' AND dispatch_status IN ('Pending', 'Rescheduled')
@@ -666,7 +683,7 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
     $formattedAccounts = [];
     $listedAccountsRows = [];
 
-    if ($isAdminOrManager) {
+    if ($isAdminOrManager || $isMarketingManager) {
         $listedAccountsRows = $pdo->query('SELECT * FROM accounts ORDER BY is_active DESC, created_at DESC LIMIT 500')->fetchAll();
     } elseif ($isRep) {
         $repZones = [];
@@ -730,7 +747,7 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
         }
     }
 
-    $accountStats = ($isAdminOrManager || $isRep)
+    $accountStats = ($isAdminOrManager || $isRep || $isMarketingManager)
         ? load_account_order_stats($pdo, array_map(static fn($a) => (string)$a['id'], $listedAccountsRows))
         : [];
     foreach ($listedAccountsRows as $a) {
@@ -739,7 +756,7 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
     }
 
     // Role-scoped leads, samples & surveys (hidden for sales_rep & sales_manager)
-    $canSeeLeads = in_array($role, ['superadmin', 'owner', 'admin', 'marketing_coordinator'], true);
+    $canSeeLeads = in_array($role, ['superadmin', 'owner', 'admin', 'marketing_coordinator', 'marketing_manager'], true);
     $leadsRows = $canSeeLeads
         ? $pdo->query('SELECT * FROM leads ORDER BY created_at DESC LIMIT 300')->fetchAll()
         : [];
@@ -892,7 +909,7 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
             'dispatchStatus' => (string)$o['dispatch_status'],
             'approvalStatus' => (string)($o['approval_status'] ?? 'Approved'),
             'approvedBy' => !empty($o['approved_by']) ? (string)$o['approved_by'] : null,
-            'approvedByName' => $approver ? (string)$approver['full_name'] : null,
+            'approvedByName' => $approver ? format_public_actor_name($approver) : null,
             'approvedAt' => iso_ist($o['approved_at'] ?? null),
             'checkinLat' => $chkLat,
             'checkinLng' => $chkLng,
@@ -915,6 +932,9 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
             'invoiceNumber' => $invNo,
             'customerAskedGstBill' => isset($o['customer_asked_gst_bill']) && $o['customer_asked_gst_bill'] !== null ? (bool)(int)$o['customer_asked_gst_bill'] : null,
             'billGivenAtDelivery' => isset($o['bill_given_at_delivery']) && $o['bill_given_at_delivery'] !== null ? (bool)(int)$o['bill_given_at_delivery'] : null,
+            'deliveryTripId' => !empty($o['delivery_trip_id']) ? (string)$o['delivery_trip_id'] : null,
+            'returnedQtyOuters' => isset($o['returned_qty_outers']) ? (int)$o['returned_qty_outers'] : 0,
+            'deliveryReturnReason' => !empty($o['delivery_return_reason']) ? (string)$o['delivery_return_reason'] : null,
             'createdAt' => iso_ist((string)$o['created_at']) ?? '',
             'accountName' => $acc ? (string)$acc['business_name'] : 'Unknown Outlet',
             'accountContactPerson' => ($acc && $acc['contact_person'] !== null) ? (string)$acc['contact_person'] : null,
@@ -972,7 +992,7 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
             'unitLabel' => (string)($ls['unit_label'] ?? 'Sample Pack'),
             'notes' => $ls['notes'] !== null ? (string)$ls['notes'] : null,
             'loggedBy' => $ls['logged_by'] !== null ? (string)$ls['logged_by'] : null,
-            'loggedByName' => $logger ? (string)$logger['full_name'] : 'Team Member',
+            'loggedByName' => $logger ? format_public_actor_name($logger) : 'Team Member',
             'createdAt' => iso_ist((string)$ls['created_at']) ?? '',
         ];
     }, $leadSamplesRows);
@@ -1013,7 +1033,7 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
             'firstOutletPhotoUrl' => $b['first_outlet_photo_url'] !== null ? (string)$b['first_outlet_photo_url'] : null,
             'status' => (string)$b['status'],
             'assignedByName' => !empty($b['assigned_by']) && isset($userMap[(string)$b['assigned_by']])
-                ? (string)$userMap[(string)$b['assigned_by']]['full_name']
+                ? format_public_actor_name($userMap[(string)$b['assigned_by']])
                 : null,
             'assignedAt' => iso_ist($b['assigned_at'] ?? null),
         ];
@@ -1040,15 +1060,15 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
             'wastageQty' => $b['wastage_qty'] !== null ? (string)$b['wastage_qty'] : null,
             'wastageNotes' => $b['wastage_notes'] !== null ? (string)$b['wastage_notes'] : null,
             'rawMaterialConsumed' => $b['raw_material_consumed'] !== null ? (string)$b['raw_material_consumed'] : null,
-            'loggedByName' => $logger ? (string)$logger['full_name'] : 'Factory',
+            'loggedByName' => $logger ? format_public_actor_name($logger, 'Factory') : 'Factory',
             'createdAt' => iso_ist((string)$b['created_at']) ?? '',
         ];
     }, $batchRows);
 
     $formattedOrderAuditLogs = [];
-    if ($isAdminOrManager) {
+    if ($isAdminOrManager || $isMarketingManager) {
         $auditRows = $pdo->query(
-            'SELECT l.*, o.order_date, u.full_name AS actor_name, u.role AS actor_role, a.business_name AS account_name, r.full_name AS booked_by_name
+            'SELECT l.*, o.order_date, u.full_name AS actor_name, u.role AS actor_role, a.business_name AS account_name, r.full_name AS booked_by_name, r.role AS booked_by_role
              FROM (
                SELECT id, order_id, action_type, before_total, after_total, before_summary, after_summary, reason, acted_by, created_at
                FROM order_audit_logs
@@ -1062,20 +1082,28 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
              ORDER BY l.created_at DESC, l.id DESC'
         )->fetchAll();
         foreach ($auditRows as $ar) {
+            $rawActorRole = $ar['actor_role'] !== null ? (string)$ar['actor_role'] : '';
+            $rawActorName = $ar['actor_name'] !== null ? (string)$ar['actor_name'] : 'Team';
+            $rawBookedName = $ar['booked_by_name'] !== null ? (string)$ar['booked_by_name'] : 'Field Rep';
+            $rawBookedRole = $ar['booked_by_role'] !== null ? (string)$ar['booked_by_role'] : 'sales_rep';
             $formattedOrderAuditLogs[] = [
                 'id' => (int)$ar['id'],
                 'orderId' => (string)$ar['order_id'],
                 'orderDate' => (string)$ar['order_date'],
                 'accountName' => $ar['account_name'] !== null ? (string)$ar['account_name'] : 'Outlet',
-                'bookedByName' => $ar['booked_by_name'] !== null ? (string)$ar['booked_by_name'] : 'Field Rep',
+                'bookedByName' => $ar['booked_by_name'] !== null
+                    ? format_order_rep_label(['full_name' => $rawBookedName, 'role' => $rawBookedRole])
+                    : 'Field Rep',
                 'actionType' => (string)$ar['action_type'],
                 'beforeTotal' => (float)$ar['before_total'],
                 'afterTotal' => (float)$ar['after_total'],
                 'beforeSummary' => $ar['before_summary'] !== null ? (string)$ar['before_summary'] : null,
                 'afterSummary' => $ar['after_summary'] !== null ? (string)$ar['after_summary'] : null,
                 'reason' => $ar['reason'] !== null ? (string)$ar['reason'] : null,
-                'actedByName' => $ar['actor_name'] !== null ? (string)$ar['actor_name'] : 'Team',
-                'actedByRole' => $ar['actor_role'] !== null ? (string)$ar['actor_role'] : '',
+                'actedByName' => ($rawActorRole === 'superadmin' || strcasecmp($rawActorName, 'Super Admin') === 0)
+                    ? 'Marketing Coordinator'
+                    : $rawActorName,
+                'actedByRole' => $rawActorRole === 'superadmin' ? 'marketing_coordinator' : $rawActorRole,
                 'createdAt' => iso_ist((string)$ar['created_at']) ?? '',
             ];
         }
@@ -1106,7 +1134,7 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
 
     $formattedB2bApps = [];
     try {
-        if ($isAdminOrManager) {
+        if ($isAdminOrManager || $isMarketingManager) {
             $appRows = $pdo->query("SELECT * FROM account_applications ORDER BY FIELD(status, 'Pending', 'Approved', 'Rejected'), created_at DESC LIMIT 100")->fetchAll();
             $formattedB2bApps = array_map(static fn(array $r): array => format_account_application_row($r, $userMap), $appRows);
         } elseif ($isRep) {
@@ -1116,6 +1144,36 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
         }
     } catch (Throwable $e) {
         $formattedB2bApps = [];
+    }
+
+    $formattedDeliveryTrips = [];
+    if ($isAdminOrManager || $isRouteStaff || $isAccountant) {
+        try {
+            $trStmt = $pdo->prepare('SELECT * FROM delivery_trips WHERE trip_date = :d ORDER BY created_at DESC');
+            $trStmt->execute([':d' => $dateIST]);
+            foreach ($trStmt->fetchAll() as $tr) {
+                $drv = !empty($tr['driver_id']) ? ($userMap[(string)$tr['driver_id']] ?? null) : null;
+                $ver = !empty($tr['verified_by']) ? ($userMap[(string)$tr['verified_by']] ?? null) : null;
+                $formattedDeliveryTrips[] = [
+                    'id' => (string)$tr['id'],
+                    'tripDate' => (string)$tr['trip_date'],
+                    'tripCode' => (string)$tr['trip_code'],
+                    'zoneName' => (string)$tr['zone_name'],
+                    'driverId' => !empty($tr['driver_id']) ? (string)$tr['driver_id'] : null,
+                    'driverName' => $drv ? (string)$drv['full_name'] : 'Unassigned Driver',
+                    'vehicleNo' => !empty($tr['vehicle_no']) ? (string)$tr['vehicle_no'] : null,
+                    'status' => (string)$tr['status'],
+                    'expectedCash' => (float)$tr['expected_cash'],
+                    'actualCashHanded' => $tr['actual_cash_handed'] !== null ? (float)$tr['actual_cash_handed'] : null,
+                    'handoverNotes' => !empty($tr['handover_notes']) ? (string)$tr['handover_notes'] : null,
+                    'verifiedByName' => $ver ? format_public_actor_name($ver) : null,
+                    'verifiedAt' => iso_ist($tr['verified_at'] ?? null),
+                    'createdAt' => iso_ist((string)$tr['created_at']) ?? '',
+                ];
+            }
+        } catch (Throwable $e) {
+            $formattedDeliveryTrips = [];
+        }
     }
 
     return [
@@ -1129,6 +1187,7 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
         'prices' => $formattedPrices,
         'accounts' => $formattedAccounts,
         'b2bApplications' => $formattedB2bApps,
+        'deliveryTrips' => $formattedDeliveryTrips,
         'orders' => $formattedOrders,
         'pendingDispatchOrders' => $formattedPendingDispatchOrders,
         'deliveryOrders' => $formattedDeliveryOrders,
@@ -1183,11 +1242,16 @@ try {
         $identNorm = strtolower($identifier);
         $pdo->exec('DELETE FROM login_attempts WHERE failed_at < DATE_SUB(NOW(), INTERVAL 15 MINUTE)');
         $rateStmt = $pdo->prepare(
-            'SELECT COUNT(*) FROM login_attempts WHERE failed_at >= DATE_SUB(NOW(), INTERVAL 15 MINUTE) AND (ip_address = :ip OR identifier = :ident)'
+            'SELECT
+               SUM(CASE WHEN ip_address = :ip AND identifier = :ident THEN 1 ELSE 0 END) AS pair_fails,
+               SUM(CASE WHEN ip_address = :ip2 THEN 1 ELSE 0 END) AS ip_fails
+             FROM login_attempts
+             WHERE failed_at >= DATE_SUB(NOW(), INTERVAL 15 MINUTE)'
         );
-        $rateStmt->execute([':ip' => $clientIp, ':ident' => $identNorm]);
-        if ((int)$rateStmt->fetchColumn() >= 8) {
-            json_response(429, ['error' => 'Too many failed sign-in attempts. Please wait 15 minutes and try again.']);
+        $rateStmt->execute([':ip' => $clientIp, ':ident' => $identNorm, ':ip2' => $clientIp]);
+        $rateRow = $rateStmt->fetch();
+        if ((int)($rateRow['pair_fails'] ?? 0) >= 8 || (int)($rateRow['ip_fails'] ?? 0) >= 25) {
+            json_response(429, ['error' => 'Too many failed sign-in attempts from this network. Please wait 15 minutes and try again.']);
         }
 
         $stmt = $pdo->prepare(
@@ -1398,6 +1462,9 @@ try {
                         'invoiceNumber' => $invNo,
                         'customerAskedGstBill' => isset($o['customer_asked_gst_bill']) && $o['customer_asked_gst_bill'] !== null ? (bool)(int)$o['customer_asked_gst_bill'] : null,
                         'billGivenAtDelivery' => isset($o['bill_given_at_delivery']) && $o['bill_given_at_delivery'] !== null ? (bool)(int)$o['bill_given_at_delivery'] : null,
+                        'deliveryTripId' => !empty($o['delivery_trip_id']) ? (string)$o['delivery_trip_id'] : null,
+                        'returnedQtyOuters' => isset($o['returned_qty_outers']) ? (int)$o['returned_qty_outers'] : 0,
+                        'deliveryReturnReason' => !empty($o['delivery_return_reason']) ? (string)$o['delivery_return_reason'] : null,
                         'createdAt' => iso_ist((string)$o['created_at']) ?? '',
                         'accountName' => $acc ? (string)$acc['business_name'] : 'Unknown Outlet',
                         'accountContactPerson' => ($acc && $acc['contact_person'] !== null) ? (string)$acc['contact_person'] : null,
@@ -1465,7 +1532,7 @@ try {
     // GET /api/accounts (Paginated server search across all shops)
     if ($method === 'GET' && $route === '/accounts') {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'owner', 'admin', 'marketing_coordinator', 'sales_manager', 'sales_rep']);
+        require_roles($user, ['superadmin', 'owner', 'admin', 'marketing_coordinator', 'marketing_manager', 'sales_manager', 'sales_rep']);
 
         $q = trim((string)($_GET['q'] ?? ''));
         $tier = trim((string)($_GET['tier'] ?? 'all'));
@@ -1510,6 +1577,27 @@ try {
             $rows
         );
         json_response(200, ['accounts' => $formatted, 'total' => $total]);
+    }
+
+    // POST /api/utils/resolve-map-coords (Parse lat/lng or Google Maps links incl. maps.app.goo.gl)
+    if ($method === 'POST' && $route === '/utils/resolve-map-coords') {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin', 'owner', 'marketing_coordinator', 'marketing_manager', 'sales_manager']);
+
+        $body = read_json_body();
+        $rawInput = trim((string)($body['input'] ?? $body['url'] ?? ''));
+        if ($rawInput === '') {
+            json_response(400, ['error' => 'Paste a Google Maps share link or coordinates (lat, lng).']);
+        }
+        $resolved = resolve_google_maps_coords($rawInput);
+        if ($resolved === null) {
+            json_response(422, ['error' => 'Could not extract valid latitude & longitude from that link or text. Try opening the pin in Google Maps and copying coordinates or Share link.']);
+        }
+        json_response(200, [
+            'latitude' => $resolved['lat'],
+            'longitude' => $resolved['lng'],
+            'source' => $resolved['source'],
+        ]);
     }
 
     if (handle_order_routes($pdo, $method, $route)) {

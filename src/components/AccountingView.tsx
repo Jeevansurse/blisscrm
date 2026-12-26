@@ -36,6 +36,7 @@ import {
   calculateInvoiceTotals,
   calculateSankrantiOffer,
   InvoiceLineInput,
+  maskSuperadminDisplay,
 } from '../utils/crmLogic';
 import { compressStorefrontPhoto } from '../utils/imageCompress';
 import { isValidNumericDraft, NumInput } from './NumInput';
@@ -59,6 +60,7 @@ const DOC_TYPE_LABELS: Record<DocType, string> = {
   TAX_INVOICE: 'Tax Invoice',
   ESTIMATE: 'Estimate / Quote',
   CHALLAN: 'Delivery Challan',
+  CREDIT_NOTE: 'Credit Note',
 };
 
 export const AccountingView: React.FC<AccountingViewProps> = ({
@@ -118,6 +120,8 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
     taxMode: TaxMode;
     accountId: string;
     orderId: string | null;
+    originalInvoiceId?: string | null;
+    reason?: string;
     orderRef?: string | null;
     bookedByName?: string | null;
     convertFromEstimateId: string | null;
@@ -189,13 +193,11 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
   const [exportingExcel, setExportingExcel] = useState<'gst' | 'ledger' | null>(null);
 
   const isReadOnlyMonitor =
-    actualRole === 'owner' ||
-    actualRole === 'admin' ||
-    activeRole === 'owner' ||
-    activeRole === 'admin';
+    actualRole === 'admin' || activeRole === 'admin';
   const canEditAccounting =
     !isReadOnlyMonitor &&
-    (activeRole === 'superadmin' ||
+    (activeRole === 'owner' ||
+      activeRole === 'superadmin' ||
       activeRole === 'accountant' ||
       activeRole === 'marketing_coordinator');
   const canManageInvoices =
@@ -349,7 +351,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
           : '',
       orderId: null,
       orderRef: `DIR-${nowTag}`,
-      bookedByName: bootstrapData.currentUser.fullName,
+      bookedByName: maskSuperadminDisplay(bootstrapData.currentUser.fullName, activeRole),
       convertFromEstimateId: null,
       docDate: overview?.dateIST || bootstrapData.dateIST,
       dueDate: '',
@@ -384,6 +386,8 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
       taxMode,
       accountId: est.accountId,
       orderId: est.orderId,
+      originalInvoiceId: null,
+      reason: '',
       orderRef: est.orderRef || null,
       bookedByName: est.bookedByName || null,
       convertFromEstimateId: est.id,
@@ -402,6 +406,38 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
         rate: it.rate,
         schemeApplied: it.schemeApplied,
         gstPct: it.gstPct > 0 ? it.gstPct : defGst,
+      })),
+    });
+  };
+
+  const openCreditNoteFromInvoice = (inv: InvoiceRecord) => {
+    setErrorMsg(null);
+    setDraftModal({
+      idempotencyKey: makeDocIdempotencyKey(),
+      docType: 'CREDIT_NOTE',
+      taxMode: inv.taxMode,
+      accountId: inv.accountId,
+      orderId: inv.orderId,
+      originalInvoiceId: inv.id,
+      reason: `Sales Return / Credit against ${inv.docNumber}`,
+      orderRef: inv.orderRef || inv.docNumber,
+      bookedByName: inv.bookedByName || bootstrapData.currentUser.fullName,
+      convertFromEstimateId: null,
+      docDate: overview?.dateIST || bootstrapData.dateIST,
+      dueDate: '',
+      discountAmount: 0,
+      freightCharge: 0,
+      notes: `Credit Note against ${inv.docNumber}`,
+      items: inv.items.map((it) => ({
+        productId: it.productId,
+        itemName: it.itemName,
+        hsnCode: it.hsnCode || '33074100',
+        fragrance: it.fragrance,
+        qty: it.qty,
+        unitLabel: it.unitLabel || 'Outer',
+        rate: it.rate,
+        schemeApplied: it.schemeApplied,
+        gstPct: inv.taxMode === 'NONE' ? 0 : it.gstPct || 5,
       })),
     });
   };
@@ -701,6 +737,185 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
     () => todayBillableOrders.filter((o) => o.approvalStatus !== 'Approved').length,
     [todayBillableOrders]
   );
+
+  const exportGstr1Xlsx = async () => {
+    if (exportingExcel) return;
+    const token = getToken();
+    if (!token) return;
+    setExportingExcel('gst');
+    setErrorMsg(null);
+    try {
+      const qs = new URLSearchParams({
+        dateFrom: activeRange.dateFrom,
+        dateTo: activeRange.dateTo,
+      });
+      const res = await apiRequest<{
+        dateFrom: string;
+        dateTo: string;
+        b2b: Array<any>;
+        b2cs: Array<any>;
+        cdnr: Array<any>;
+        hsn: Array<any>;
+        docsSummary: {
+          totalDocuments: number;
+          cancelledDocuments: number;
+          activeTaxInvoices: number;
+          activeCreditNotes: number;
+        };
+      }>(`/api/accounting/gstr1?${qs.toString()}`, token);
+
+      const hStyle = { fontWeight: 'bold' as const, backgroundColor: '#f4f4f5', textColor: '#18181b' };
+      const b2bSheet: Sheet<File> = {
+        sheet: 'B2B',
+        stickyRowsCount: 1,
+        data: [
+          [
+            { value: 'Receiver GSTIN', type: String, ...hStyle },
+            { value: 'Party Name', type: String, ...hStyle },
+            { value: 'Invoice No', type: String, ...hStyle },
+            { value: 'Invoice Date', type: String, ...hStyle },
+            { value: 'POS State Code', type: String, ...hStyle },
+            { value: 'Invoice Value', type: String, ...hStyle },
+            { value: 'Taxable Value', type: String, ...hStyle },
+            { value: 'CGST', type: String, ...hStyle },
+            { value: 'SGST', type: String, ...hStyle },
+            { value: 'IGST', type: String, ...hStyle },
+          ],
+          ...res.b2b.map((r) => [
+            { value: r.partyGstin, type: String },
+            { value: r.partyName, type: String },
+            { value: r.invoiceNumber, type: String },
+            { value: r.invoiceDate, type: String },
+            { value: r.placeOfSupply, type: String },
+            { value: Number(r.invoiceValue || 0), type: Number, format: '#,##0.00' },
+            { value: Number(r.taxableValue || 0), type: Number, format: '#,##0.00' },
+            { value: Number(r.cgst || 0), type: Number, format: '#,##0.00' },
+            { value: Number(r.sgst || 0), type: Number, format: '#,##0.00' },
+            { value: Number(r.igst || 0), type: Number, format: '#,##0.00' },
+          ]),
+        ],
+      };
+      const b2csSheet: Sheet<File> = {
+        sheet: 'B2CS',
+        stickyRowsCount: 1,
+        data: [
+          [
+            { value: 'Place of Supply', type: String, ...hStyle },
+            { value: 'GST Rate %', type: String, ...hStyle },
+            { value: 'Docs Count', type: String, ...hStyle },
+            { value: 'Taxable Value', type: String, ...hStyle },
+            { value: 'CGST', type: String, ...hStyle },
+            { value: 'SGST', type: String, ...hStyle },
+            { value: 'IGST', type: String, ...hStyle },
+            { value: 'Total Value', type: String, ...hStyle },
+          ],
+          ...res.b2cs.map((r) => [
+            { value: r.placeOfSupply, type: String },
+            { value: Number(r.gstRate || 5), type: Number },
+            { value: Number(r.docCount || 0), type: Number },
+            { value: Number(r.taxableValue || 0), type: Number, format: '#,##0.00' },
+            { value: Number(r.cgst || 0), type: Number, format: '#,##0.00' },
+            { value: Number(r.sgst || 0), type: Number, format: '#,##0.00' },
+            { value: Number(r.igst || 0), type: Number, format: '#,##0.00' },
+            { value: Number(r.totalValue || 0), type: Number, format: '#,##0.00' },
+          ]),
+        ],
+      };
+      const cdnrSheet: Sheet<File> = {
+        sheet: 'CDNR_CreditNotes',
+        stickyRowsCount: 1,
+        data: [
+          [
+            { value: 'Note No', type: String, ...hStyle },
+            { value: 'Note Date', type: String, ...hStyle },
+            { value: 'Party Name', type: String, ...hStyle },
+            { value: 'GSTIN', type: String, ...hStyle },
+            { value: 'POS', type: String, ...hStyle },
+            { value: 'Reason', type: String, ...hStyle },
+            { value: 'Taxable Value', type: String, ...hStyle },
+            { value: 'CGST', type: String, ...hStyle },
+            { value: 'SGST', type: String, ...hStyle },
+            { value: 'IGST', type: String, ...hStyle },
+            { value: 'Note Value', type: String, ...hStyle },
+          ],
+          ...res.cdnr.map((r) => [
+            { value: r.noteNumber, type: String },
+            { value: r.noteDate, type: String },
+            { value: r.partyName, type: String },
+            { value: r.partyGstin || '', type: String },
+            { value: r.placeOfSupply, type: String },
+            { value: r.reason || '', type: String },
+            { value: Number(r.taxableValue || 0), type: Number, format: '#,##0.00' },
+            { value: Number(r.cgst || 0), type: Number, format: '#,##0.00' },
+            { value: Number(r.sgst || 0), type: Number, format: '#,##0.00' },
+            { value: Number(r.igst || 0), type: Number, format: '#,##0.00' },
+            { value: Number(r.noteValue || 0), type: Number, format: '#,##0.00' },
+          ]),
+        ],
+      };
+      const hsnSheet: Sheet<File> = {
+        sheet: 'HSN_Summary',
+        stickyRowsCount: 1,
+        data: [
+          [
+            { value: 'HSN Code', type: String, ...hStyle },
+            { value: 'Description', type: String, ...hStyle },
+            { value: 'UQC', type: String, ...hStyle },
+            { value: 'Total Qty', type: String, ...hStyle },
+            { value: 'Total Value', type: String, ...hStyle },
+            { value: 'Taxable Value', type: String, ...hStyle },
+            { value: 'Total Tax', type: String, ...hStyle },
+            { value: 'GST %', type: String, ...hStyle },
+          ],
+          ...res.hsn.map((r) => [
+            { value: r.hsnCode, type: String },
+            { value: r.description, type: String },
+            { value: r.uqc, type: String },
+            { value: Number(r.totalQty || 0), type: Number },
+            { value: Number(r.totalValue || 0), type: Number, format: '#,##0.00' },
+            { value: Number(r.taxableValue || 0), type: Number, format: '#,##0.00' },
+            { value: Number(r.totalTax || 0), type: Number, format: '#,##0.00' },
+            { value: Number(r.gstPct || 5), type: Number },
+          ]),
+        ],
+      };
+      const docsSheet: Sheet<File> = {
+        sheet: 'Docs_Summary',
+        data: [
+          [
+            { value: 'Period', type: String, ...hStyle },
+            { value: `${res.dateFrom} to ${res.dateTo}`, type: String },
+          ],
+          [
+            { value: 'Active Tax Invoices', type: String, ...hStyle },
+            { value: res.docsSummary.activeTaxInvoices, type: Number },
+          ],
+          [
+            { value: 'Active Credit Notes', type: String, ...hStyle },
+            { value: res.docsSummary.activeCreditNotes, type: Number },
+          ],
+          [
+            { value: 'Cancelled Documents', type: String, ...hStyle },
+            { value: res.docsSummary.cancelledDocuments, type: Number },
+          ],
+          [
+            { value: 'Total Issued Documents', type: String, ...hStyle },
+            { value: res.docsSummary.totalDocuments, type: Number },
+          ],
+        ],
+      };
+
+      const { default: writeXlsxFile } = await import('write-excel-file/browser');
+      await writeXlsxFile([b2bSheet, b2csSheet, cdnrSheet, hsnSheet, docsSheet]).toFile(
+        `bliss-gstr1-${res.dateFrom}-to-${res.dateTo}.xlsx`
+      );
+      setNotice(`Exported GSTR-1 workbook (${res.dateFrom} to ${res.dateTo}).`);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Could not generate GSTR-1 export.');
+    } finally {
+      setExportingExcel(null);
+    }
+  };
 
   const exportSalesInvoicesXlsx = async (
     mode: 'filtered' | 'cash' | 'online' | 'b2c' | 'b2b' = 'filtered'
@@ -1240,7 +1455,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                           </p>
                           <p className="text-[11px] text-zinc-500">
                             {inv.partyZone}
-                            {inv.bookedByName ? ` · ${inv.bookedByName}` : ''}
+                            {inv.bookedByName ? ` · ${maskSuperadminDisplay(inv.bookedByName, activeRole)}` : ''}
                           </p>
                         </div>
                         <div className="text-right shrink-0">
@@ -1368,7 +1583,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                     1-Click Generate Bills from Sales Manager-Approved Orders
                   </h3>
                   <p className="text-xs text-zinc-500">
-                    Unapproved orders stay locked until Sales Manager approves rates. Generated bills default to Non-GST (Exclusive of GST).
+                    Unapproved orders stay locked until Sales Manager approves rates. Tax Invoices default to 5% GST Included (Reverse GST ÷ 1.05).
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -1751,7 +1966,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
           <section className="bg-white border border-zinc-200 rounded-2xl p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap gap-1.5">
-                  {(['ALL', 'TAX_INVOICE', 'ESTIMATE', 'CHALLAN'] as const).map((dt) => (
+                  {(['ALL', 'TAX_INVOICE', 'CREDIT_NOTE', 'ESTIMATE', 'CHALLAN'] as const).map((dt) => (
                     <button
                       key={dt}
                       type="button"
@@ -1865,7 +2080,28 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                     >
                       B2B Bills (.xlsx)
                     </button>
+                    <button
+                      type="button"
+                      disabled={!!exportingExcel}
+                      onClick={exportGstr1Xlsx}
+                      className="px-2.5 py-1 rounded-lg bg-amber-800 hover:bg-amber-900 text-white text-[11px] font-semibold cursor-pointer"
+                    >
+                      GSTR-1 Export (.xlsx)
+                    </button>
                   </div>
+                </div>
+              )}
+              {!isSuperAdminView && (
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={!!exportingExcel}
+                    onClick={exportGstr1Xlsx}
+                    className="px-3 py-1.5 rounded-xl bg-amber-800 hover:bg-amber-900 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                    Export GSTR-1 (.xlsx)
+                  </button>
                 </div>
               )}
 
@@ -2144,6 +2380,18 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                                   title="Override Quantities / Sync Invoice"
                                 >
                                   Override Qty
+                                </button>
+                              )}
+                            {canManageInvoices &&
+                              inv.docType === 'TAX_INVOICE' &&
+                              inv.status === 'Issued' && (
+                                <button
+                                  type="button"
+                                  onClick={() => openCreditNoteFromInvoice(inv)}
+                                  className="px-2 py-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-800 text-[11px] font-semibold cursor-pointer"
+                                  title="Issue GST Credit Note (CN-) against this invoice"
+                                >
+                                  Credit Note
                                 </button>
                               )}
                             {canManageInvoices && inv.status === 'Issued' && (
@@ -3002,7 +3250,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                 )}
                 {draftModal.bookedByName && (
                   <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 text-[11px] font-medium">
-                    Booked by {draftModal.bookedByName}
+                    Booked by {maskSuperadminDisplay(draftModal.bookedByName, activeRole)}
                   </span>
                 )}
               </div>
@@ -3037,6 +3285,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                   className="w-full min-h-[38px] border border-zinc-200 rounded-lg px-2.5 bg-zinc-50"
                 >
                   <option value="TAX_INVOICE">Tax Invoice (Default 5% GST Incl.)</option>
+                  <option value="CREDIT_NOTE">GST Credit Note (CN- · Sales Return)</option>
                   <option value="ESTIMATE">Estimate / Quotation</option>
                   <option value="CHALLAN">Delivery Challan</option>
                 </select>
@@ -3063,6 +3312,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                   className="w-full min-h-[38px] border border-zinc-200 rounded-lg px-2.5 bg-zinc-50 font-medium"
                 >
                   <option value="CGST_SGST_INCLUSIVE">5% GST Included in Order Amt (CGST 2.5% + SGST 2.5% · Default)</option>
+                  <option value="IGST_INCLUSIVE">5% IGST Included (Inter-State)</option>
                   <option value="NONE">Exclusive of GST (Non-GST)</option>
                   <option value="CGST_SGST">Add 5% GST Extra on Top (CGST + SGST)</option>
                   <option value="IGST">Add 5% IGST Extra on Top (Inter-State)</option>
@@ -3094,6 +3344,21 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                 />
               </div>
             </div>
+
+            {draftModal.docType === 'CREDIT_NOTE' && (
+              <div className="rounded-xl border border-red-200 bg-red-50/70 p-3 text-xs space-y-1">
+                <label className="block font-semibold text-red-900">
+                  Credit Note Reason (Mandatory for GSTR-1 CDNR) *
+                </label>
+                <input
+                  required
+                  value={draftModal.reason || ''}
+                  onChange={(e) => setDraftModal({ ...draftModal, reason: e.target.value })}
+                  placeholder="e.g. Damaged cartons returned / Rate adjustment on INV-0075"
+                  className="w-full min-h-[36px] border border-red-200 rounded-lg px-2.5 bg-white"
+                />
+              </div>
+            )}
 
             <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
               {draftModal.items.map((it, idx) => (

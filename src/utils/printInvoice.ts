@@ -7,6 +7,7 @@ const DOC_BADGE_LABELS: Record<DocType, string> = {
   TAX_INVOICE: 'TAX INVOICE (GST)',
   ESTIMATE: 'ESTIMATE / QUOTE',
   CHALLAN: 'DELIVERY CHALLAN',
+  CREDIT_NOTE: 'GST CREDIT NOTE',
 };
 
 function formatTaxBreakdownINR(amount: number | string): string {
@@ -59,9 +60,9 @@ export function buildInvoicePrintHtml(
       ? 'TAX INVOICE'
       : DOC_BADGE_LABELS[inv.docType];
 
-  const badgeBg = inv.taxMode === 'NONE' ? '#18181b' : '#92400e';
+  const badgeBg = inv.taxMode === 'NONE' ? '#18181b' : inv.docType === 'CREDIT_NOTE' ? '#991b1b' : '#92400e';
   const showGstCol = inv.taxMode !== 'NONE';
-  const isInclusiveGst = inv.taxMode === 'CGST_SGST_INCLUSIVE';
+  const isInclusiveGst = inv.taxMode === 'CGST_SGST_INCLUSIVE' || inv.taxMode === 'IGST_INCLUSIVE';
   const segmentLabel =
     inv.segment ||
     (inv.partyTier === 'wholesaler' || inv.partyTier === 'distributor' ? 'B2B' : 'B2C');
@@ -72,6 +73,8 @@ export function buildInvoicePrintHtml(
       ? 'Exclusive of GST (Non-GST)'
       : inv.taxMode === 'IGST'
       ? 'IGST (5% Extra)'
+      : inv.taxMode === 'IGST_INCLUSIVE'
+      ? '5% IGST Included (Inter-State)'
       : inv.taxMode === 'CGST_SGST_INCLUSIVE'
       ? '5% GST Included (CGST 2.5% + SGST 2.5%)'
       : 'CGST + SGST (2.5% + 2.5% Extra)';
@@ -144,7 +147,10 @@ export function buildInvoicePrintHtml(
         <p class="meta-line" style="color:#18181b"><strong>Booked By:</strong> ${escapeHtml(
           inv.bookedByName || 'Office / Direct'
         )}</p>
-        <p class="meta-line"><strong>Supply:</strong> Maharashtra (27) &middot; ${escapeHtml(taxRegimeText)}</p>
+        <p class="meta-line"><strong>Supply State:</strong> Code ${escapeHtml(
+          inv.buyerStateCode || '27'
+        )} &middot; ${escapeHtml(taxRegimeText)}</p>
+        ${inv.reason ? `<p class="meta-line" style="color:#991b1b"><strong>Reason:</strong> ${escapeHtml(inv.reason)}</p>` : ''}
       </div>
     </div>
 

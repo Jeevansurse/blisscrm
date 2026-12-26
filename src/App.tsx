@@ -79,6 +79,7 @@ const ROLE_LABELS: Record<UserRole, string> = {
   admin: 'Admin',
   owner: 'Chairman (Owner)',
   marketing_coordinator: 'Marketing Coordinator',
+  marketing_manager: 'Marketing Manager',
   sales_manager: 'Sales Manager',
   sales_rep: 'Field Sales Representative',
   production: 'Factory Supervisor',
@@ -106,28 +107,28 @@ const NAV_ITEMS: {
     label: 'Field Sales & Orders',
     shortLabel: 'Field',
     icon: ClipboardList,
-    roles: ['superadmin', 'admin', 'marketing_coordinator', 'sales_rep', 'owner'],
+    roles: ['superadmin', 'admin', 'marketing_coordinator', 'marketing_manager', 'sales_rep', 'owner'],
   },
   {
     id: 'leads',
     label: 'B2B Leads & Surveys',
     shortLabel: 'Leads',
     icon: Briefcase,
-    roles: ['superadmin', 'admin', 'owner', 'marketing_coordinator'],
+    roles: ['superadmin', 'admin', 'owner', 'marketing_coordinator', 'marketing_manager'],
   },
   {
     id: 'inventory',
     label: 'Inventory & Dispatch',
     shortLabel: 'Stock',
     icon: Package,
-    roles: ['superadmin', 'admin', 'owner', 'marketing_coordinator', 'sales_manager', 'production'],
+    roles: ['superadmin', 'admin', 'owner', 'marketing_coordinator', 'marketing_manager', 'sales_manager', 'production'],
   },
   {
     id: 'delivery',
     label: 'Delivery & Route Sheet',
     shortLabel: 'Delivery',
     icon: Truck,
-    roles: ['delivery', 'dispatch', 'accountant', 'superadmin', 'admin', 'owner', 'marketing_coordinator', 'sales_manager'],
+    roles: ['delivery', 'dispatch', 'accountant', 'superadmin', 'admin', 'owner', 'marketing_coordinator', 'marketing_manager', 'sales_manager'],
   },
   {
     id: 'accounting',
@@ -150,6 +151,7 @@ function getDefaultTabForRole(role: UserRole): ModuleTab {
   if (role === 'accountant') return 'accounting';
   if (role === 'delivery' || role === 'dispatch') return 'delivery';
   if (role === 'production') return 'inventory';
+  if (role === 'marketing_manager') return 'field';
   return 'field';
 }
 
@@ -771,6 +773,18 @@ export default function App() {
                   onBeatCheckin={(payload) => authedCall('/api/beats/checkin', 'POST', payload)}
                   onLogShopSample={(payload) => authedCall('/api/shop-samples', 'POST', payload)}
                   onSearchAccounts={(q) => searchAccounts(q, 'all', 50)}
+                  onResolveMapCoords={async (input) => {
+                    const token = getToken();
+                    if (!token) throw new Error('Please sign in again.');
+                    return apiRequest<{ latitude: number; longitude: number; source: string }>(
+                      '/api/utils/resolve-map-coords',
+                      token,
+                      {
+                        method: 'POST',
+                        body: JSON.stringify({ input }),
+                      }
+                    );
+                  }}
                 />
               )}
 
@@ -873,6 +887,10 @@ export default function App() {
                       longitude,
                     });
                   }}
+                  onCreateTrip={(payload) => authedCall('/api/delivery/trips', 'POST', payload)}
+                  onHandoverTrip={(tripId, payload) =>
+                    authedCall(`/api/delivery/trips/${tripId}/handover`, 'PATCH', payload)
+                  }
                 />
               )}
 

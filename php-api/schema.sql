@@ -107,13 +107,18 @@ CREATE TABLE IF NOT EXISTS accounts (
   potential_tier VARCHAR(32) DEFAULT 'High',
   latitude DOUBLE NULL,
   longitude DOUBLE NULL,
+  location_source VARCHAR(32) NULL,
+  location_updated_by CHAR(36) NULL,
   is_repeat_customer TINYINT(1) NOT NULL DEFAULT 0,
   gstin VARCHAR(32) NULL,
   credit_limit DECIMAL(12,2) NULL,
   credit_days INT NOT NULL DEFAULT 15,
   is_active TINYINT(1) NOT NULL DEFAULT 1,
   created_by CHAR(36) NULL,
-  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_accounts_zone (zone),
+  INDEX idx_accounts_phone (phone),
+  INDEX idx_accounts_type_zone (account_type, zone)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS account_applications (
@@ -154,6 +159,9 @@ CREATE TABLE IF NOT EXISTS leads (
   stage VARCHAR(32) NOT NULL DEFAULT 'New Lead',
   next_followup_date DATE NULL,
   competitor_notes TEXT NULL,
+  created_by CHAR(36) NULL,
+  updated_by CHAR(36) NULL,
+  updated_at DATETIME NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -265,8 +273,14 @@ CREATE TABLE IF NOT EXISTS orders (
   rescheduled_date DATE NULL,
   customer_asked_gst_bill TINYINT(1) NULL DEFAULT NULL,
   bill_given_at_delivery TINYINT(1) NULL DEFAULT NULL,
+  delivery_trip_id CHAR(36) NULL,
+  returned_qty_outers INT NOT NULL DEFAULT 0,
+  delivery_return_reason VARCHAR(255) NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   INDEX idx_orders_date (order_date),
+  INDEX idx_orders_rep_date (sales_rep_id, order_date),
+  INDEX idx_orders_outcome_dispatch (visit_outcome, dispatch_status, order_date),
+  INDEX idx_orders_trip (delivery_trip_id),
   CONSTRAINT fk_orders_rep FOREIGN KEY (sales_rep_id) REFERENCES users(id),
   CONSTRAINT fk_orders_account FOREIGN KEY (account_id) REFERENCES accounts(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -313,11 +327,13 @@ CREATE TABLE IF NOT EXISTS billing_settings (
   invoice_prefix VARCHAR(24) NOT NULL DEFAULT 'INV-',
   estimate_prefix VARCHAR(24) NOT NULL DEFAULT 'EST-',
   challan_prefix VARCHAR(24) NOT NULL DEFAULT 'DC-',
+  credit_note_prefix VARCHAR(24) NOT NULL DEFAULT 'CN-',
   default_hsn VARCHAR(32) NOT NULL DEFAULT '33074100',
   default_gst_pct DECIMAL(5,2) NOT NULL DEFAULT 5.00,
   next_invoice_seq INT NOT NULL DEFAULT 1,
   next_estimate_seq INT NOT NULL DEFAULT 1,
   next_challan_seq INT NOT NULL DEFAULT 1,
+  next_credit_note_seq INT NOT NULL DEFAULT 1,
   sankranti_offer_enabled TINYINT(1) NOT NULL DEFAULT 1,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -331,15 +347,18 @@ CREATE TABLE IF NOT EXISTS invoices (
   due_date DATE NULL,
   order_id CHAR(36) NULL,
   order_ref VARCHAR(64) NULL,
+  original_invoice_id CHAR(36) NULL,
   account_id CHAR(36) NOT NULL,
   party_name VARCHAR(191) NOT NULL,
   party_gstin VARCHAR(32) NULL,
+  supplier_gstin VARCHAR(32) NULL,
+  buyer_state_code VARCHAR(8) NULL,
   party_phone VARCHAR(64) NOT NULL DEFAULT '',
   party_address TEXT NULL,
   party_zone VARCHAR(120) NOT NULL DEFAULT '',
   party_tier VARCHAR(32) NOT NULL DEFAULT 'retailer',
   booked_by_name VARCHAR(120) NULL,
-  tax_mode VARCHAR(16) NOT NULL DEFAULT 'NONE',
+  tax_mode VARCHAR(32) NOT NULL DEFAULT 'NONE',
   subtotal DECIMAL(12,2) NOT NULL DEFAULT 0.00,
   discount_amount DECIMAL(12,2) NOT NULL DEFAULT 0.00,
   freight_charge DECIMAL(12,2) NOT NULL DEFAULT 0.00,
@@ -350,12 +369,16 @@ CREATE TABLE IF NOT EXISTS invoices (
   round_off DECIMAL(10,2) NOT NULL DEFAULT 0.00,
   grand_total DECIMAL(12,2) NOT NULL DEFAULT 0.00,
   status VARCHAR(24) NOT NULL DEFAULT 'Issued',
+  reason VARCHAR(255) NULL,
   notes TEXT NULL,
   created_by CHAR(36) NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   INDEX idx_invoices_date (doc_date),
   INDEX idx_invoices_account (account_id),
   INDEX idx_invoices_order (order_id),
+  INDEX idx_invoices_type_status_acc (doc_type, status, account_id),
+  INDEX idx_invoices_type_date (doc_type, doc_date),
+  INDEX idx_invoices_orig (original_invoice_id),
   CONSTRAINT fk_invoices_account FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE RESTRICT,
   CONSTRAINT fk_invoices_order FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE SET NULL,
   CONSTRAINT fk_invoices_user FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
@@ -398,6 +421,8 @@ CREATE TABLE IF NOT EXISTS party_payments (
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   INDEX idx_party_payments_date (payment_date),
   INDEX idx_party_payments_acc (account_id),
+  INDEX idx_party_payments_verify (entry_type, verification_status, payment_date),
+  INDEX idx_party_payments_acc_verify (account_id, verification_status, entry_type),
   CONSTRAINT fk_party_payments_acc FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE,
   CONSTRAINT fk_party_payments_inv FOREIGN KEY (invoice_id) REFERENCES invoices(id) ON DELETE SET NULL,
   CONSTRAINT fk_party_payments_ord FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE SET NULL,
@@ -420,4 +445,26 @@ CREATE TABLE IF NOT EXISTS order_audit_logs (
   INDEX idx_order_audit_order (order_id),
   CONSTRAINT fk_order_audit_order FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE,
   CONSTRAINT fk_order_audit_user FOREIGN KEY (acted_by) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS delivery_trips (
+  id CHAR(36) PRIMARY KEY,
+  trip_date DATE NOT NULL,
+  trip_code VARCHAR(40) NOT NULL,
+  zone_name VARCHAR(120) NOT NULL DEFAULT 'All',
+  driver_id CHAR(36) NULL,
+  vehicle_no VARCHAR(64) NULL,
+  status VARCHAR(24) NOT NULL DEFAULT 'Open',
+  expected_cash DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+  actual_cash_handed DECIMAL(12,2) NULL,
+  handover_notes TEXT NULL,
+  dispatched_by CHAR(36) NULL,
+  verified_by CHAR(36) NULL,
+  verified_at DATETIME NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_delivery_trips_date (trip_date),
+  INDEX idx_delivery_trips_driver (driver_id, trip_date),
+  CONSTRAINT fk_delivery_trips_driver FOREIGN KEY (driver_id) REFERENCES users(id) ON DELETE SET NULL,
+  CONSTRAINT fk_delivery_trips_disp FOREIGN KEY (dispatched_by) REFERENCES users(id) ON DELETE SET NULL,
+  CONSTRAINT fk_delivery_trips_ver FOREIGN KEY (verified_by) REFERENCES users(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

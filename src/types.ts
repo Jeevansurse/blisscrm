@@ -3,6 +3,7 @@ export type UserRole =
   | 'admin'
   | 'owner'
   | 'marketing_coordinator'
+  | 'marketing_manager'
   | 'sales_manager'
   | 'sales_rep'
   | 'production'
@@ -10,8 +11,8 @@ export type UserRole =
   | 'delivery'
   | 'accountant';
 
-export type DocType = 'TAX_INVOICE' | 'ESTIMATE' | 'CHALLAN';
-export type TaxMode = 'CGST_SGST_INCLUSIVE' | 'CGST_SGST' | 'IGST' | 'NONE';
+export type DocType = 'TAX_INVOICE' | 'ESTIMATE' | 'CHALLAN' | 'CREDIT_NOTE';
+export type TaxMode = 'CGST_SGST_INCLUSIVE' | 'IGST_INCLUSIVE' | 'CGST_SGST' | 'IGST' | 'NONE';
 
 export type CustomerTier = 'retailer' | 'wholesaler' | 'distributor';
 export type VisitOutcome = 'Order Booked' | 'No Order' | 'Shop Closed' | 'Follow-up Needed';
@@ -73,6 +74,7 @@ export interface Account {
   creditDays?: number;
   latitude: number | null;
   longitude: number | null;
+  locationSource?: string | null;
   isRepeatCustomer: boolean;
   isActive?: boolean;
   bookedOrderCount?: number;
@@ -125,6 +127,9 @@ export interface OrderRecord {
   invoiceNumber?: string | null;
   customerAskedGstBill?: boolean | null;
   billGivenAtDelivery?: boolean | null;
+  deliveryTripId?: string | null;
+  returnedQtyOuters?: number;
+  deliveryReturnReason?: string | null;
   createdAt: string;
   accountName: string;
   accountContactPerson: string | null;
@@ -334,6 +339,23 @@ export interface ProductionBatch {
   createdAt: string;
 }
 
+export interface DeliveryTrip {
+  id: string;
+  tripDate: string;
+  tripCode: string;
+  zoneName: string;
+  driverId: string | null;
+  driverName: string;
+  vehicleNo: string | null;
+  status: 'Open' | 'Dispatched' | 'Submitted' | 'Handed Over';
+  expectedCash: number;
+  actualCashHanded: number | null;
+  handoverNotes: string | null;
+  verifiedByName: string | null;
+  verifiedAt: string | null;
+  createdAt: string;
+}
+
 export interface BootstrapPayload {
   currentUser: UserProfile;
   dateIST: string;
@@ -345,6 +367,7 @@ export interface BootstrapPayload {
   prices: ProductPrice[];
   accounts: Account[];
   b2bApplications?: B2BAccountApplication[];
+  deliveryTrips?: DeliveryTrip[];
   orders: OrderRecord[];
   pendingDispatchOrders: OrderRecord[];
   deliveryOrders: OrderRecord[];
@@ -385,11 +408,13 @@ export interface BillingSettings {
   invoicePrefix: string;
   estimatePrefix: string;
   challanPrefix: string;
+  creditNotePrefix?: string;
   defaultHsn: string;
   defaultGstPct: number;
   nextInvoiceSeq: number;
   nextEstimateSeq: number;
   nextChallanSeq: number;
+  nextCreditNoteSeq?: number;
   sankrantiOfferEnabled?: boolean;
 }
 
@@ -417,10 +442,13 @@ export interface InvoiceRecord {
   docDate: string;
   dueDate: string | null;
   orderId: string | null;
+  originalInvoiceId?: string | null;
   orderRef?: string | null;
   accountId: string;
   partyName: string;
   partyGstin: string;
+  supplierGstin?: string | null;
+  buyerStateCode?: string | null;
   partyPhone: string;
   partyAddress: string;
   partyZone: string;
@@ -442,6 +470,7 @@ export interface InvoiceRecord {
   roundOff: number;
   grandTotal: number;
   status: 'Issued' | 'Converted' | 'Cancelled';
+  reason?: string | null;
   notes: string | null;
   createdByName: string;
   createdAt: string;
@@ -539,7 +568,10 @@ export interface RangeDailyAttendanceRow {
   repName: string;
   zoneName: string;
   isPresent: boolean;
+  attendanceNote?: string;
   firstLoginAt: string | null;
+  lastActiveAt?: string | null;
+  activeMinutes?: number;
   reportingCheckinAt: string | null;
   firstOutletCheckinAt: string | null;
   firstOutletPhotoUrl: string | null;
@@ -558,6 +590,31 @@ export interface RangeDailyAttendanceRow {
   distanceKm: number;
   targetRevenue: number;
   achievedRevenue: number;
+}
+
+export interface RangeStaffAttendanceRow {
+  date: string;
+  userId: string;
+  staffName: string;
+  roleLabel: string;
+  isPresent: boolean;
+  statusLabel: string;
+  firstLoginAt: string | null;
+  lastActiveAt: string | null;
+  activeMinutes: number;
+  actionsCount: number;
+  actionSummary: string;
+}
+
+export interface RangeStaffSummaryRow {
+  userId: string;
+  staffName: string;
+  role: string;
+  roleLabel: string;
+  daysPresent: number;
+  daysLoggedInOnly: number;
+  totalActiveMinutes: number;
+  totalActions: number;
 }
 
 export interface RangeRepSummaryRow {
@@ -593,7 +650,17 @@ export interface RangeReportPayload {
     totalKm: number;
   };
   repSummary: RangeRepSummaryRow[];
+  officeDeskSummary?: Array<{
+    userId: string;
+    staffName: string;
+    roleLabel: string;
+    visits: number;
+    bookedOrders: number;
+    achievedRevenue: number;
+  }>;
   dailyRows: RangeDailyAttendanceRow[];
+  staffSummary?: RangeStaffSummaryRow[];
+  staffAttendance?: RangeStaffAttendanceRow[];
   zoneSummary: Array<{
     zone: string;
     visits: number;

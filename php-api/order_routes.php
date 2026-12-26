@@ -9,7 +9,7 @@ function handle_order_routes(PDO $pdo, string $method, string $route): bool
     // POST /api/orders
     if ($method === 'POST' && $route === '/orders') {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'marketing_coordinator', 'sales_rep']);
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'marketing_manager', 'sales_rep']);
 
         $body = read_json_body();
         $idempotencyKey = isset($body['idempotencyKey']) && is_string($body['idempotencyKey'])
@@ -18,8 +18,10 @@ function handle_order_routes(PDO $pdo, string $method, string $route): bool
         if ($idempotencyKey === '') {
             $idempotencyKey = null;
         }
-        $salesRepId = $user['role'] === 'sales_rep'
-            ? (string)$user['id']
+        $salesRepId = in_array($user['role'], ['sales_rep', 'marketing_manager'], true)
+            ? (trim((string)($body['salesRepId'] ?? '')) !== '' && $user['role'] === 'marketing_manager'
+                ? (string)$body['salesRepId']
+                : (string)$user['id'])
             : (string)($body['salesRepId'] ?? '');
         $accountId = (string)($body['accountId'] ?? '');
         $visitOutcome = (string)($body['visitOutcome'] ?? '');
@@ -64,6 +66,9 @@ function handle_order_routes(PDO $pdo, string $method, string $route): bool
         }
 
         $tier = (string)$account['account_type'];
+        if ((string)$user['role'] === 'marketing_manager' && !in_array($tier, ['wholesaler', 'distributor'], true)) {
+            json_response(403, ['error' => 'Marketing Manager can only create orders for Wholesaler and Distributor accounts.']);
+        }
         $computedTotal = 0.0;
         $validatedItems = [];
         $moqTag = '';
@@ -102,11 +107,12 @@ function handle_order_routes(PDO $pdo, string $method, string $route): bool
         $paymentMode = is_string($body['paymentMode'] ?? null) ? substr($body['paymentMode'], 0, 40) : 'Cash';
         $dispatchStatus = $visitOutcome === 'Order Booked' ? 'Pending' : 'Cancelled';
         $approvalStatus = $visitOutcome === 'Order Booked' ? 'Pending Approval' : 'Approved';
-        $canRemoteAnyLocation = in_array((string)$user['role'], ['superadmin', 'marketing_coordinator'], true);
+        $canRemoteAnyLocation = in_array((string)$user['role'], ['superadmin', 'marketing_coordinator', 'marketing_manager'], true);
         $orderChannel = isset($body['orderChannel']) && is_string($body['orderChannel'])
             ? trim($body['orderChannel'])
-            : 'Field Visit';
-        $isDigitalOrPhoneRemote = $canRemoteAnyLocation && in_array($orderChannel, ['Phone Call', 'Digital / Office'], true);
+            : ($user['role'] === 'marketing_manager' ? 'Digital / Office' : 'Field Visit');
+        $isDigitalOrPhoneRemote = ($user['role'] === 'marketing_manager')
+            || ($canRemoteAnyLocation && in_array($orderChannel, ['Phone Call', 'Digital / Office'], true));
 
         if ($isDigitalOrPhoneRemote) {
             $gpsPair = is_valid_gps_pair($body['checkinLat'] ?? null, $body['checkinLng'] ?? null);
@@ -222,10 +228,10 @@ function handle_order_routes(PDO $pdo, string $method, string $route): bool
         json_response(201, ['order' => $fetchStmt->fetch(), 'deduplicated' => false]);
     }
 
-    // PATCH /api/orders/:id (Order rate/item edit & optional approval for Super Admin / Coordinator / Sales Manager / Accountant / Chairman)
+    // PATCH /api/orders/:id (Order rate/item edit & optional approval for Super Admin / Coordinator / Sales Manager / Marketing Manager / Accountant / Chairman)
     if ($method === 'PATCH' && preg_match('#^/orders/([^/]+)$#', $route, $m)) {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'marketing_coordinator', 'sales_manager', 'accountant', 'owner']);
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'marketing_manager', 'sales_manager', 'accountant', 'owner']);
 
         $orderId = $m[1];
         $body = read_json_body();
@@ -237,7 +243,7 @@ function handle_order_routes(PDO $pdo, string $method, string $route): bool
 
         $pdo->beginTransaction();
         try {
-            $sel = $pdo->prepare('SELECT * FROM orders WHERE id = :id LIMIT 1');
+            $sel = $pdo->prepare('SELECT * FROM orders WHERE id = :id LIMIT 1 FOR UPDATE');
             $sel->execute([':id' => $orderId]);
             $existing = $sel->fetch();
             if (!$existing) {
@@ -265,6 +271,10 @@ function handle_order_routes(PDO $pdo, string $method, string $route): bool
             $accStmt->execute([':id' => $existing['account_id']]);
             $account = $accStmt->fetch();
             $tier = $account ? (string)$account['account_type'] : 'retailer';
+            if ((string)$user['role'] === 'marketing_manager' && !in_array($tier, ['wholesaler', 'distributor'], true)) {
+                $pdo->rollBack();
+                json_response(403, ['error' => 'Marketing Manager can only edit or approve Wholesaler and Distributor orders.']);
+            }
 
             [$validatedItems, $computedTotal] = compute_validated_order_items($pdo, $items, $tier, true);
             if (count($validatedItems) === 0) {
@@ -484,7 +494,7 @@ function handle_order_routes(PDO $pdo, string $method, string $route): bool
     // PATCH /api/orders/:id/approve (1-click approval without altering line items)
     if ($method === 'PATCH' && preg_match('#^/orders/([^/]+)/approve$#', $route, $m)) {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'marketing_coordinator', 'sales_manager', 'accountant', 'owner']);
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'marketing_manager', 'sales_manager', 'accountant', 'owner']);
         $orderId = $m[1];
         if (!preg_match(UUID_RE, $orderId)) {
             json_response(400, ['error' => 'Invalid order ID.']);
@@ -494,12 +504,25 @@ function handle_order_routes(PDO $pdo, string $method, string $route): bool
 
         $pdo->beginTransaction();
         try {
-            $sel = $pdo->prepare('SELECT * FROM orders WHERE id = :id LIMIT 1');
+            $sel = $pdo->prepare('SELECT * FROM orders WHERE id = :id LIMIT 1 FOR UPDATE');
             $sel->execute([':id' => $orderId]);
             $existing = $sel->fetch();
             if (!$existing) {
                 $pdo->rollBack();
                 json_response(404, ['error' => 'Order not found.']);
+            }
+            if ((string)$user['role'] === 'marketing_manager') {
+                $tierStmt = $pdo->prepare('SELECT account_type FROM accounts WHERE id = :aid LIMIT 1');
+                $tierStmt->execute([':aid' => $existing['account_id']]);
+                $accTier = (string)$tierStmt->fetchColumn();
+                if (!in_array($accTier, ['wholesaler', 'distributor'], true)) {
+                    $pdo->rollBack();
+                    json_response(403, ['error' => 'Marketing Manager can only approve Wholesaler and Distributor orders.']);
+                }
+            }
+            if ((string)($existing['approval_status'] ?? '') === 'Approved') {
+                $pdo->commit();
+                json_response(200, ['ok' => true, 'id' => $orderId, 'approvalStatus' => 'Approved', 'alreadyApproved' => true]);
             }
             if ($existing['visit_outcome'] !== 'Order Booked' || $existing['dispatch_status'] === 'Cancelled') {
                 $pdo->rollBack();
@@ -567,7 +590,7 @@ function handle_order_routes(PDO $pdo, string $method, string $route): bool
                 : (new DateTimeImmutable('tomorrow', new DateTimeZone('Asia/Kolkata')))->format('Y-m-d');
         }
 
-        $collectedAmount = isset($body['collectedAmount']) ? round((float)$body['collectedAmount'], 2) : 0.0;
+        $collectedAmount = isset($body['collectedAmount']) ? round(max(0.0, (float)$body['collectedAmount']), 2) : 0.0;
         $colModeRaw = (string)($body['collectedMode'] ?? 'Cash');
         $colMode = in_array($colModeRaw, VALID_PAYMENT_MODES, true) ? $colModeRaw : 'Cash';
         $proofUrl = validate_photo_url($body['proofDataUrl'] ?? null, 'upi_proof');
@@ -575,9 +598,16 @@ function handle_order_routes(PDO $pdo, string $method, string $route): bool
             json_response(400, ['error' => 'UPI payment receipt screenshot is mandatory when recording a UPI collection.']);
         }
 
+        $returnedItemsInput = ($dispatchStatus === 'Delivered' && is_array($body['returnedItems'] ?? null))
+            ? $body['returnedItems']
+            : [];
+        $deliveryReturnReason = ($dispatchStatus === 'Delivered' && isset($body['returnReason']) && is_string($body['returnReason']))
+            ? substr(trim($body['returnReason']), 0, 255)
+            : '';
+
         $pdo->beginTransaction();
         try {
-            $sel = $pdo->prepare('SELECT * FROM orders WHERE id = :id LIMIT 1');
+            $sel = $pdo->prepare('SELECT * FROM orders WHERE id = :id LIMIT 1 FOR UPDATE');
             $sel->execute([':id' => $orderId]);
             $existing = $sel->fetch();
             if (!$existing) {
@@ -610,14 +640,102 @@ function handle_order_routes(PDO $pdo, string $method, string $route): bool
                 $pdo->rollBack();
                 json_response(400, ['error' => 'Order must be marked Dispatched by Dispatch Person before Delivery can mark it Delivered.']);
             }
+            // Optional doorstep partial return processing before collection validation
+            $itemsStmtPre = $pdo->prepare('SELECT * FROM order_items WHERE order_id = :oid ORDER BY id ASC');
+            $itemsStmtPre->execute([':oid' => $orderId]);
+            $items = $itemsStmtPre->fetchAll();
+            $shortId = substr($orderId, 0, 8);
+            $insLedger = $pdo->prepare(
+                'INSERT INTO inventory_ledger (product_id, fragrance, movement_type, qty_outers, reference_note)
+                 VALUES (:pid, :frag, :mtype, :qty, :note)'
+            );
+
+            $totalReturnedOuters = (int)($existing['returned_qty_outers'] ?? 0);
+            $effectiveOrderTotal = (float)$existing['total_amount'];
+            $finalReturnReason = $existing['delivery_return_reason'] ?? null;
+
+            if ($dispatchStatus === 'Delivered' && count($returnedItemsInput) > 0) {
+                $retMap = [];
+                foreach ($returnedItemsInput as $ri) {
+                    if (!is_array($ri)) {
+                        continue;
+                    }
+                    $rk = (int)($ri['productId'] ?? 0) . '::' . trim((string)($ri['fragrance'] ?? ''));
+                    $rq = max(0, (int)($ri['returnedQty'] ?? 0));
+                    if ($rq > 0) {
+                        $retMap[$rk] = ($retMap[$rk] ?? 0) + $rq;
+                    }
+                }
+                if (count($retMap) > 0) {
+                    if (strlen($deliveryReturnReason) < 3) {
+                        $deliveryReturnReason = 'Doorstep partial delivery return';
+                    }
+                    $newOrderTotal = 0.0;
+                    $batchRetCount = 0;
+                    $beforeTotalRet = (float)$existing['total_amount'];
+                    $updItemStmt = $pdo->prepare('UPDATE order_items SET qty_outers = :qty, line_total = :ltot WHERE id = :id');
+                    foreach ($items as $idx => $itRow) {
+                        $rk = (int)$itRow['product_id'] . '::' . trim((string)$itRow['fragrance']);
+                        $origQty = (int)$itRow['qty_outers'];
+                        $retQty = min($origQty, $retMap[$rk] ?? 0);
+                        $delivQty = $origQty - $retQty;
+                        if ($delivQty < 0) {
+                            $delivQty = 0;
+                        }
+                        if ($retQty > 0) {
+                            $batchRetCount += $retQty;
+                            $newLine = round($delivQty * (float)$itRow['applied_rate'], 2);
+                            $updItemStmt->execute([
+                                ':qty' => $delivQty,
+                                ':ltot' => number_format($newLine, 2, '.', ''),
+                                ':id' => $itRow['id'],
+                            ]);
+                            $insLedger->execute([
+                                ':pid' => $itRow['product_id'],
+                                ':frag' => $itRow['fragrance'],
+                                ':mtype' => 'OUT_DISPATCH',
+                                ':qty' => -$retQty,
+                                ':note' => "Delivery Return (Partial) x{$retQty} (Order {$shortId}) — {$deliveryReturnReason}",
+                            ]);
+                            $items[$idx]['qty_outers'] = $delivQty;
+                            $items[$idx]['line_total'] = number_format($newLine, 2, '.', '');
+                            $newOrderTotal += $newLine;
+                        } else {
+                            $newOrderTotal += (float)$itRow['line_total'];
+                        }
+                    }
+                    if ($batchRetCount > 0) {
+                        $totalReturnedOuters += $batchRetCount;
+                        $effectiveOrderTotal = round($newOrderTotal, 2);
+                        $finalReturnReason = $deliveryReturnReason;
+                        $pdo->prepare('UPDATE orders SET total_amount = :tot, returned_qty_outers = :rq, delivery_return_reason = :rtxt WHERE id = :id')
+                            ->execute([
+                                ':tot' => number_format($effectiveOrderTotal, 2, '.', ''),
+                                ':rq' => $totalReturnedOuters,
+                                ':rtxt' => $finalReturnReason,
+                                ':id' => $orderId,
+                            ]);
+                        $pdo->prepare(
+                            'INSERT INTO order_audit_logs (order_id, action_type, before_total, after_total, reason, acted_by)
+                             VALUES (:oid, "PARTIAL_DELIVERY_RETURN", :btot, :atot, :reason, :uid)'
+                        )->execute([
+                            ':oid' => $orderId,
+                            ':btot' => number_format($beforeTotalRet, 2, '.', ''),
+                            ':atot' => number_format($effectiveOrderTotal, 2, '.', ''),
+                            ':reason' => "Returned {$batchRetCount} outer(s) at doorstep: {$deliveryReturnReason}",
+                            ':uid' => $user['id'],
+                        ]);
+                    }
+                }
+            }
+
             if ($dispatchStatus === 'Delivered' && $collectedAmount > 0.0) {
-                $paidStmt = $pdo->prepare("SELECT COALESCE(SUM(amount), 0) FROM party_payments WHERE order_id = :oid AND entry_type = 'PAYMENT'");
+                $paidStmt = $pdo->prepare("SELECT COALESCE(SUM(amount), 0) FROM party_payments WHERE order_id = :oid AND entry_type = 'PAYMENT' AND verification_status != 'Rejected'");
                 $paidStmt->execute([':oid' => $orderId]);
                 $alreadyPaid = (float)$paidStmt->fetchColumn();
-                $finalOrderAmt = (float)$existing['total_amount'];
-                if ($alreadyPaid + $collectedAmount > $finalOrderAmt + 1.0) {
+                if ($alreadyPaid + $collectedAmount > $effectiveOrderTotal + 1.0) {
                     $pdo->rollBack();
-                    json_response(400, ['error' => 'Collected amount exceeds the final approved order total (Rs.' . number_format($finalOrderAmt, 2) . ').']);
+                    json_response(400, ['error' => 'Collected amount exceeds the final approved order total (Rs.' . number_format($effectiveOrderTotal, 2) . ').']);
                 }
             }
             if ($dispatchStatus === 'Cancelled' && $prevStatus !== 'Cancelled') {
@@ -676,15 +794,6 @@ function handle_order_routes(PDO $pdo, string $method, string $route): bool
                 ':bill_given' => $billGivenDelivery,
                 ':id' => $orderId,
             ]);
-
-            $itemsStmt = $pdo->prepare('SELECT * FROM order_items WHERE order_id = :oid');
-            $itemsStmt->execute([':oid' => $orderId]);
-            $items = $itemsStmt->fetchAll();
-            $shortId = substr($orderId, 0, 8);
-            $insLedger = $pdo->prepare(
-                'INSERT INTO inventory_ledger (product_id, fragrance, movement_type, qty_outers, reference_note)
-                 VALUES (:pid, :frag, :mtype, :qty, :note)'
-            );
 
             if ($dispatchStatus === 'Dispatched' && in_array($prevStatus, ['Pending', 'Rescheduled'], true)) {
                 foreach ($items as $it) {
@@ -784,25 +893,41 @@ function handle_order_routes(PDO $pdo, string $method, string $route): bool
                     ':reason' => $reason,
                     ':uid' => $user['id'],
                 ]);
-            } elseif ($dispatchStatus === 'Delivered' && $collectedAmount > 0.0) {
-                $colNote = isset($body['collectionNote']) && is_string($body['collectionNote'])
-                    ? substr(trim($body['collectionNote']), 0, 500)
-                    : null;
-                $insPay = $pdo->prepare(
-                    'INSERT INTO party_payments
-                     (payment_date, account_id, order_id, entry_type, payment_mode, amount, proof_url, notes, verification_status, collected_by)
-                     VALUES (:pdate, :aid, :oid, "PAYMENT", :pmode, :amt, :proof, :notes, "Pending Verification", :uid)'
-                );
-                $insPay->execute([
-                    ':pdate' => today_ist(),
-                    ':aid' => (string)$existing['account_id'],
-                    ':oid' => $orderId,
-                    ':pmode' => $colMode,
-                    ':amt' => number_format($collectedAmount, 2, '.', ''),
-                    ':proof' => $proofUrl,
-                    ':notes' => $colNote !== '' ? $colNote : 'Doorstep collection at delivery',
-                    ':uid' => $user['id'],
-                ]);
+            } elseif ($dispatchStatus === 'Delivered') {
+                if ($prevStatus !== 'Delivered') {
+                    $pdo->prepare(
+                        'INSERT INTO order_audit_logs (order_id, action_type, before_total, after_total, reason, acted_by)
+                         VALUES (:oid, "DELIVERED", :btot, :atot, :reason, :uid)'
+                    )->execute([
+                        ':oid' => $orderId,
+                        ':btot' => number_format((float)$existing['total_amount'], 2, '.', ''),
+                        ':atot' => number_format($effectiveOrderTotal, 2, '.', ''),
+                        ':reason' => $collectedAmount > 0.0
+                            ? "Delivered ({$colMode} Rs." . number_format($collectedAmount, 2) . ')'
+                            : 'Delivered on Credit / Udhar',
+                        ':uid' => $user['id'],
+                    ]);
+                }
+                if ($collectedAmount > 0.0) {
+                    $colNote = isset($body['collectionNote']) && is_string($body['collectionNote'])
+                        ? substr(trim($body['collectionNote']), 0, 500)
+                        : null;
+                    $insPay = $pdo->prepare(
+                        'INSERT INTO party_payments
+                         (payment_date, account_id, order_id, entry_type, payment_mode, amount, proof_url, notes, verification_status, collected_by)
+                         VALUES (:pdate, :aid, :oid, "PAYMENT", :pmode, :amt, :proof, :notes, "Pending Verification", :uid)'
+                    );
+                    $insPay->execute([
+                        ':pdate' => today_ist(),
+                        ':aid' => (string)$existing['account_id'],
+                        ':oid' => $orderId,
+                        ':pmode' => $colMode,
+                        ':amt' => number_format($collectedAmount, 2, '.', ''),
+                        ':proof' => $proofUrl,
+                        ':notes' => $colNote !== '' ? $colNote : 'Doorstep collection at delivery',
+                        ':uid' => $user['id'],
+                    ]);
+                }
             }
             $pdo->commit();
         } catch (Throwable $e) {
@@ -813,6 +938,106 @@ function handle_order_routes(PDO $pdo, string $method, string $route): bool
         $sel = $pdo->prepare('SELECT * FROM orders WHERE id = :id');
         $sel->execute([':id' => $orderId]);
         json_response(200, $sel->fetch() ?: []);
+    }
+
+    // POST /api/delivery/trips (Dispatch / Coordinator creates a driver route batch manifest)
+    if ($method === 'POST' && $route === '/delivery/trips') {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'dispatch']);
+
+        $body = read_json_body();
+        $rawDate = $body['tripDate'] ?? null;
+        $tripDate = (is_string($rawDate) && preg_match(DATE_RE, $rawDate)) ? $rawDate : today_ist();
+        $zoneName = trim((string)($body['zoneName'] ?? 'All')) ?: 'All';
+        $driverId = isset($body['driverId']) && is_string($body['driverId']) && preg_match(UUID_RE, $body['driverId'])
+            ? $body['driverId']
+            : null;
+        $vehicleNo = isset($body['vehicleNo']) && is_string($body['vehicleNo']) ? substr(trim($body['vehicleNo']), 0, 64) : null;
+        $orderIds = is_array($body['orderIds'] ?? null)
+            ? array_values(array_unique(array_filter($body['orderIds'], static fn($v) => is_string($v) && preg_match(UUID_RE, $v))))
+            : [];
+        if (count($orderIds) === 0) {
+            json_response(400, ['error' => 'Select at least one approved order to create a delivery trip batch.']);
+        }
+
+        $tripId = uuidv4();
+        $tripCode = 'TRP-' . date('dmy', strtotime($tripDate)) . '-' . strtoupper(bin2hex(random_bytes(2)));
+
+        $pdo->beginTransaction();
+        try {
+            $ph = implode(',', array_fill(0, count($orderIds), '?'));
+            $sumStmt = $pdo->prepare("SELECT COALESCE(SUM(total_amount), 0) FROM orders WHERE id IN ($ph) AND dispatch_status != 'Cancelled'");
+            $sumStmt->execute($orderIds);
+            $expectedCash = round((float)$sumStmt->fetchColumn(), 2);
+
+            $pdo->prepare(
+                'INSERT INTO delivery_trips (id, trip_date, trip_code, zone_name, driver_id, vehicle_no, status, expected_cash, dispatched_by)
+                 VALUES (:id, :tdate, :tcode, :zone, :drv, :veh, "Dispatched", :exp, :disp)'
+            )->execute([
+                ':id' => $tripId,
+                ':tdate' => $tripDate,
+                ':tcode' => $tripCode,
+                ':zone' => substr($zoneName, 0, 120),
+                ':drv' => $driverId,
+                ':veh' => $vehicleNo !== '' ? $vehicleNo : null,
+                ':exp' => number_format($expectedCash, 2, '.', ''),
+                ':disp' => $user['id'],
+            ]);
+
+            $updOrd = $pdo->prepare("UPDATE orders SET delivery_trip_id = ? WHERE id IN ($ph)");
+            $updOrd->execute(array_merge([$tripId], $orderIds));
+            $pdo->commit();
+        } catch (Throwable $e) {
+            $pdo->rollBack();
+            throw $e;
+        }
+
+        json_response(201, [
+            'id' => $tripId,
+            'tripCode' => $tripCode,
+            'orderCount' => count($orderIds),
+        ]);
+    }
+
+    // PATCH /api/delivery/trips/:id/handover (Delivery hands over cash / Accountant or Chairman signs off EOD tally)
+    if ($method === 'PATCH' && preg_match('#^/delivery/trips/([^/]+)/handover$#', $route, $m)) {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'accountant', 'owner', 'delivery', 'dispatch']);
+
+        $tripId = $m[1];
+        if (!preg_match(UUID_RE, $tripId)) {
+            json_response(400, ['error' => 'Invalid trip ID.']);
+        }
+        $body = read_json_body();
+        $actualCash = isset($body['actualCashHanded']) && is_numeric($body['actualCashHanded'])
+            ? round(max(0.0, (float)$body['actualCashHanded']), 2)
+            : null;
+        $notes = isset($body['handoverNotes']) && is_string($body['handoverNotes'])
+            ? substr(trim($body['handoverNotes']), 0, 500)
+            : null;
+        $verify = !empty($body['verify']) && in_array((string)$user['role'], ['superadmin', 'marketing_coordinator', 'accountant', 'owner'], true);
+
+        $upd = $pdo->prepare(
+            'UPDATE delivery_trips
+             SET actual_cash_handed = COALESCE(:cash, actual_cash_handed),
+                 handover_notes = COALESCE(:notes, handover_notes),
+                 status = :st,
+                 verified_by = :vid,
+                 verified_at = :vat
+             WHERE id = :id'
+        );
+        $upd->execute([
+            ':cash' => $actualCash !== null ? number_format($actualCash, 2, '.', '') : null,
+            ':notes' => $notes !== '' ? $notes : null,
+            ':st' => $verify ? 'Handed Over' : 'Submitted',
+            ':vid' => $verify ? $user['id'] : null,
+            ':vat' => $verify ? now_ist_sql() : null,
+            ':id' => $tripId,
+        ]);
+        if ($upd->rowCount() === 0) {
+            json_response(404, ['error' => 'Delivery trip not found.']);
+        }
+        json_response(200, ['ok' => true, 'id' => $tripId, 'status' => $verify ? 'Handed Over' : 'Submitted']);
     }
 
     return false;

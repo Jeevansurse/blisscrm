@@ -1,8 +1,8 @@
 <?php
 /**
  * Accounting & Billing routes for Bliss Premium Agarbatti CRM.
- * Role access: superadmin, accountant, marketing_coordinator (full write) | owner (can create/print invoices, toggle GST, verify Cash/UPI collections) | admin (read-only).
- * Blocked for sales_manager, sales_rep, production, dispatch, and delivery.
+ * Role access: superadmin, owner, accountant, marketing_coordinator (full write) | admin (read-only).
+ * Blocked for sales_manager, marketing_manager, sales_rep, production, dispatch, and delivery.
  */
 declare(strict_types=1);
 
@@ -28,11 +28,13 @@ function format_billing_settings(array $s): array
         'invoicePrefix' => (string)($s['invoice_prefix'] ?? 'INV-'),
         'estimatePrefix' => (string)($s['estimate_prefix'] ?? 'EST-'),
         'challanPrefix' => (string)($s['challan_prefix'] ?? 'DC-'),
+        'creditNotePrefix' => (string)($s['credit_note_prefix'] ?? 'CN-'),
         'defaultHsn' => (string)($s['default_hsn'] ?? '33074100'),
         'defaultGstPct' => (float)($s['default_gst_pct'] ?? 5.0),
         'nextInvoiceSeq' => (int)($s['next_invoice_seq'] ?? 1),
         'nextEstimateSeq' => (int)($s['next_estimate_seq'] ?? 1),
         'nextChallanSeq' => (int)($s['next_challan_seq'] ?? 1),
+        'nextCreditNoteSeq' => (int)($s['next_credit_note_seq'] ?? 1),
         'sankrantiOfferEnabled' => !isset($s['sankranti_offer_enabled']) || (bool)(int)$s['sankranti_offer_enabled'],
     ];
 }
@@ -61,8 +63,8 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
         $dateTo = $hasRange ? $rawTo : null;
 
         $userMap = [];
-        foreach ($pdo->query('SELECT id, full_name FROM users')->fetchAll() as $u) {
-            $userMap[(string)$u['id']] = (string)$u['full_name'];
+        foreach ($pdo->query('SELECT id, full_name, role FROM users')->fetchAll() as $u) {
+            $userMap[(string)$u['id']] = format_public_actor_name($u);
         }
 
         $accRows = $pdo->query('SELECT * FROM accounts ORDER BY business_name ASC')->fetchAll();
@@ -135,7 +137,8 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
             }
         }
         $invPayModes = [];
-        $invPaySums = [];
+        $invPayMap = [];
+        $ordPayMap = [];
         if (count($invIds) > 0 || count($invOrderIds) > 0) {
             $conds = [];
             $bindVals = [];
@@ -150,26 +153,27 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
                 array_push($bindVals, ...$invOrderIds);
             }
             $vpStmt = $pdo->prepare(
-                "SELECT invoice_id, order_id, payment_mode, amount
+                "SELECT id, invoice_id, order_id, payment_mode, amount
                  FROM party_payments
                  WHERE entry_type = 'PAYMENT' AND verification_status = 'Verified' AND (" . implode(' OR ', $conds) . ')'
             );
             $vpStmt->execute($bindVals);
             foreach ($vpStmt->fetchAll() as $vp) {
+                $payId = (int)$vp['id'];
                 $modeRaw = (string)$vp['payment_mode'];
                 $ch = $modeRaw === 'Cash'
                     ? 'Cash'
                     : (in_array($modeRaw, ['UPI', 'NEFT/IMPS'], true) ? 'Online' : ($modeRaw === 'Cheque' ? 'Cheque' : 'Other'));
                 $amt = (float)$vp['amount'];
                 if (!empty($vp['invoice_id'])) {
-                    $k = 'inv:' . (string)$vp['invoice_id'];
-                    $invPayModes[$k][$ch] = true;
-                    $invPaySums[$k] = ($invPaySums[$k] ?? 0.0) + $amt;
+                    $k = (string)$vp['invoice_id'];
+                    $invPayModes['inv:' . $k][$ch] = true;
+                    $invPayMap[$k][$payId] = $amt;
                 }
                 if (!empty($vp['order_id'])) {
-                    $k = 'ord:' . (string)$vp['order_id'];
-                    $invPayModes[$k][$ch] = true;
-                    $invPaySums[$k] = ($invPaySums[$k] ?? 0.0) + $amt;
+                    $k = (string)$vp['order_id'];
+                    $invPayModes['ord:' . $k][$ch] = true;
+                    $ordPayMap[$k][$payId] = $amt;
                 }
             }
         }
@@ -181,7 +185,8 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
             $chMap = ($invPayModes['inv:' . $id] ?? []) + ($oidStr ? ($invPayModes['ord:' . $oidStr] ?? []) : []);
             $chKeys = array_keys($chMap);
             $payChannel = count($chKeys) === 0 ? 'Unpaid' : (count($chKeys) === 1 ? $chKeys[0] : 'Mixed');
-            $paidAmt = round((float)($invPaySums['inv:' . $id] ?? ($oidStr ? ($invPaySums['ord:' . $oidStr] ?? 0.0) : 0.0)), 2);
+            $combinedPays = ($invPayMap[$id] ?? []) + ($oidStr ? ($ordPayMap[$oidStr] ?? []) : []);
+            $paidAmt = round((float)array_sum($combinedPays), 2);
             $flags = $oidStr ? ($invOrdFlags[$oidStr] ?? null) : null;
             $formattedInvoices[] = [
                 'id' => $id,
@@ -190,12 +195,15 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
                 'docDate' => (string)$inv['doc_date'],
                 'dueDate' => $inv['due_date'] !== null ? (string)$inv['due_date'] : null,
                 'orderId' => $oidStr,
+                'originalInvoiceId' => !empty($inv['original_invoice_id']) ? (string)$inv['original_invoice_id'] : null,
                 'orderRef' => !empty($inv['order_ref'])
                     ? (string)$inv['order_ref']
                     : ('ORD-' . date('dmHi', strtotime((string)$inv['created_at'])) . '-' . strtoupper(substr($inv['order_id'] ?? $id, 0, 4))),
                 'accountId' => (string)$inv['account_id'],
                 'partyName' => (string)$inv['party_name'],
                 'partyGstin' => $inv['party_gstin'] !== null ? (string)$inv['party_gstin'] : '',
+                'supplierGstin' => !empty($inv['supplier_gstin']) ? (string)$inv['supplier_gstin'] : (string)$settings['gstin'],
+                'buyerStateCode' => !empty($inv['buyer_state_code']) ? (string)$inv['buyer_state_code'] : extract_gstin_state_code($inv['party_gstin'] ?? null),
                 'partyPhone' => (string)$inv['party_phone'],
                 'partyAddress' => $inv['party_address'] !== null ? (string)$inv['party_address'] : '',
                 'partyZone' => (string)$inv['party_zone'],
@@ -217,6 +225,7 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
                 'roundOff' => (float)$inv['round_off'],
                 'grandTotal' => (float)$inv['grand_total'],
                 'status' => (string)$inv['status'],
+                'reason' => !empty($inv['reason']) ? (string)$inv['reason'] : null,
                 'notes' => $inv['notes'] !== null ? (string)$inv['notes'] : null,
                 'createdByName' => $inv['created_by'] ? ($userMap[(string)$inv['created_by']] ?? 'Accounts') : 'Accounts',
                 'createdAt' => iso_ist((string)$inv['created_at']) ?? '',
@@ -305,6 +314,7 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
         $invAggStmt = $pdo->query(
             "SELECT account_id,
                     SUM(CASE WHEN doc_type = 'TAX_INVOICE' AND status != 'Cancelled' THEN grand_total ELSE 0 END) AS tax_invoiced,
+                    SUM(CASE WHEN doc_type = 'CREDIT_NOTE' AND status != 'Cancelled' THEN grand_total ELSE 0 END) AS doc_credit_notes,
                     MIN(CASE WHEN doc_type = 'TAX_INVOICE' AND status != 'Cancelled' THEN due_date ELSE NULL END) AS earliest_due,
                     MAX(CASE WHEN doc_type = 'TAX_INVOICE' AND status != 'Cancelled' THEN doc_date ELSE NULL END) AS last_invoice_date
              FROM invoices
@@ -338,7 +348,7 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
             $openingDue = $pa ? round((float)$pa['opening_due'], 2) : 0.0;
             $paidVerified = $pa ? round((float)$pa['paid_verified'], 2) : 0.0;
             $pendingVerif = $pa ? round((float)$pa['pending_verif'], 2) : 0.0;
-            $creditNotes = $pa ? round((float)$pa['credit_notes'], 2) : 0.0;
+            $creditNotes = round(($pa ? (float)$pa['credit_notes'] : 0.0) + ($ia ? (float)($ia['doc_credit_notes'] ?? 0) : 0.0), 2);
             $balanceDue = round($taxInvoiced + $openingDue - $paidVerified - $creditNotes, 2);
             $earliestDue = $ia && $ia['earliest_due'] !== null ? (string)$ia['earliest_due'] : null;
             $creditLimit = isset($a['credit_limit']) && $a['credit_limit'] !== null ? (float)$a['credit_limit'] : null;
@@ -461,10 +471,155 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
         ]);
     }
 
-    // PATCH /api/accounting/settings (Super Admin / Accountant updates Company GSTIN, Bank/UPI, Prefixes)
+    // GET /api/accounting/gstr1?dateFrom=YYYY-MM-DD&dateTo=YYYY-MM-DD (Rule 46 / GSTR-1 Export Summary)
+    if ($method === 'GET' && $route === '/accounting/gstr1') {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin', 'accountant', 'owner', 'admin', 'marketing_coordinator']);
+
+        $rawFrom = (string)($_GET['dateFrom'] ?? date('Y-m-01'));
+        $rawTo = (string)($_GET['dateTo'] ?? today_ist());
+        $dateFrom = preg_match(DATE_RE, $rawFrom) ? $rawFrom : date('Y-m-01');
+        $dateTo = preg_match(DATE_RE, $rawTo) ? $rawTo : today_ist();
+        if ($dateFrom > $dateTo) {
+            [$dateFrom, $dateTo] = [$dateTo, $dateFrom];
+        }
+
+        $invStmt = $pdo->prepare(
+            "SELECT * FROM invoices
+             WHERE doc_date BETWEEN :df AND :dt AND doc_type IN ('TAX_INVOICE', 'CREDIT_NOTE')
+             ORDER BY doc_date ASC, doc_number ASC"
+        );
+        $invStmt->execute([':df' => $dateFrom, ':dt' => $dateTo]);
+        $docs = $invStmt->fetchAll();
+
+        $activeIds = array_values(array_map(
+            static fn($d) => (string)$d['id'],
+            array_filter($docs, static fn($d) => (string)$d['status'] !== 'Cancelled')
+        ));
+        $itemsByInv = [];
+        if (count($activeIds) > 0) {
+            $ph = implode(',', array_fill(0, count($activeIds), '?'));
+            $itStmt = $pdo->prepare("SELECT * FROM invoice_items WHERE invoice_id IN ($ph)");
+            $itStmt->execute($activeIds);
+            foreach ($itStmt->fetchAll() as $it) {
+                $itemsByInv[(string)$it['invoice_id']][] = $it;
+            }
+        }
+
+        $b2b = [];
+        $b2csMap = [];
+        $cdnr = [];
+        $hsnMap = [];
+        $cancelledCount = 0;
+
+        foreach ($docs as $d) {
+            if ((string)$d['status'] === 'Cancelled') {
+                $cancelledCount++;
+                continue;
+            }
+            $gstin = strtoupper(trim((string)($d['party_gstin'] ?? '')));
+            $hasValidGstin = $gstin !== '' && is_valid_gstin($gstin);
+            $posCode = !empty($d['buyer_state_code']) ? (string)$d['buyer_state_code'] : extract_gstin_state_code($gstin);
+            $taxable = (float)$d['taxable_amount'];
+            $cgst = (float)$d['cgst_amount'];
+            $sgst = (float)$d['sgst_amount'];
+            $igst = (float)$d['igst_amount'];
+            $grand = (float)$d['grand_total'];
+            $sign = (string)$d['doc_type'] === 'CREDIT_NOTE' ? -1.0 : 1.0;
+
+            if ((string)$d['doc_type'] === 'CREDIT_NOTE') {
+                $cdnr[] = [
+                    'noteNumber' => (string)$d['doc_number'],
+                    'noteDate' => (string)$d['doc_date'],
+                    'partyName' => (string)$d['party_name'],
+                    'partyGstin' => $gstin,
+                    'placeOfSupply' => $posCode,
+                    'reason' => (string)($d['reason'] ?? 'Sales Return / Adjustment'),
+                    'taxableValue' => $taxable,
+                    'cgst' => $cgst,
+                    'sgst' => $sgst,
+                    'igst' => $igst,
+                    'noteValue' => $grand,
+                ];
+            } elseif ($hasValidGstin) {
+                $b2b[] = [
+                    'partyGstin' => $gstin,
+                    'partyName' => (string)$d['party_name'],
+                    'invoiceNumber' => (string)$d['doc_number'],
+                    'invoiceDate' => (string)$d['doc_date'],
+                    'placeOfSupply' => $posCode,
+                    'invoiceValue' => $grand,
+                    'taxableValue' => $taxable,
+                    'cgst' => $cgst,
+                    'sgst' => $sgst,
+                    'igst' => $igst,
+                    'taxMode' => (string)$d['tax_mode'],
+                ];
+            } else {
+                $rateKey = $posCode . '|5%';
+                if (!isset($b2csMap[$rateKey])) {
+                    $b2csMap[$rateKey] = [
+                        'placeOfSupply' => $posCode,
+                        'gstRate' => 5.0,
+                        'taxableValue' => 0.0,
+                        'cgst' => 0.0,
+                        'sgst' => 0.0,
+                        'igst' => 0.0,
+                        'totalValue' => 0.0,
+                        'docCount' => 0,
+                    ];
+                }
+                $b2csMap[$rateKey]['taxableValue'] = round($b2csMap[$rateKey]['taxableValue'] + ($taxable * $sign), 2);
+                $b2csMap[$rateKey]['cgst'] = round($b2csMap[$rateKey]['cgst'] + ($cgst * $sign), 2);
+                $b2csMap[$rateKey]['sgst'] = round($b2csMap[$rateKey]['sgst'] + ($sgst * $sign), 2);
+                $b2csMap[$rateKey]['igst'] = round($b2csMap[$rateKey]['igst'] + ($igst * $sign), 2);
+                $b2csMap[$rateKey]['totalValue'] = round($b2csMap[$rateKey]['totalValue'] + ($grand * $sign), 2);
+                $b2csMap[$rateKey]['docCount']++;
+            }
+
+            foreach ($itemsByInv[(string)$d['id']] ?? [] as $it) {
+                $hsn = (string)($it['hsn_code'] ?: '33074100');
+                $uqc = strtoupper((string)($it['unit_label'] ?: 'OUTER'));
+                $hk = $hsn . '|' . $uqc . '|' . number_format((float)$it['gst_pct'], 2);
+                if (!isset($hsnMap[$hk])) {
+                    $hsnMap[$hk] = [
+                        'hsnCode' => $hsn,
+                        'description' => 'Agarbatti / Dhoop & Puja Preparations',
+                        'uqc' => $uqc,
+                        'totalQty' => 0,
+                        'totalValue' => 0.0,
+                        'taxableValue' => 0.0,
+                        'totalTax' => 0.0,
+                        'gstPct' => (float)$it['gst_pct'],
+                    ];
+                }
+                $hsnMap[$hk]['totalQty'] += (int)$it['qty'] * (int)$sign;
+                $hsnMap[$hk]['totalValue'] = round($hsnMap[$hk]['totalValue'] + ((float)$it['line_total'] * $sign), 2);
+                $hsnMap[$hk]['taxableValue'] = round($hsnMap[$hk]['taxableValue'] + ((float)$it['taxable_value'] * $sign), 2);
+                $hsnMap[$hk]['totalTax'] = round($hsnMap[$hk]['totalTax'] + ((float)$it['tax_amount'] * $sign), 2);
+            }
+        }
+
+        json_response(200, [
+            'dateFrom' => $dateFrom,
+            'dateTo' => $dateTo,
+            'b2b' => $b2b,
+            'b2cs' => array_values($b2csMap),
+            'cdnr' => $cdnr,
+            'hsn' => array_values($hsnMap),
+            'docsSummary' => [
+                'totalDocuments' => count($docs),
+                'cancelledDocuments' => $cancelledCount,
+                'activeTaxInvoices' => count(array_filter($docs, static fn($d) => $d['doc_type'] === 'TAX_INVOICE' && $d['status'] !== 'Cancelled')),
+                'activeCreditNotes' => count($cdnr),
+            ],
+        ]);
+    }
+
+    // PATCH /api/accounting/settings (Super Admin / Chairman / Accountant updates Company GSTIN, Bank/UPI, Prefixes)
     if ($method === 'PATCH' && $route === '/accounting/settings') {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'accountant', 'marketing_coordinator']);
+        require_roles($user, ['superadmin', 'owner', 'accountant', 'marketing_coordinator']);
         ensure_billing_settings($pdo);
 
         $body = read_json_body();
@@ -480,14 +635,19 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
         $invPrefix = trim((string)($body['invoicePrefix'] ?? 'INV-')) ?: 'INV-';
         $estPrefix = trim((string)($body['estimatePrefix'] ?? 'EST-')) ?: 'EST-';
         $dcPrefix = trim((string)($body['challanPrefix'] ?? 'DC-')) ?: 'DC-';
+        $cnPrefix = trim((string)($body['creditNotePrefix'] ?? 'CN-')) ?: 'CN-';
         $defaultHsn = trim((string)($body['defaultHsn'] ?? '33074100')) ?: '33074100';
         $defaultGstPct = max(0.0, min(28.0, (float)($body['defaultGstPct'] ?? 5.0)));
+
+        if ($gstin !== '' && !is_valid_gstin($gstin)) {
+            json_response(400, ['error' => 'Invalid 15-character Company GSTIN format (e.g., 27ALLPL1666M1ZJ).']);
+        }
 
         $upd = $pdo->prepare(
             'UPDATE billing_settings
              SET company_name = :cname, gstin = :gstin, address = :addr, phone = :phone, state_name = :state,
                  bank_name = :bname, account_number = :accno, ifsc_code = :ifsc, upi_id = :upi,
-                 invoice_prefix = :ipref, estimate_prefix = :epref, challan_prefix = :dpref,
+                 invoice_prefix = :ipref, estimate_prefix = :epref, challan_prefix = :dpref, credit_note_prefix = :cnpref,
                  default_hsn = :hsn, default_gst_pct = :gstpct
              WHERE id = 1'
         );
@@ -504,6 +664,7 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
             ':ipref' => substr($invPrefix, 0, 24),
             ':epref' => substr($estPrefix, 0, 24),
             ':dpref' => substr($dcPrefix, 0, 24),
+            ':cnpref' => substr($cnPrefix, 0, 24),
             ':hsn' => substr($defaultHsn, 0, 32),
             ':gstpct' => number_format($defaultGstPct, 2, '.', ''),
         ]);
@@ -551,11 +712,20 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
         $orderId = isset($body['orderId']) && is_string($body['orderId']) && preg_match(UUID_RE, $body['orderId'])
             ? $body['orderId']
             : null;
+        $originalInvoiceId = isset($body['originalInvoiceId']) && is_string($body['originalInvoiceId']) && preg_match(UUID_RE, $body['originalInvoiceId'])
+            ? $body['originalInvoiceId']
+            : null;
+        $docReason = isset($body['reason']) && is_string($body['reason'])
+            ? substr(trim($body['reason']), 0, 255)
+            : null;
         $convertEstId = isset($body['convertFromEstimateId']) && is_string($body['convertFromEstimateId']) && preg_match(UUID_RE, $body['convertFromEstimateId'])
             ? $body['convertFromEstimateId']
             : null;
         if (!preg_match(UUID_RE, $accountId)) {
             json_response(400, ['error' => 'Valid customer/outlet account is required.']);
+        }
+        if ($docType === 'CREDIT_NOTE' && ($docReason === null || strlen($docReason) < 3)) {
+            json_response(400, ['error' => 'Please specify a reason (e.g., Goods returned / Rate difference) for issuing a Credit Note.']);
         }
 
         $accStmt = $pdo->prepare('SELECT * FROM accounts WHERE id = :id LIMIT 1');
@@ -563,6 +733,25 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
         $acc = $accStmt->fetch();
         if (!$acc) {
             json_response(404, ['error' => 'Customer account not found.']);
+        }
+
+        $settingsPre = ensure_billing_settings($pdo);
+        $supplierGstin = trim((string)($settingsPre['gstin'] ?? ''));
+        $supplierStateCode = extract_gstin_state_code($supplierGstin);
+        $buyerGstin = strtoupper(trim((string)($acc['gstin'] ?? '')));
+        $buyerStateCode = ($buyerGstin !== '' && is_valid_gstin($buyerGstin))
+            ? extract_gstin_state_code($buyerGstin)
+            : ($supplierStateCode ?: '27');
+
+        if ($taxMode !== 'NONE' && $supplierGstin === '') {
+            json_response(400, ['error' => 'Company GSTIN is required in Billing Settings before generating a GST Tax Invoice or Credit Note.']);
+        }
+        if ($buyerStateCode !== $supplierStateCode) {
+            if ($taxMode === 'CGST_SGST_INCLUSIVE') {
+                $taxMode = 'IGST_INCLUSIVE';
+            } elseif ($taxMode === 'CGST_SGST') {
+                $taxMode = 'IGST';
+            }
         }
 
         $istTz = new DateTimeZone('Asia/Kolkata');
@@ -598,7 +787,7 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
             $orderRef = 'REF-' . $nowIst->format('dmHi') . '-' . strtoupper(bin2hex(random_bytes(2)));
         }
         if ($bookedByName === null) {
-            $bookedByName = (string)($user['full_name'] ?? 'Direct Office');
+            $bookedByName = format_public_actor_name($user, 'Direct Office');
         }
 
         $rawItems = is_array($body['items'] ?? null) ? $body['items'] : [];
@@ -707,6 +896,10 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
                 $prefix = (string)($setRow['challan_prefix'] ?? 'DC-');
                 $seq = (int)($setRow['next_challan_seq'] ?? 1);
                 $seqCol = 'next_challan_seq';
+            } elseif ($docType === 'CREDIT_NOTE') {
+                $prefix = (string)($setRow['credit_note_prefix'] ?? 'CN-');
+                $seq = (int)($setRow['next_credit_note_seq'] ?? 1);
+                $seqCol = 'next_credit_note_seq';
             } else {
                 $prefix = (string)($setRow['invoice_prefix'] ?? 'INV-');
                 $seq = (int)($setRow['next_invoice_seq'] ?? 1);
@@ -718,9 +911,9 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
 
             $insInv = $pdo->prepare(
                 'INSERT INTO invoices
-                 (id, idempotency_key, doc_type, doc_number, doc_date, due_date, order_id, order_ref, account_id, party_name, party_gstin, party_phone, party_address, party_zone, party_tier, booked_by_name, tax_mode, subtotal, discount_amount, freight_charge, taxable_amount, cgst_amount, sgst_amount, igst_amount, round_off, grand_total, status, notes, created_by)
+                 (id, idempotency_key, doc_type, doc_number, doc_date, due_date, order_id, order_ref, original_invoice_id, account_id, party_name, party_gstin, supplier_gstin, buyer_state_code, party_phone, party_address, party_zone, party_tier, booked_by_name, tax_mode, subtotal, discount_amount, freight_charge, taxable_amount, cgst_amount, sgst_amount, igst_amount, round_off, grand_total, status, reason, notes, created_by)
                  VALUES
-                 (:id, :idem, :dtype, :dnum, :ddate, :due, :oid, :oref, :aid, :pname, :pgstin, :pphone, :paddr, :pzone, :ptier, :bby, :tmode, :sub, :disc, :frt, :taxable, :cgst, :sgst, :igst, :rnd, :grand, "Issued", :notes, :uid)'
+                 (:id, :idem, :dtype, :dnum, :ddate, :due, :oid, :oref, :orig_iid, :aid, :pname, :pgstin, :sgstin, :bstate, :pphone, :paddr, :pzone, :ptier, :bby, :tmode, :sub, :disc, :frt, :taxable, :cgst, :sgst, :igst, :rnd, :grand, "Issued", :reason, :notes, :uid)'
             );
             $insInv->execute([
                 ':id' => $invId,
@@ -731,9 +924,12 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
                 ':due' => $docType === 'TAX_INVOICE' ? $dueDate : null,
                 ':oid' => $orderId,
                 ':oref' => $orderRef,
+                ':orig_iid' => $docType === 'CREDIT_NOTE' ? $originalInvoiceId : null,
                 ':aid' => $accountId,
                 ':pname' => (string)$acc['business_name'],
-                ':pgstin' => isset($acc['gstin']) && $acc['gstin'] !== null ? (string)$acc['gstin'] : null,
+                ':pgstin' => $buyerGstin !== '' ? $buyerGstin : null,
+                ':sgstin' => $supplierGstin !== '' ? $supplierGstin : null,
+                ':bstate' => $buyerStateCode,
                 ':pphone' => (string)$acc['phone'],
                 ':paddr' => $acc['address'] !== null ? (string)$acc['address'] : null,
                 ':pzone' => (string)$acc['zone'],
@@ -749,6 +945,7 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
                 ':igst' => number_format($totals['igstAmount'], 2, '.', ''),
                 ':rnd' => number_format($totals['roundOff'], 2, '.', ''),
                 ':grand' => number_format($totals['grandTotal'], 2, '.', ''),
+                ':reason' => $docReason !== '' ? $docReason : null,
                 ':notes' => $notes !== '' ? $notes : null,
                 ':uid' => $user['id'],
             ]);
@@ -814,7 +1011,7 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
     // POST /api/accounting/payments (Record Payment / Credit Note / Opening Balance)
     if ($method === 'POST' && $route === '/accounting/payments') {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'accountant', 'marketing_coordinator']);
+        require_roles($user, ['superadmin', 'owner', 'accountant', 'marketing_coordinator']);
 
         $body = read_json_body();
         $accountId = (string)($body['accountId'] ?? '');
@@ -904,13 +1101,16 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
     // PATCH /api/accounting/accounts/:id/credit (Set shop GSTIN, credit limit, credit days)
     if ($method === 'PATCH' && preg_match('#^/accounting/accounts/([^/]+)/credit$#', $route, $m)) {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'accountant', 'marketing_coordinator']);
+        require_roles($user, ['superadmin', 'owner', 'accountant', 'marketing_coordinator']);
         $accId = $m[1];
         if (!preg_match(UUID_RE, $accId)) {
             json_response(400, ['error' => 'Invalid shop ID.']);
         }
         $body = read_json_body();
-        $gstin = trim((string)($body['gstin'] ?? ''));
+        $gstin = strtoupper(trim((string)($body['gstin'] ?? '')));
+        if ($gstin !== '' && !is_valid_gstin($gstin)) {
+            json_response(400, ['error' => 'Invalid 15-character GSTIN format (e.g., 27ALLPL1666M1ZJ).']);
+        }
         $creditLimit = ($body['creditLimit'] !== null && $body['creditLimit'] !== '')
             ? max(0.0, (float)$body['creditLimit'])
             : null;

@@ -55,6 +55,7 @@ interface FieldSalesViewProps {
   onBeatCheckin: (payload: any) => Promise<void>;
   onLogShopSample: (payload: any) => Promise<void>;
   onSearchAccounts?: (q: string) => Promise<Account[]>;
+  onResolveMapCoords?: (input: string) => Promise<{ latitude: number; longitude: number; source: string }>;
 }
 
 const OUTCOMES: VisitOutcome[] = [
@@ -73,10 +74,15 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
   onBeatCheckin,
   onLogShopSample,
   onSearchAccounts,
+  onResolveMapCoords,
 }) => {
   const isOnline = useOnlineStatus();
   const isRepLocked = actualRole === 'sales_rep' || activeRole === 'sales_rep';
-  const canRemotePunch = activeRole === 'marketing_coordinator' || activeRole === 'superadmin';
+  const isMarketingManager = activeRole === 'marketing_manager';
+  const canRemotePunch =
+    activeRole === 'marketing_coordinator' ||
+    activeRole === 'superadmin' ||
+    activeRole === 'marketing_manager';
   const isReadOnlyFieldView =
     activeRole === 'owner' ||
     activeRole === 'admin' ||
@@ -90,7 +96,11 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
 
   const [selectedRepId, setSelectedRepId] = useState<string>(() => {
     if (data.currentUser.role === 'sales_rep') return data.currentUser.id;
-    if (activeRole === 'marketing_coordinator' || activeRole === 'superadmin') {
+    if (
+      activeRole === 'marketing_coordinator' ||
+      activeRole === 'superadmin' ||
+      activeRole === 'marketing_manager'
+    ) {
       return data.currentUser.id;
     }
     return data.users.find((u) => u.role === 'sales_rep' && u.isActive)?.id || '';
@@ -121,7 +131,12 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
 
   const [outcome, setOutcome] = useState<VisitOutcome>('Order Booked');
   const [orderChannel, setOrderChannel] = useState<'Field Visit' | 'Phone Call' | 'Digital / Office'>(
-    () => (activeRole === 'marketing_coordinator' || activeRole === 'superadmin' ? 'Digital / Office' : 'Field Visit')
+    () =>
+      activeRole === 'marketing_coordinator' ||
+      activeRole === 'superadmin' ||
+      activeRole === 'marketing_manager'
+        ? 'Digital / Office'
+        : 'Field Visit'
   );
   useEffect(() => {
     setOrderChannel(canRemotePunch ? 'Digital / Office' : 'Field Visit');
@@ -226,15 +241,18 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
     businessName: '',
     contactPerson: '',
     phone: '',
-    accountType: 'retailer' as CustomerTier,
+    accountType: (activeRole === 'marketing_manager' ? 'wholesaler' : 'retailer') as CustomerTier,
     zone: '',
     address: '',
     gstin: '',
     potentialTier: 'High',
     remarks: '',
+    mapInput: '',
   });
   const [addingShop, setAddingShop] = useState(false);
   const [skipRemoteShopGps, setSkipRemoteShopGps] = useState(true);
+  const [resolvingMapPin, setResolvingMapPin] = useState(false);
+  const [resolvedMapPin, setResolvedMapPin] = useState<{ lat: number; lng: number; source: string } | null>(null);
 
   useEffect(() => {
     if (data.currentUser.role === 'sales_rep') {
@@ -329,14 +347,21 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
 
   const allKnownAccounts = useMemo(() => {
     const map = new Map<string, Account>();
+    const accept = (a: Account) => {
+      if (a.isActive === false) return false;
+      if (isMarketingManager && a.accountType !== 'wholesaler' && a.accountType !== 'distributor') {
+        return false;
+      }
+      return true;
+    };
     data.accounts.forEach((a) => {
-      if (a.isActive !== false) map.set(a.id, a);
+      if (accept(a)) map.set(a.id, a);
     });
     remoteAccounts.forEach((a) => {
-      if (a.isActive !== false && !map.has(a.id)) map.set(a.id, a);
+      if (accept(a) && !map.has(a.id)) map.set(a.id, a);
     });
     return Array.from(map.values());
-  }, [data.accounts, remoteAccounts]);
+  }, [data.accounts, remoteAccounts, isMarketingManager]);
 
   const zones = useMemo(() => {
     const s = new Set<string>(['All']);
@@ -565,7 +590,8 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
     setFeedback(null);
     try {
       const skipGpsForRemote =
-        canRemotePunch && (orderChannel === 'Digital / Office' || orderChannel === 'Phone Call');
+        isMarketingManager ||
+        (canRemotePunch && (orderChannel === 'Digital / Office' || orderChannel === 'Phone Call'));
       let submitLat: number | null = null;
       let submitLng: number | null = null;
       let submitAcc: number | null = null;
@@ -730,42 +756,47 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
     setAddingShop(true);
     setFeedback(null);
     try {
-      let shopLat: number | null = null;
-      let shopLng: number | null = null;
-      if (canRemotePunch && skipRemoteShopGps) {
-        shopLat = null;
-        shopLng = null;
-      } else if (canRemotePunch) {
-        try {
+      let shopLat: number | null = resolvedMapPin?.lat ?? null;
+      let shopLng: number | null = resolvedMapPin?.lng ?? null;
+      if (shopLat === null && shopLng === null) {
+        if (canRemotePunch && (skipRemoteShopGps || newShop.mapInput.trim() !== '')) {
+          shopLat = null;
+          shopLng = null;
+        } else if (canRemotePunch) {
+          try {
+            const fresh = await acquireFreshGPS();
+            shopLat = fresh.lat;
+            shopLng = fresh.lng;
+          } catch {
+            shopLat = null;
+            shopLng = null;
+          }
+        } else {
           const fresh = await acquireFreshGPS();
           shopLat = fresh.lat;
           shopLng = fresh.lng;
-        } catch {
-          shopLat = null;
-          shopLng = null;
         }
-      } else {
-        const fresh = await acquireFreshGPS();
-        shopLat = fresh.lat;
-        shopLng = fresh.lng;
       }
       const res = await onCreateAccount({
         ...newShop,
         gstin: newShop.gstin.trim().toUpperCase(),
+        mapInput: newShop.mapInput.trim() || undefined,
         latitude: shopLat,
         longitude: shopLng,
       });
       setShowAddShop(false);
+      setResolvedMapPin(null);
       setNewShop({
         businessName: '',
         contactPerson: '',
         phone: '',
-        accountType: 'retailer',
+        accountType: isMarketingManager ? 'wholesaler' : 'retailer',
         zone: zoneFilter === 'All' ? '' : zoneFilter,
         address: '',
         gstin: '',
         potentialTier: 'High',
         remarks: '',
+        mapInput: '',
       });
       if ('pendingApproval' in res && res.pendingApproval) {
         setFeedback({
@@ -2478,7 +2509,7 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
                   }
                   className="w-full min-h-[44px] border border-zinc-200 rounded-xl px-3 text-sm bg-white"
                 >
-                  <option value="retailer">Retailer (B2C)</option>
+                  {!isMarketingManager && <option value="retailer">Retailer (B2C)</option>}
                   <option value="wholesaler">
                     {isRepLocked ? 'Wholesaler (B2B · Apply for Approval)' : 'Wholesaler (B2B)'}
                   </option>
@@ -2533,17 +2564,62 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
                   />
                 )}
               {canRemotePunch && (
-                <label className="flex items-start gap-2 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-700 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={skipRemoteShopGps}
-                    onChange={(e) => setSkipRemoteShopGps(e.target.checked)}
-                    className="mt-0.5 h-4 w-4 accent-amber-800"
-                  />
-                  <span>
-                    Adding remotely (office/phone) — leave GPS pin blank until field rep or delivery driver locks exact shopfront pin.
-                  </span>
-                </label>
+                <div className="space-y-2 rounded-xl border border-indigo-200 bg-indigo-50/50 p-3">
+                  <label className="block text-[11px] font-semibold text-indigo-950">
+                    Google Maps Share Link or Coordinates (No GPS Check-In Needed)
+                  </label>
+                  <div className="flex gap-1.5">
+                    <input
+                      value={newShop.mapInput}
+                      onChange={(e) => {
+                        setNewShop({ ...newShop, mapInput: e.target.value });
+                        setResolvedMapPin(null);
+                      }}
+                      placeholder="Paste maps.app.goo.gl link or 19.8762, 75.3433"
+                      className="flex-1 min-h-[38px] border border-indigo-200 bg-white rounded-lg px-2.5 text-xs font-mono-num"
+                    />
+                    {onResolveMapCoords && (
+                      <button
+                        type="button"
+                        disabled={!newShop.mapInput.trim() || resolvingMapPin}
+                        onClick={async () => {
+                          setResolvingMapPin(true);
+                          setFeedback(null);
+                          try {
+                            const r = await onResolveMapCoords(newShop.mapInput.trim());
+                            setResolvedMapPin({ lat: r.latitude, lng: r.longitude, source: r.source });
+                          } catch (err: any) {
+                            setFeedback({
+                              type: 'error',
+                              message: err?.message || 'Could not extract coordinates from link.',
+                            });
+                          } finally {
+                            setResolvingMapPin(false);
+                          }
+                        }}
+                        className="px-3 min-h-[38px] rounded-lg bg-indigo-700 hover:bg-indigo-800 disabled:opacity-40 text-white text-xs font-semibold cursor-pointer shrink-0"
+                      >
+                        {resolvingMapPin ? 'Checking...' : 'Verify Pin'}
+                      </button>
+                    )}
+                  </div>
+                  {resolvedMapPin && (
+                    <p className="text-[11px] font-mono-num text-emerald-800 font-semibold">
+                      Pin Ready: {resolvedMapPin.lat.toFixed(6)}, {resolvedMapPin.lng.toFixed(6)} ({resolvedMapPin.source})
+                    </p>
+                  )}
+                  <label className="flex items-start gap-2 text-xs text-zinc-700 cursor-pointer pt-1">
+                    <input
+                      type="checkbox"
+                      checked={skipRemoteShopGps}
+                      onChange={(e) => setSkipRemoteShopGps(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 accent-amber-800"
+                    />
+                    <span>
+                      Adding remotely — leave GPS blank if no link/coordinates pasted yet.
+                    </span>
+                  </label>
+                </div>
               )}
             </div>
 

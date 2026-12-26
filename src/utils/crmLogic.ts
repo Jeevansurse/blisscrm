@@ -246,6 +246,27 @@ export interface InvoiceLineInput {
   gstPct?: number;
 }
 
+export function isValidIndianGstin(gstin: string): boolean {
+  return /^(0[1-9]|[1-2][0-9]|3[0-8])[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(
+    gstin.trim().toUpperCase()
+  );
+}
+
+export function sanitizeCsvCell(val: unknown): string {
+  const s = String(val ?? '');
+  if (s !== '' && /^[=+\-@\t\r]/.test(s)) {
+    return `'${s}`;
+  }
+  return s;
+}
+
+export function maskSuperadminDisplay(name?: string | null, viewerRole?: UserRole): string {
+  const raw = String(name ?? '').trim();
+  if (!raw) return '';
+  if (viewerRole === 'superadmin') return raw;
+  return raw.replace(/\bSuper Admin\b/gi, 'Marketing Coordinator');
+}
+
 export function calculateInvoiceTotals(
   items: InvoiceLineInput[],
   discountAmount: number,
@@ -280,12 +301,13 @@ export function calculateInvoiceTotals(
 
   let totalTax = 0;
   let taxableLinesSum = 0;
+  const isInclusiveMode = taxMode === 'CGST_SGST_INCLUSIVE' || taxMode === 'IGST_INCLUSIVE';
   const computedLines = normalized.map((line) => {
     const adjustedRaw = round2(line.rawLine * ratio);
     let taxableValue: number;
     let taxAmount: number;
     let lineTotal: number;
-    if (taxMode === 'CGST_SGST_INCLUSIVE') {
+    if (isInclusiveMode) {
       taxableValue = round2(adjustedRaw / (1 + line.gstPct / 100));
       taxAmount = round2(adjustedRaw - taxableValue);
       lineTotal = adjustedRaw;
@@ -316,13 +338,17 @@ export function calculateInvoiceTotals(
   let cgstAmount = 0;
   let sgstAmount = 0;
   let igstAmount = 0;
-  if (taxMode === 'CGST_SGST_INCLUSIVE') {
+  if (isInclusiveMode) {
     const freightTaxable = freight > 0 ? round2(freight / 1.05) : 0;
     const freightTax = freight > 0 ? round2(freight - freightTaxable) : 0;
     taxableAmount = round2(taxableLinesSum + freightTaxable);
     totalTax = round2(totalTax + freightTax);
-    cgstAmount = round2(totalTax / 2);
-    sgstAmount = round2(totalTax - cgstAmount);
+    if (taxMode === 'IGST_INCLUSIVE') {
+      igstAmount = totalTax;
+    } else {
+      cgstAmount = round2(totalTax / 2);
+      sgstAmount = round2(totalTax - cgstAmount);
+    }
   } else {
     taxableAmount = round2(Math.max(0, subtotal - discount) + freight);
     cgstAmount = taxMode === 'CGST_SGST' ? round2(totalTax / 2) : 0;

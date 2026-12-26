@@ -6,10 +6,10 @@ declare(strict_types=1);
 
 function handle_field_routes(PDO $pdo, string $method, string $route): bool
 {
-    // POST /api/accounts (Sales Rep can directly add Retailer B2C only; Wholesaler/Distributor goes to Sales Manager & Super Admin approval)
+    // POST /api/accounts (Sales Rep can directly add Retailer B2C only; Wholesaler/Distributor goes to Sales Manager, Marketing Manager & Super Admin approval)
     if ($method === 'POST' && $route === '/accounts') {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'marketing_coordinator', 'sales_manager', 'sales_rep']);
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'marketing_manager', 'sales_manager', 'sales_rep']);
 
         $body = read_json_body();
         $businessName = trim((string)($body['businessName'] ?? ''));
@@ -19,6 +19,12 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
         $gstin = isset($body['gstin']) && is_string($body['gstin'])
             ? strtoupper(substr(trim($body['gstin']), 0, 32))
             : '';
+        if ($gstin !== '' && !is_valid_gstin($gstin)) {
+            json_response(400, ['error' => 'Invalid 15-character GSTIN format (e.g., 27ALLPL1666M1ZJ).']);
+        }
+        if ((string)$user['role'] === 'marketing_manager' && !in_array($accountType, ['wholesaler', 'distributor'], true)) {
+            json_response(403, ['error' => 'Marketing Manager creates Wholesaler and Distributor accounts only.']);
+        }
 
         if ($businessName === '') {
             json_response(400, ['error' => 'Shop / business name is required.']);
@@ -38,9 +44,23 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
         $address = isset($body['address']) && is_string($body['address']) ? trim($body['address']) : null;
         $potential = isset($body['potentialTier']) && is_string($body['potentialTier']) ? trim($body['potentialTier']) : 'High';
         $remarks = isset($body['remarks']) && is_string($body['remarks']) ? substr(trim($body['remarks']), 0, 500) : null;
-        $canRemoteAddAccount = in_array((string)$user['role'], ['superadmin', 'marketing_coordinator', 'sales_manager'], true);
+        $canRemoteAddAccount = in_array((string)$user['role'], ['superadmin', 'marketing_coordinator', 'marketing_manager', 'sales_manager'], true);
+        $locationSource = 'gps';
         if ($canRemoteAddAccount) {
             $gpsPair = is_valid_gps_pair($body['latitude'] ?? null, $body['longitude'] ?? null);
+            $mapInput = isset($body['mapInput']) && is_string($body['mapInput']) ? trim($body['mapInput']) : '';
+            if (!$gpsPair && $mapInput !== '') {
+                $resolvedMap = resolve_google_maps_coords($mapInput);
+                if ($resolvedMap === null) {
+                    json_response(422, ['error' => 'Could not extract coordinates from the Google Maps link/coordinates provided.']);
+                }
+                $gpsPair = [$resolvedMap['lat'], $resolvedMap['lng']];
+                $locationSource = $resolvedMap['source'];
+            } elseif ($gpsPair && $mapInput !== '') {
+                $locationSource = 'map_link';
+            } elseif (!$gpsPair) {
+                $locationSource = null;
+            }
             $lat = $gpsPair ? $gpsPair[0] : null;
             $lng = $gpsPair ? $gpsPair[1] : null;
         } else {
@@ -83,8 +103,8 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
         }
 
         $ins = $pdo->prepare(
-            'INSERT INTO accounts (id, business_name, contact_person, phone, account_type, zone, address, gstin, potential_tier, latitude, longitude, is_repeat_customer, is_active, created_by)
-             VALUES (:id, :name, :contact, :phone, :type, :zone, :address, :gstin, :potential, :lat, :lng, 0, 1, :created_by)'
+            'INSERT INTO accounts (id, business_name, contact_person, phone, account_type, zone, address, gstin, potential_tier, latitude, longitude, location_source, location_updated_by, is_repeat_customer, is_active, created_by)
+             VALUES (:id, :name, :contact, :phone, :type, :zone, :address, :gstin, :potential, :lat, :lng, :loc_src, :loc_by, 0, 1, :created_by)'
         );
         $ins->execute([
             ':id' => $id,
@@ -98,6 +118,8 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
             ':potential' => $potential,
             ':lat' => $lat,
             ':lng' => $lng,
+            ':loc_src' => $locationSource,
+            ':loc_by' => ($lat !== null && $lng !== null) ? $user['id'] : null,
             ':created_by' => $user['id'],
         ]);
 
@@ -136,10 +158,10 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
         ]);
     }
 
-    // PATCH /api/account-applications/:id (Approve/Reject B2B Wholesaler/Distributor request by Sales Manager or Super Admin)
+    // PATCH /api/account-applications/:id (Approve/Reject B2B Wholesaler/Distributor request by Sales Manager, Marketing Manager or Super Admin)
     if ($method === 'PATCH' && preg_match('#^/account-applications/([^/]+)$#', $route, $m)) {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'sales_manager', 'marketing_coordinator']);
+        require_roles($user, ['superadmin', 'sales_manager', 'marketing_manager', 'marketing_coordinator']);
 
         $appId = $m[1];
         if (!preg_match(UUID_RE, $appId)) {
@@ -235,36 +257,83 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
         ]);
     }
 
-    // PATCH /api/accounts/:id/location (Delivery / Field Rep / Manager pin fix at shop door)
+    // PATCH /api/accounts/:id/location (Delivery / Field Rep / Manager pin fix or Map Link resolution)
     if ($method === 'PATCH' && preg_match('#^/accounts/([^/]+)/location$#', $route, $m)) {
         $user = require_auth($pdo);
-        require_roles($user, ['sales_rep', 'delivery', 'sales_manager', 'marketing_coordinator', 'superadmin']);
+        require_roles($user, ['sales_rep', 'delivery', 'sales_manager', 'marketing_manager', 'marketing_coordinator', 'superadmin', 'owner']);
 
         $accId = $m[1];
         if (!preg_match(UUID_RE, $accId)) {
             json_response(400, ['error' => 'Invalid shop/account ID.']);
         }
-        $sel = $pdo->prepare('SELECT id FROM accounts WHERE id = :id LIMIT 1');
+        $sel = $pdo->prepare('SELECT * FROM accounts WHERE id = :id LIMIT 1');
         $sel->execute([':id' => $accId]);
-        if (!$sel->fetch()) {
+        $accRow = $sel->fetch();
+        if (!$accRow) {
             json_response(404, ['error' => 'Shop account not found.']);
         }
-        $body = read_json_body();
-        [$lat, $lng] = assert_valid_gps(
-            $body['latitude'] ?? null,
-            $body['longitude'] ?? null,
-            'Valid GPS coordinates are required to update shop location.'
-        );
-        $pdo->prepare('UPDATE accounts SET latitude = :lat, longitude = :lng WHERE id = :id')
-            ->execute([':lat' => $lat, ':lng' => $lng, ':id' => $accId]);
 
-        json_response(200, ['ok' => true, 'id' => $accId, 'latitude' => $lat, 'longitude' => $lng]);
+        $role = (string)$user['role'];
+        // Scope guard to prevent cross-zone / unrelated IDOR pin tampering
+        if ($role === 'sales_rep') {
+            $today = today_ist();
+            $beatStmt = $pdo->prepare('SELECT zone_name FROM daily_beats WHERE beat_date = :d AND sales_rep_id = :uid LIMIT 1');
+            $beatStmt->execute([':d' => $today, ':uid' => $user['id']]);
+            $beatZone = trim((string)($beatStmt->fetchColumn() ?: ''));
+            $repZone = trim((string)($user['assigned_zone'] ?? ''));
+            $accZone = trim((string)$accRow['zone']);
+            $allowedByZone = (strcasecmp($repZone, 'All') === 0)
+                || ($repZone !== '' && strcasecmp($repZone, $accZone) === 0)
+                || ($beatZone !== '' && strcasecmp($beatZone, $accZone) === 0)
+                || ((string)($accRow['created_by'] ?? '') === (string)$user['id']);
+            if (!$allowedByZone) {
+                json_response(403, ['error' => 'You can only update GPS locations for outlets in your assigned zone.']);
+            }
+        } elseif ($role === 'delivery') {
+            $delivCheck = $pdo->prepare(
+                "SELECT COUNT(*) FROM orders
+                 WHERE account_id = :aid AND visit_outcome = 'Order Booked'
+                   AND dispatch_status IN ('Dispatched', 'Delivered')
+                   AND order_date >= DATE_SUB(:d, INTERVAL 7 DAY)"
+            );
+            $delivCheck->execute([':aid' => $accId, ':d' => today_ist()]);
+            if ((int)$delivCheck->fetchColumn() === 0) {
+                json_response(403, ['error' => 'Delivery team can only update GPS coordinates for outlets with an active Dispatched/Delivered order.']);
+            }
+        } elseif ($role === 'marketing_manager' && !in_array((string)$accRow['account_type'], ['wholesaler', 'distributor'], true)) {
+            json_response(403, ['error' => 'Marketing Manager can only update coordinates for Wholesaler and Distributor accounts.']);
+        }
+
+        $body = read_json_body();
+        $gpsPair = is_valid_gps_pair($body['latitude'] ?? null, $body['longitude'] ?? null);
+        $locSource = 'gps';
+        $mapInput = isset($body['mapInput']) && is_string($body['mapInput']) ? trim($body['mapInput']) : '';
+        if (!$gpsPair && $mapInput !== '' && !in_array($role, ['sales_rep', 'delivery'], true)) {
+            $resolved = resolve_google_maps_coords($mapInput);
+            if ($resolved === null) {
+                json_response(422, ['error' => 'Could not extract valid coordinates from that Google Maps link or text.']);
+            }
+            $lat = $resolved['lat'];
+            $lng = $resolved['lng'];
+            $locSource = $resolved['source'];
+        } else {
+            [$lat, $lng] = assert_valid_gps(
+                $body['latitude'] ?? null,
+                $body['longitude'] ?? null,
+                'Valid GPS coordinates are required to update shop location.'
+            );
+        }
+
+        $pdo->prepare('UPDATE accounts SET latitude = :lat, longitude = :lng, location_source = :lsrc, location_updated_by = :lby WHERE id = :id')
+            ->execute([':lat' => $lat, ':lng' => $lng, ':lsrc' => $locSource, ':lby' => $user['id'], ':id' => $accId]);
+
+        json_response(200, ['ok' => true, 'id' => $accId, 'latitude' => $lat, 'longitude' => $lng, 'locationSource' => $locSource]);
     }
 
-    // PATCH /api/accounts/:id (Data management: Super Admin & Marketing Coordinator)
+    // PATCH /api/accounts/:id (Data management: Super Admin, Coordinator & B2B Marketing Manager)
     if ($method === 'PATCH' && preg_match('#^/accounts/([^/]+)$#', $route, $m)) {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'marketing_coordinator']);
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'marketing_manager']);
 
         $accId = $m[1];
         if (!preg_match(UUID_RE, $accId)) {
@@ -307,6 +376,12 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
         $gstin = array_key_exists('gstin', $body)
             ? (is_string($body['gstin']) ? strtoupper(substr(trim($body['gstin']), 0, 32)) : null)
             : ($existing['gstin'] ?? null);
+        if ($gstin !== null && $gstin !== '' && !is_valid_gstin($gstin)) {
+            json_response(400, ['error' => 'Invalid 15-character GSTIN format (e.g., 27ALLPL1666M1ZJ).']);
+        }
+        if ((string)$user['role'] === 'marketing_manager' && !in_array($accountType, ['wholesaler', 'distributor'], true)) {
+            json_response(403, ['error' => 'Marketing Manager can only edit Wholesaler and Distributor accounts.']);
+        }
         $creditLimit = array_key_exists('creditLimit', $body)
             ? ($body['creditLimit'] === null || $body['creditLimit'] === '' ? null : max(0.0, (float)$body['creditLimit']))
             : ($existing['credit_limit'] !== null ? (float)$existing['credit_limit'] : null);
@@ -621,7 +696,7 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
     // POST /api/leads
     if ($method === 'POST' && $route === '/leads') {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'marketing_coordinator']);
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'marketing_manager']);
 
         $body = read_json_body();
         $businessName = trim((string)($body['businessName'] ?? ''));
@@ -646,8 +721,8 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
         $notes = isset($body['competitorNotes']) && is_string($body['competitorNotes']) ? substr(trim($body['competitorNotes']), 0, 500) : null;
 
         $ins = $pdo->prepare(
-            'INSERT INTO leads (id, business_name, contact_person, phone, city_zone, lead_type, opt_in_source, source, stage, next_followup_date, competitor_notes)
-             VALUES (:id, :name, :contact, :phone, :zone, :type, :opt_in, :source, "New Lead", :next_date, :notes)'
+            'INSERT INTO leads (id, business_name, contact_person, phone, city_zone, lead_type, opt_in_source, source, stage, next_followup_date, competitor_notes, created_by, updated_by, updated_at)
+             VALUES (:id, :name, :contact, :phone, :zone, :type, :opt_in, :source, "New Lead", :next_date, :notes, :cby, :uby, NOW())'
         );
         $ins->execute([
             ':id' => $id,
@@ -660,6 +735,8 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
             ':source' => $sourceVal,
             ':next_date' => $nextDate,
             ':notes' => $notes !== '' ? $notes : null,
+            ':cby' => $user['id'],
+            ':uby' => $user['id'],
         ]);
 
         $sel = $pdo->prepare('SELECT * FROM leads WHERE id = :id');
@@ -670,7 +747,7 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
     // POST /api/leads/bulk (Bulk CSV/Excel Lead Importer)
     if ($method === 'POST' && $route === '/leads/bulk') {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'marketing_coordinator']);
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'marketing_manager']);
 
         $body = read_json_body();
         $rows = is_array($body['rows'] ?? null) ? $body['rows'] : [];
@@ -716,8 +793,8 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
         $pdo->beginTransaction();
         try {
             $ins = $pdo->prepare(
-                'INSERT INTO leads (id, business_name, contact_person, phone, city_zone, lead_type, opt_in_source, source, stage, next_followup_date, competitor_notes)
-                 VALUES (:id, :name, :contact, :phone, :zone, :type, :opt_in, :source, "New Lead", :next_date, :notes)'
+                'INSERT INTO leads (id, business_name, contact_person, phone, city_zone, lead_type, opt_in_source, source, stage, next_followup_date, competitor_notes, created_by, updated_by, updated_at)
+                 VALUES (:id, :name, :contact, :phone, :zone, :type, :opt_in, :source, "New Lead", :next_date, :notes, :cby, :uby, NOW())'
             );
             foreach ($rows as $row) {
                 if (!is_array($row)) {
@@ -756,6 +833,8 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
                     ':source' => substr($source, 0, 60),
                     ':next_date' => $today,
                     ':notes' => $notes !== '' ? substr($notes, 0, 500) : null,
+                    ':cby' => $user['id'],
+                    ':uby' => $user['id'],
                 ]);
                 $inserted++;
             }
@@ -775,7 +854,7 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
     // POST /api/leads/:id/sample (Non-inventory sample drop log + sets Sample Sent & +3 days IST follow-up)
     if ($method === 'POST' && preg_match('#^/leads/([^/]+)/sample$#', $route, $m)) {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'marketing_coordinator']);
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'marketing_manager']);
 
         $leadId = $m[1];
         $body = read_json_body();
@@ -1121,9 +1200,9 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
                 $sampleDate,
                 $lat,
                 $lng,
-                null,
                 'sample',
-                'Sample provided: ' . (string)$accRow['business_name']
+                'Sample provided: ' . (string)$accRow['business_name'],
+                null
             );
             $pdo->commit();
         } catch (Throwable $e) {
@@ -1147,7 +1226,7 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
     // PATCH /api/leads/:id
     if ($method === 'PATCH' && preg_match('#^/leads/([^/]+)$#', $route, $m)) {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'marketing_coordinator']);
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'marketing_manager']);
 
         $leadId = $m[1];
         $body = read_json_body();
@@ -1181,11 +1260,12 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
                     $nextDate = $rawNext;
                 }
             }
-            $upd = $pdo->prepare('UPDATE leads SET stage = :stage, next_followup_date = :next_date, competitor_notes = :notes WHERE id = :id');
+            $upd = $pdo->prepare('UPDATE leads SET stage = :stage, next_followup_date = :next_date, competitor_notes = :notes, updated_by = :uby, updated_at = NOW() WHERE id = :id');
             $upd->execute([
                 ':stage' => $stage,
                 ':next_date' => $nextDate,
                 ':notes' => $notes,
+                ':uby' => $user['id'],
                 ':id' => $leadId,
             ]);
 
@@ -1250,7 +1330,7 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
     // POST /api/competitor-surveys
     if ($method === 'POST' && $route === '/competitor-surveys') {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'marketing_coordinator']);
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'marketing_manager']);
 
         $body = read_json_body();
         $zone = trim((string)($body['zone'] ?? ''));
@@ -1308,10 +1388,20 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
 
         ensure_login_logs_table($pdo);
 
-        $reps = $pdo->query("SELECT id, full_name, phone, assigned_zone, is_active FROM users WHERE role = 'sales_rep' ORDER BY full_name ASC")->fetchAll();
+        $allUsersRows = $pdo->query('SELECT id, full_name, role, assigned_zone, is_active FROM users ORDER BY full_name ASC')->fetchAll();
+        $reps = [];
         $userMap = [];
-        foreach ($pdo->query('SELECT id, full_name FROM users')->fetchAll() as $u) {
-            $userMap[(string)$u['id']] = (string)$u['full_name'];
+        $userById = [];
+        $staffUsers = [];
+        foreach ($allUsersRows as $u) {
+            $uid = (string)$u['id'];
+            $userById[$uid] = $u;
+            $userMap[$uid] = format_public_actor_name($u);
+            if ((string)$u['role'] === 'sales_rep') {
+                $reps[] = $u;
+            } elseif ((string)$u['role'] !== 'admin' && (string)$u['role'] !== 'owner' && (bool)$u['is_active']) {
+                $staffUsers[$uid] = $u;
+            }
         }
 
         $accRows = $pdo->query('SELECT id, business_name, account_type, zone, created_by, created_at FROM accounts')->fetchAll();
@@ -1487,32 +1577,6 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
         $dailyRows = [];
         foreach ($allKeys as $key) {
             [$rid, $d] = explode('|', $key, 2);
-            if (!isset($repAgg[$rid]) && isset($userMap[$rid])) {
-                // Only track sales reps (or staff with rep activity)
-                $hasRepRows = isset($ordersByRepDate[$key]) || isset($beatByRepDate[$key]);
-                if (!$hasRepRows) {
-                    continue;
-                }
-                $repAgg[$rid] = [
-                    'repId' => $rid,
-                    'repName' => $userMap[$rid],
-                    'zone' => '',
-                    'daysPresent' => 0,
-                    'visits' => 0,
-                    'bookedOrders' => 0,
-                    'newCounterOrders' => 0,
-                    'oldCounterOrders' => 0,
-                    'newShopsAdded' => 0,
-                    'retailersAdded' => 0,
-                    'wholesalersAdded' => 0,
-                    'samplesCount' => 0,
-                    'samplePieces' => 0,
-                    'clicksAfterFirstPhoto' => 0,
-                    'totalKm' => 0.0,
-                    'targetRevenue' => 0.0,
-                    'achievedRevenue' => 0.0,
-                ];
-            }
             if (!isset($repAgg[$rid])) {
                 continue;
             }
@@ -1558,6 +1622,7 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
             $repCheckinAt = ($beat && !empty($beat['reporting_checkin_at'])) ? iso_ist((string)$beat['reporting_checkin_at']) : null;
             $firstPhotoAt = ($beat && !empty($beat['first_outlet_checkin_at'])) ? iso_ist((string)$beat['first_outlet_checkin_at']) : null;
             $firstLoginAt = $rLogin ? $rLogin['firstLoginAt'] : null;
+            $lastActiveAt = $rLogin ? $rLogin['lastLoginAt'] : null;
 
             // Count all outlet visits/orders, new shops, and samples done AFTER the first storefront photo click
             $clicksAfterFirst = 0;
@@ -1596,6 +1661,22 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
             usort($routePts, static fn($a, $b) => $a['ts'] <=> $b['ts']);
             $dayKm = compute_route_km($routePts);
 
+            $latestActionTs = $lastActiveAt ? strtotime($lastActiveAt) : 0;
+            foreach ($routePts as $rp) {
+                if ($rp['ts'] > $latestActionTs) {
+                    $latestActionTs = $rp['ts'];
+                }
+            }
+            foreach ($rOrders as $o) {
+                $ots = strtotime((string)$o['created_at']);
+                if ($ots > $latestActionTs) {
+                    $latestActionTs = $ots;
+                }
+            }
+            if ($latestActionTs > 0) {
+                $lastActiveAt = (new DateTimeImmutable('@' . $latestActionTs))->setTimezone($istTz)->format('c');
+            }
+
             $closeIso = null;
             $workMins = 0;
             if ($firstPhotoAt !== null) {
@@ -1615,9 +1696,24 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
                 $closeIso = (new DateTimeImmutable('@' . $endTs))->setTimezone($istTz)->format('c');
                 $workMins = max(0, (int)round(($endTs - $startTs) / 60));
             }
+            $activeMins = ($firstLoginAt !== null && $lastActiveAt !== null)
+                ? max(0, (int)round((strtotime($lastActiveAt) - strtotime($firstLoginAt)) / 60))
+                : 0;
 
-            $isPresent = $repCheckinAt !== null || $firstPhotoAt !== null || $visits > 0 || $newShops > 0 || $sampCount > 0;
-            $targetRev = $beat ? (float)$beat['target_revenue'] : 18450.0;
+            // Strict Sales Rep Attendance: Must upload 1st Storefront Photo to be Present.
+            // Phone-only orders / logins without a 1st photo are marked Absent.
+            $isPresent = $firstPhotoAt !== null;
+            $attendanceNote = $isPresent
+                ? 'Present'
+                : ($visits > 0
+                    ? 'Absent (Phone/No 1st Photo)'
+                    : ($repCheckinAt !== null
+                        ? 'Absent (Check-in Only)'
+                        : ($firstLoginAt !== null ? 'Absent (Login Only)' : 'Absent')));
+
+            // Count Daily Target ONLY on days the rep actually worked (Present) or had an assigned Beat.
+            $countsForTarget = $isPresent || $beat !== null;
+            $targetRev = $countsForTarget ? ($beat ? (float)$beat['target_revenue'] : 18450.0) : 0.0;
 
             if ($isPresent) {
                 $repAgg[$rid]['daysPresent']++;
@@ -1642,7 +1738,10 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
                 'repName' => $repAgg[$rid]['repName'],
                 'zoneName' => $beat ? (string)$beat['zone_name'] : $repAgg[$rid]['zone'],
                 'isPresent' => $isPresent,
+                'attendanceNote' => $attendanceNote,
                 'firstLoginAt' => $firstLoginAt,
+                'lastActiveAt' => $lastActiveAt,
+                'activeMinutes' => $activeMins,
                 'reportingCheckinAt' => $repCheckinAt,
                 'firstOutletCheckinAt' => $firstPhotoAt,
                 'firstOutletPhotoUrl' => ($beat && !empty($beat['first_outlet_photo_url'])) ? (string)$beat['first_outlet_photo_url'] : null,
@@ -1670,6 +1769,247 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
         $zoneSummary = array_values($zoneTotals);
         usort($zoneSummary, static fn($a, $b) => $b['revenue'] <=> $a['revenue'] ?: $b['visits'] <=> $a['visits']);
 
+        // Separate Office / Digital Desk orders summary (booked under non-sales_rep users, e.g. Marketing Coordinator / Marketing Manager)
+        $officeDeskMap = [];
+        foreach ($orders as $o) {
+            $rid = (string)$o['sales_rep_id'];
+            $uRow = $userById[$rid] ?? null;
+            if ($uRow && (string)$uRow['role'] === 'sales_rep') {
+                continue;
+            }
+            if (!isset($officeDeskMap[$rid])) {
+                $officeDeskMap[$rid] = [
+                    'userId' => $rid,
+                    'staffName' => $userMap[$rid] ?? 'Office Desk',
+                    'roleLabel' => ($uRow && $uRow['role'] === 'superadmin') ? 'Marketing Coordinator' : ($uRow ? ucwords(str_replace('_', ' ', (string)$uRow['role'])) : 'Office'),
+                    'visits' => 0,
+                    'bookedOrders' => 0,
+                    'achievedRevenue' => 0.0,
+                ];
+            }
+            $officeDeskMap[$rid]['visits']++;
+            if ($o['visit_outcome'] === 'Order Booked' && $o['dispatch_status'] !== 'Cancelled') {
+                $officeDeskMap[$rid]['bookedOrders']++;
+                $officeDeskMap[$rid]['achievedRevenue'] = round($officeDeskMap[$rid]['achievedRevenue'] + (float)$o['total_amount'], 2);
+            }
+        }
+        $officeDeskSummary = array_values($officeDeskMap);
+
+        // Management & Operations Staff Attendance + Login/Active Duration + Action Counts
+        // Roles: sales_manager, marketing_manager, marketing_coordinator/superadmin, dispatch, delivery, production, accountant
+        $staffActions = [];
+        $crmOperationalDates = [];
+        $addStaffAction = static function (string $uid, ?string $tsRaw, string $category) use (&$staffActions, &$crmOperationalDates, $staffUsers): void {
+            if (!$tsRaw) {
+                return;
+            }
+            $d = substr($tsRaw, 0, 10);
+            if (preg_match(DATE_RE, $d)) {
+                $crmOperationalDates[$d] = true;
+            }
+            if (!isset($staffUsers[$uid]) || !preg_match(DATE_RE, $d)) {
+                return;
+            }
+            $k = $uid . '|' . $d;
+            if (!isset($staffActions[$k])) {
+                $staffActions[$k] = ['cats' => [], 'count' => 0, 'minTs' => null, 'maxTs' => null];
+            }
+            $staffActions[$k]['count']++;
+            $staffActions[$k]['cats'][$category] = ($staffActions[$k]['cats'][$category] ?? 0) + 1;
+            $ts = strtotime($tsRaw);
+            if ($ts !== false && $ts > 0) {
+                if ($staffActions[$k]['minTs'] === null || $ts < $staffActions[$k]['minTs']) {
+                    $staffActions[$k]['minTs'] = $ts;
+                }
+                if ($staffActions[$k]['maxTs'] === null || $ts > $staffActions[$k]['maxTs']) {
+                    $staffActions[$k]['maxTs'] = $ts;
+                }
+            }
+        };
+
+        foreach ($orders as $o) {
+            $crmOperationalDates[(string)$o['order_date']] = true;
+            $addStaffAction((string)$o['sales_rep_id'], (string)$o['created_at'], 'Desk Orders');
+            if (!empty($o['approved_by']) && !empty($o['approved_at'])) {
+                $addStaffAction((string)$o['approved_by'], (string)$o['approved_at'], 'Order Approvals');
+            }
+        }
+        $beatActStmt = $pdo->prepare('SELECT assigned_by, assigned_at, beat_date FROM daily_beats WHERE beat_date BETWEEN :df AND :dt AND assigned_by IS NOT NULL');
+        $beatActStmt->execute([':df' => $rawFrom, ':dt' => $rawTo]);
+        foreach ($beatActStmt->fetchAll() as $ba) {
+            $addStaffAction((string)$ba['assigned_by'], (string)($ba['assigned_at'] ?: ($ba['beat_date'] . ' 09:00:00')), 'Beats Assigned');
+        }
+        $audStmt = $pdo->prepare('SELECT acted_by, action_type, created_at FROM order_audit_logs WHERE DATE(created_at) BETWEEN :df AND :dt');
+        $audStmt->execute([':df' => $rawFrom, ':dt' => $rawTo]);
+        foreach ($audStmt->fetchAll() as $au) {
+            $act = (string)$au['action_type'];
+            $cat = match (true) {
+                $act === 'DISPATCHED' => 'Dispatched',
+                $act === 'DELIVERED' => 'Delivered',
+                $act === 'RESCHEDULED' || $act === 'CANCELLED' => 'Resched/Cancel',
+                str_contains($act, 'RATE') || $act === 'APPROVED' => 'Rate Approvals',
+                default => 'Order Updates',
+            };
+            $addStaffAction((string)$au['acted_by'], (string)$au['created_at'], $cat);
+        }
+        $appActStmt = $pdo->prepare('SELECT reviewed_by, reviewed_at FROM account_applications WHERE reviewed_by IS NOT NULL AND DATE(reviewed_at) BETWEEN :df AND :dt');
+        $appActStmt->execute([':df' => $rawFrom, ':dt' => $rawTo]);
+        foreach ($appActStmt->fetchAll() as $aa) {
+            $addStaffAction((string)$aa['reviewed_by'], (string)$aa['reviewed_at'], 'B2B Reviews');
+        }
+        $accActStmt = $pdo->prepare('SELECT created_by, created_at FROM accounts WHERE created_by IS NOT NULL AND DATE(created_at) BETWEEN :df AND :dt');
+        $accActStmt->execute([':df' => $rawFrom, ':dt' => $rawTo]);
+        foreach ($accActStmt->fetchAll() as $ac) {
+            $addStaffAction((string)$ac['created_by'], (string)$ac['created_at'], 'Parties Added');
+        }
+        $leadActStmt = $pdo->prepare('SELECT created_by, updated_by, created_at, updated_at FROM leads WHERE DATE(created_at) BETWEEN :df1 AND :dt1 OR DATE(updated_at) BETWEEN :df2 AND :dt2');
+        $leadActStmt->execute([':df1' => $rawFrom, ':dt1' => $rawTo, ':df2' => $rawFrom, ':dt2' => $rawTo]);
+        foreach ($leadActStmt->fetchAll() as $la) {
+            if (!empty($la['created_by'])) {
+                $addStaffAction((string)$la['created_by'], (string)$la['created_at'], 'Leads Added');
+            }
+            if (!empty($la['updated_by']) && !empty($la['updated_at'])) {
+                $addStaffAction((string)$la['updated_by'], (string)$la['updated_at'], 'Lead Follow-ups');
+            }
+        }
+        $payActStmt = $pdo->prepare('SELECT collected_by, verified_by, created_at FROM party_payments WHERE payment_date BETWEEN :df AND :dt');
+        $payActStmt->execute([':df' => $rawFrom, ':dt' => $rawTo]);
+        foreach ($payActStmt->fetchAll() as $pa) {
+            if (!empty($pa['collected_by'])) {
+                $addStaffAction((string)$pa['collected_by'], (string)$pa['created_at'], 'Collections');
+            }
+            if (!empty($pa['verified_by'])) {
+                $addStaffAction((string)$pa['verified_by'], (string)$pa['created_at'], 'Payments Verified');
+            }
+        }
+        $invActStmt = $pdo->prepare('SELECT created_by, created_at FROM invoices WHERE doc_date BETWEEN :df AND :dt AND created_by IS NOT NULL');
+        $invActStmt->execute([':df' => $rawFrom, ':dt' => $rawTo]);
+        foreach ($invActStmt->fetchAll() as $ia) {
+            $addStaffAction((string)$ia['created_by'], (string)$ia['created_at'], 'Bills Issued');
+        }
+        try {
+            $tripActStmt = $pdo->prepare('SELECT dispatched_by, verified_by, created_at, verified_at FROM delivery_trips WHERE trip_date BETWEEN :df AND :dt');
+            $tripActStmt->execute([':df' => $rawFrom, ':dt' => $rawTo]);
+            foreach ($tripActStmt->fetchAll() as $ta) {
+                if (!empty($ta['dispatched_by'])) {
+                    $addStaffAction((string)$ta['dispatched_by'], (string)$ta['created_at'], 'Trips Batched');
+                }
+                if (!empty($ta['verified_by']) && !empty($ta['verified_at'])) {
+                    $addStaffAction((string)$ta['verified_by'], (string)$ta['verified_at'], 'Trip Handovers');
+                }
+            }
+        } catch (Throwable $e) {
+            // ignore if table empty
+        }
+        foreach ($loginByRepDate as $lk => $unused) {
+            [, $ld] = explode('|', $lk, 2);
+            $crmOperationalDates[$ld] = true;
+        }
+        $crmOperationalDates[today_ist()] = true;
+
+        $staffSummaryMap = [];
+        foreach ($staffUsers as $uid => $su) {
+            $rCode = (string)$su['role'];
+            $roleTitle = $rCode === 'superadmin' || $rCode === 'marketing_coordinator'
+                ? 'Marketing Coordinator'
+                : ucwords(str_replace('_', ' ', $rCode));
+            $staffSummaryMap[$uid] = [
+                'userId' => $uid,
+                'staffName' => format_public_actor_name($su),
+                'role' => $rCode === 'superadmin' ? 'marketing_coordinator' : $rCode,
+                'roleLabel' => $roleTitle,
+                'daysPresent' => 0,
+                'daysLoggedInOnly' => 0,
+                'totalActiveMinutes' => 0,
+                'totalActions' => 0,
+            ];
+        }
+
+        $staffAttendance = [];
+        foreach ($staffUsers as $uid => $su) {
+            $rCode = (string)$su['role'];
+            $isCoord = ($rCode === 'superadmin' || $rCode === 'marketing_coordinator');
+            $userDates = [];
+            if ($isCoord) {
+                foreach ($crmOperationalDates as $od => $_) {
+                    if ($od >= $rawFrom && $od <= $rawTo) {
+                        $userDates[$od] = true;
+                    }
+                }
+            }
+            foreach ($loginByRepDate as $lk => $_) {
+                [$lu, $ld] = explode('|', $lk, 2);
+                if ($lu === $uid) {
+                    $userDates[$ld] = true;
+                }
+            }
+            foreach ($staffActions as $ak => $_) {
+                [$au, $ad] = explode('|', $ak, 2);
+                if ($au === $uid) {
+                    $userDates[$ad] = true;
+                }
+            }
+
+            foreach (array_keys($userDates) as $d) {
+                $lk = $uid . '|' . $d;
+                $loginInfo = $loginByRepDate[$lk] ?? null;
+                $actInfo = $staffActions[$lk] ?? ['cats' => [], 'count' => 0, 'minTs' => null, 'maxTs' => null];
+                $firstLoginIso = $loginInfo ? $loginInfo['firstLoginAt'] : ($actInfo['minTs'] ? (new DateTimeImmutable('@' . $actInfo['minTs']))->setTimezone($istTz)->format('c') : null);
+                $lastActiveTs = $loginInfo && $loginInfo['lastLoginAt'] ? strtotime($loginInfo['lastLoginAt']) : 0;
+                if ($actInfo['maxTs'] !== null && $actInfo['maxTs'] > $lastActiveTs) {
+                    $lastActiveTs = $actInfo['maxTs'];
+                }
+                $lastActiveIso = $lastActiveTs > 0 ? (new DateTimeImmutable('@' . $lastActiveTs))->setTimezone($istTz)->format('c') : null;
+                $actMins = ($firstLoginIso !== null && $lastActiveIso !== null)
+                    ? max(0, (int)round((strtotime($lastActiveIso) - strtotime($firstLoginIso)) / 60))
+                    : 0;
+
+                if ($isCoord) {
+                    $stLabel = 'Present (Office / CRM Active)';
+                    $presentFlag = true;
+                } elseif ($actInfo['count'] > 0) {
+                    $stLabel = 'Present';
+                    $presentFlag = true;
+                } else {
+                    $stLabel = 'Logged In Only';
+                    $presentFlag = false;
+                }
+
+                if ($presentFlag) {
+                    $staffSummaryMap[$uid]['daysPresent']++;
+                } elseif ($loginInfo !== null) {
+                    $staffSummaryMap[$uid]['daysLoggedInOnly']++;
+                }
+                $staffSummaryMap[$uid]['totalActiveMinutes'] += $actMins;
+                $staffSummaryMap[$uid]['totalActions'] += $actInfo['count'];
+
+                $summaryParts = [];
+                foreach ($actInfo['cats'] as $cName => $cVal) {
+                    $summaryParts[] = "{$cName}: {$cVal}";
+                }
+                if ($isCoord && count($summaryParts) === 0) {
+                    $summaryParts[] = 'CRM Desk & System Operations';
+                }
+
+                $staffAttendance[] = [
+                    'date' => $d,
+                    'userId' => $uid,
+                    'staffName' => $staffSummaryMap[$uid]['staffName'],
+                    'roleLabel' => $staffSummaryMap[$uid]['roleLabel'],
+                    'isPresent' => $presentFlag,
+                    'statusLabel' => $stLabel,
+                    'firstLoginAt' => $firstLoginIso,
+                    'lastActiveAt' => $lastActiveIso,
+                    'activeMinutes' => $actMins,
+                    'actionsCount' => $actInfo['count'],
+                    'actionSummary' => count($summaryParts) > 0 ? implode(' · ', $summaryParts) : 'No CRM actions logged',
+                ];
+            }
+        }
+        usort($staffAttendance, static fn($a, $b) => strcmp($b['date'], $a['date']) ?: strcmp($a['staffName'], $b['staffName']));
+        $staffSummary = array_values($staffSummaryMap);
+        usort($staffSummary, static fn($a, $b) => $b['daysPresent'] <=> $a['daysPresent'] ?: $b['totalActions'] <=> $a['totalActions']);
+
         $newShopsTotal = 0;
         foreach ($newAccByRepDate as $list) {
             $newShopsTotal += count($list);
@@ -1688,7 +2028,10 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
                 'totalKm' => round(array_sum(array_column($repSummary, 'totalKm')), 1),
             ],
             'repSummary' => $repSummary,
+            'officeDeskSummary' => $officeDeskSummary,
             'dailyRows' => $dailyRows,
+            'staffSummary' => $staffSummary,
+            'staffAttendance' => $staffAttendance,
             'zoneSummary' => $zoneSummary,
             'orderRows' => $orderRows,
         ]);

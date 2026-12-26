@@ -470,40 +470,6 @@ export const OrderRateApprovalModal: React.FC<OrderRateApprovalModalProps> = ({
           </div>
         </div>
 
-        {order.invoiceNumber && canOverrideDelivered && (
-          <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3.5 space-y-2 text-xs text-blue-950">
-            <p className="font-semibold">
-              Linked Tax Invoice Already Generated: <span className="font-mono-num">{order.invoiceNumber}</span>
-            </p>
-            <div className="space-y-1.5 text-[11px]">
-              <label className="flex items-start gap-2 cursor-pointer">
-                <input
-                  type="radio"
-                  name="syncInvoiceAction"
-                  checked={syncInvoiceAction === 'sync'}
-                  onChange={() => setSyncInvoiceAction('sync')}
-                  className="mt-0.5 accent-blue-700"
-                />
-                <span>
-                  <strong>Update &amp; sync {order.invoiceNumber} automatically</strong> — keeps the same invoice number, updates items/totals/GST &amp; Party Udhar immediately.
-                </span>
-              </label>
-              <label className="flex items-start gap-2 cursor-pointer">
-                <input
-                  type="radio"
-                  name="syncInvoiceAction"
-                  checked={syncInvoiceAction === 'cancel_old'}
-                  onChange={() => setSyncInvoiceAction('cancel_old')}
-                  className="mt-0.5 accent-red-700"
-                />
-                <span>
-                  <strong>Cancel {order.invoiceNumber}</strong> — voids the old invoice so a brand-new bill number can be issued in Billing &amp; Accounts.
-                </span>
-              </label>
-            </div>
-          </div>
-        )}
-
         {isDeliveredOverride && (
           <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 space-y-2.5 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
