@@ -322,11 +322,18 @@ export default function App() {
   }, [currentUser, activeTab, effectiveRole, dateIST, getToken]);
 
   const searchAccounts = useCallback(
-    async (q: string, tier = 'all', limit = 50): Promise<Account[]> => {
+    async (
+      q: string,
+      tier = 'all',
+      limit = 50,
+      includeInactive = false
+    ): Promise<Account[]> => {
       const token = getToken();
       if (!token) return [];
       const res = await apiRequest<{ accounts: Account[]; total: number }>(
-        `/api/accounts?q=${encodeURIComponent(q)}&tier=${encodeURIComponent(tier)}&limit=${limit}`,
+        `/api/accounts?q=${encodeURIComponent(q)}&tier=${encodeURIComponent(tier)}&limit=${limit}${
+          includeInactive ? '&includeInactive=1' : ''
+        }`,
         token
       );
       return res.accounts || [];
@@ -777,6 +784,9 @@ export default function App() {
                   onEditOrder={(orderId, payload) =>
                     authedCall(`/api/orders/${orderId}`, 'PATCH', payload)
                   }
+                  onReviewB2BApplication={(appId, payload) =>
+                    authedCall(`/api/account-applications/${appId}`, 'PATCH', payload)
+                  }
                   onFetchRangeReport={
                     actualRole === 'superadmin' && effectiveRole === 'superadmin'
                       ? async (dateFrom, dateTo) => {
@@ -916,10 +926,21 @@ export default function App() {
                         }
                       : undefined
                   }
+                  onCreateAccount={(payload) => authedCall('/api/accounts', 'POST', payload)}
                   onUpdateAccount={(accountId, payload) =>
                     authedCall(`/api/accounts/${accountId}`, 'PATCH', payload)
                   }
-                  onSearchAccounts={(q, tier) => searchAccounts(q, tier, 100)}
+                  onDeleteAccount={(accountId) =>
+                    authedCall(`/api/accounts/${accountId}`, 'DELETE')
+                  }
+                  onSearchAccounts={(q, tier) =>
+                    searchAccounts(
+                      q,
+                      tier,
+                      100,
+                      actualRole === 'superadmin' && effectiveRole === 'superadmin'
+                    )
+                  }
                   onCreateUser={(payload) => authedCall('/api/users', 'POST', payload)}
                   onUpdateUserRole={(userId, payload) =>
                     authedCall(`/api/users/${userId}`, 'PATCH', payload)

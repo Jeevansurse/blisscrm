@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import {
   Account,
+  B2BAccountApplication,
   BootstrapPayload,
   CartItem,
   CustomerTier,
@@ -48,7 +49,9 @@ interface FieldSalesViewProps {
   activeRole: UserRole;
   actualRole: UserRole;
   onSubmitOrder: (payload: any) => Promise<void>;
-  onCreateAccount: (payload: any) => Promise<Account>;
+  onCreateAccount: (
+    payload: any
+  ) => Promise<Account | { pendingApproval: true; application: B2BAccountApplication }>;
   onBeatCheckin: (payload: any) => Promise<void>;
   onLogShopSample: (payload: any) => Promise<void>;
   onSearchAccounts?: (q: string) => Promise<Account[]>;
@@ -226,7 +229,9 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
     accountType: 'retailer' as CustomerTier,
     zone: '',
     address: '',
+    gstin: '',
     potentialTier: 'High',
+    remarks: '',
   });
   const [addingShop, setAddingShop] = useState(false);
   const [skipRemoteShopGps, setSkipRemoteShopGps] = useState(true);
@@ -324,9 +329,11 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
 
   const allKnownAccounts = useMemo(() => {
     const map = new Map<string, Account>();
-    data.accounts.forEach((a) => map.set(a.id, a));
+    data.accounts.forEach((a) => {
+      if (a.isActive !== false) map.set(a.id, a);
+    });
     remoteAccounts.forEach((a) => {
-      if (!map.has(a.id)) map.set(a.id, a);
+      if (a.isActive !== false && !map.has(a.id)) map.set(a.id, a);
     });
     return Array.from(map.values());
   }, [data.accounts, remoteAccounts]);
@@ -742,12 +749,12 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
         shopLat = fresh.lat;
         shopLng = fresh.lng;
       }
-      const created = await onCreateAccount({
+      const res = await onCreateAccount({
         ...newShop,
+        gstin: newShop.gstin.trim().toUpperCase(),
         latitude: shopLat,
         longitude: shopLng,
       });
-      setSelectedAccountId(created.id);
       setShowAddShop(false);
       setNewShop({
         businessName: '',
@@ -756,12 +763,23 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
         accountType: 'retailer',
         zone: zoneFilter === 'All' ? '' : zoneFilter,
         address: '',
+        gstin: '',
         potentialTier: 'High',
+        remarks: '',
       });
-      setFeedback({
-        type: 'success',
-        message: `New outlet "${created.businessName}" added and selected for order booking.`,
-      });
+      if ('pendingApproval' in res && res.pendingApproval) {
+        setFeedback({
+          type: 'success',
+          message: `B2B application for "${res.application.businessName}" (${res.application.requestedTier.toUpperCase()}) sent to Sales Manager & Super Admin for approval.`,
+        });
+      } else {
+        const created = res as Account;
+        setSelectedAccountId(created.id);
+        setFeedback({
+          type: 'success',
+          message: `New outlet "${created.businessName}" added and selected for order booking.`,
+        });
+      }
     } catch (err: any) {
       setFeedback({ type: 'error', message: err?.message || 'Could not add shop.' });
     } finally {
@@ -1235,7 +1253,7 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
               >
                 {allKnownAccounts.map((a) => (
                   <option key={a.id} value={a.id}>
-                    {a.businessName} · {a.zone} ({a.accountType})
+                    {a.businessName} · {a.zone} ({a.accountType} · {a.accountType === 'retailer' ? 'B2C' : 'B2B'})
                   </option>
                 ))}
               </select>
@@ -1246,14 +1264,30 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2 py-2.5 px-3.5 rounded-xl bg-amber-50/60 border border-amber-200/70 text-xs text-zinc-700">
               <div className="flex flex-wrap items-center gap-2">
                 <span>
-                  Tier Locked: <strong className="text-amber-950 capitalize">{activeTier}</strong>
+                  Tier Locked: <strong className="text-amber-950 capitalize">{activeTier}</strong>{' '}
+                  <span className="px-1.5 py-0.5 rounded bg-zinc-900 text-white text-[10px] font-bold">
+                    {activeTier === 'retailer' ? 'B2C' : 'B2B'}
+                  </span>
                 </span>
                 <span aria-hidden="true" className="text-zinc-400">·</span>
                 <span>Potential: {activeAccount.potentialTier || 'Standard'}</span>
                 <span aria-hidden="true" className="text-zinc-400">·</span>
                 <span>Zone: {activeAccount.zone}</span>
+                {activeAccount.gstin && (
+                  <>
+                    <span aria-hidden="true" className="text-zinc-400">·</span>
+                    <span className="font-mono-num">GSTIN: <strong>{activeAccount.gstin}</strong></span>
+                  </>
+                )}
               </div>
-              <span className="font-mono-num text-zinc-600">{activeAccount.phone}</span>
+              <div className="flex items-center gap-2">
+                <span className="font-mono-num text-zinc-600">{activeAccount.phone}</span>
+                {isRepLocked && (
+                  <span className="text-[10px] text-zinc-500">
+                    (Need shop edits? Note in Remarks)
+                  </span>
+                )}
+              </div>
             </div>
           )}
 
@@ -2444,9 +2478,13 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
                   }
                   className="w-full min-h-[44px] border border-zinc-200 rounded-xl px-3 text-sm bg-white"
                 >
-                  <option value="retailer">Retailer Tier</option>
-                  <option value="wholesaler">Wholesaler Tier</option>
-                  <option value="distributor">Distributor Tier</option>
+                  <option value="retailer">Retailer (B2C)</option>
+                  <option value="wholesaler">
+                    {isRepLocked ? 'Wholesaler (B2B · Apply for Approval)' : 'Wholesaler (B2B)'}
+                  </option>
+                  <option value="distributor">
+                    {isRepLocked ? 'Distributor (B2B · Apply for Approval)' : 'Distributor (B2B)'}
+                  </option>
                 </select>
                 <select
                   value={newShop.potentialTier}
@@ -2459,6 +2497,12 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
                   <option value="Standard">Standard Potential</option>
                 </select>
               </div>
+              {isRepLocked &&
+                (newShop.accountType === 'wholesaler' || newShop.accountType === 'distributor') && (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-950">
+                    <strong>B2B Approval Required:</strong> Sales Reps cannot add Wholesalers or Distributors directly. Submitting sends this request to the <strong>Sales Manager &amp; Super Admin</strong> for approval.
+                  </div>
+                )}
               <input
                 required
                 value={newShop.zone}
@@ -2472,6 +2516,22 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
                 placeholder="Landmark / Full Address"
                 className="w-full min-h-[44px] border border-zinc-200 rounded-xl px-3.5 text-sm"
               />
+              <input
+                value={newShop.gstin}
+                onChange={(e) => setNewShop({ ...newShop, gstin: e.target.value.toUpperCase() })}
+                maxLength={15}
+                placeholder="Customer GST Number / GSTIN (if any, optional)"
+                className="w-full min-h-[44px] border border-zinc-200 rounded-xl px-3.5 text-sm font-mono-num uppercase"
+              />
+              {isRepLocked &&
+                (newShop.accountType === 'wholesaler' || newShop.accountType === 'distributor') && (
+                  <input
+                    value={newShop.remarks}
+                    onChange={(e) => setNewShop({ ...newShop, remarks: e.target.value })}
+                    placeholder="Application note for Sales Manager (e.g. Monthly volume, party interest)"
+                    className="w-full min-h-[44px] border border-zinc-200 rounded-xl px-3.5 text-sm"
+                  />
+                )}
               {canRemotePunch && (
                 <label className="flex items-start gap-2 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-700 cursor-pointer">
                   <input
@@ -2500,7 +2560,12 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
                 disabled={addingShop}
                 className="flex-1 min-h-[44px] rounded-xl bg-amber-800 hover:bg-amber-900 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
               >
-                {addingShop ? 'Locking GPS & Saving...' : 'Save Outlet'}
+                {addingShop
+                  ? 'Locking GPS & Saving...'
+                  : isRepLocked &&
+                    (newShop.accountType === 'wholesaler' || newShop.accountType === 'distributor')
+                  ? 'Submit B2B Application'
+                  : 'Save Outlet'}
               </button>
             </div>
           </form>

@@ -10,6 +10,7 @@ import {
   canRoleSwitchPreview,
   classifyGpsQuality,
   evaluateWholesalerMoq,
+  getAccountSegment,
   haversineMeters,
   isGeoMismatch,
   isSinglePieceSampleProduct,
@@ -290,7 +291,7 @@ describe('Bliss CRM Core Business Logic', () => {
     expect(amountInWordsINR(125430)).toBe('Rupees One Lakh Twenty Five Thousand Four Hundred Thirty Only');
   });
 
-  it('generates standalone A4 FMCG print HTML with A I Enterprises details and Ex-GST badge', () => {
+  it('generates standalone A4 FMCG print HTML with A I Enterprises details and TAX INVOICE badge', () => {
     const html = buildInvoicePrintHtml({
       id: 'inv1',
       docNumber: 'INV-0004',
@@ -340,7 +341,8 @@ describe('Bliss CRM Core Business Logic', () => {
         },
       ],
     });
-    expect(html).toContain('BILL OF SUPPLY (NON-GST)');
+    expect(html).toContain('TAX INVOICE');
+    expect(html).toContain('(B2C)');
     expect(html).toContain('CUSTOMER COPY');
     expect(html).toContain('OFFICE COPY');
     expect(html).toContain('CUT HERE');
@@ -350,6 +352,65 @@ describe('Bliss CRM Core Business Logic', () => {
     expect(html).toContain('7 Outers');
     expect(html).toContain('Rupees One Thousand Two Hundred Sixty Only');
     expect(html).toContain('For A I Enterprises');
+
+    const b2bHtml = buildInvoicePrintHtml({
+      id: 'inv2',
+      docNumber: 'INV-0005',
+      orderRef: 'REF-2612-1234',
+      bookedByName: 'Mr. Nagori Saiffuddin',
+      docType: 'TAX_INVOICE',
+      taxMode: 'CGST_SGST_INCLUSIVE',
+      accountId: 'acc2',
+      orderId: 'ord2',
+      partyName: 'Shree Ganesh Agencies',
+      partyZone: 'Sillod',
+      partyTier: 'wholesaler',
+      partyPhone: '9876543210',
+      partyAddress: 'Main Road, Sillod',
+      partyGstin: '27AABCU9603R1ZM',
+      docDate: '2026-12-26',
+      dueDate: '2027-01-10',
+      subtotal: 180,
+      discountAmount: 0,
+      taxableAmount: 171.43,
+      cgstAmount: 4.29,
+      sgstAmount: 4.28,
+      igstAmount: 0,
+      freightCharge: 0,
+      roundOff: 0,
+      grandTotal: 180,
+      status: 'Issued',
+      notes: '',
+      createdByName: 'Super Admin',
+      createdAt: '2026-12-26T18:00:00+05:30',
+      items: [
+        {
+          id: 2,
+          invoiceId: 'inv2',
+          productId: 13,
+          itemName: 'Mixed 20gm Latkan',
+          hsnCode: '33074100',
+          fragrance: 'Mixed Assorted',
+          qty: 1,
+          unitLabel: 'Outer',
+          rate: 180,
+          schemeApplied: null,
+          gstPct: 5,
+          taxableValue: 171.43,
+          taxAmount: 8.57,
+          lineTotal: 180,
+        },
+      ],
+    });
+    expect(b2bHtml).toContain('TAX INVOICE');
+    expect(b2bHtml).toContain('(B2B)');
+    expect(b2bHtml).toContain('27AABCU9603R1ZM');
+    expect(b2bHtml).toContain('CGST (2.5%):');
+    expect(b2bHtml).toContain('SGST (2.5%):');
+    expect(b2bHtml).toContain('₹171.43');
+    expect(b2bHtml).toContain('₹4.29');
+    expect(b2bHtml).toContain('₹4.28');
+    expect(b2bHtml).toContain('5% GST Included (CGST 2.5% + SGST 2.5%)');
   });
 
   it('builds traditional rep-by-rep daily report with collection %, order %, new/old counters & positive working hours', () => {
@@ -902,5 +963,34 @@ describe('Bliss CRM Core Business Logic', () => {
     ]);
     expect(km).toBeGreaterThan(2);
     expect(km).toBeLessThan(3);
+  });
+
+  it('computes reverse 5% CGST+SGST inclusive totals and B2C/B2B segments consistently', () => {
+    const t100 = calculateInvoiceTotals(
+      [{ itemName: 'Test Item', fragrance: 'Standard', qty: 1, rate: 100, gstPct: 5 }],
+      0,
+      0,
+      'CGST_SGST_INCLUSIVE'
+    );
+    expect(t100.taxableAmount).toBe(95.24);
+    expect(t100.cgstAmount).toBe(2.38);
+    expect(t100.sgstAmount).toBe(2.38);
+    expect(t100.igstAmount).toBe(0);
+    expect(t100.grandTotal).toBe(100);
+
+    const t180 = calculateInvoiceTotals(
+      [{ itemName: 'Mixed 20gm Latkan', fragrance: 'Mixed Assorted', qty: 1, rate: 180, gstPct: 5 }],
+      0,
+      0,
+      'CGST_SGST_INCLUSIVE'
+    );
+    expect(t180.taxableAmount).toBe(171.43);
+    expect(t180.cgstAmount).toBe(4.29);
+    expect(t180.sgstAmount).toBe(4.28);
+    expect(t180.grandTotal).toBe(180);
+
+    expect(getAccountSegment('retailer')).toBe('B2C');
+    expect(getAccountSegment('wholesaler')).toBe('B2B');
+    expect(getAccountSegment('distributor')).toBe('B2B');
   });
 });

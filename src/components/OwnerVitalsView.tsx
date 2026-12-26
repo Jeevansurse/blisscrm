@@ -40,6 +40,10 @@ interface OwnerVitalsViewProps {
   onSaveBeat: (payload: any) => Promise<void>;
   onApproveOrder?: (orderId: string) => Promise<void>;
   onEditOrder?: (orderId: string, payload: any) => Promise<void>;
+  onReviewB2BApplication?: (
+    appId: string,
+    payload: { action: 'Approve' | 'Reject'; reviewNotes?: string }
+  ) => Promise<void>;
   onFetchRangeReport?: (dateFrom: string, dateTo: string) => Promise<RangeReportPayload>;
   onRefresh?: () => void;
   refreshing?: boolean;
@@ -52,6 +56,7 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
   onSaveBeat,
   onApproveOrder,
   onEditOrder,
+  onReviewB2BApplication,
   onFetchRangeReport,
   onRefresh,
   refreshing,
@@ -80,6 +85,10 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
   const [attendanceRepFilter, setAttendanceRepFilter] = useState<string>('ALL');
   const [attendancePage, setAttendancePage] = useState(1);
   const [beatError, setBeatError] = useState<string | null>(null);
+  const [reviewingAppId, setReviewingAppId] = useState<string | null>(null);
+  const [b2bReviewNotes, setB2bReviewNotes] = useState<Record<string, string>>({});
+  const [b2bNotice, setB2bNotice] = useState<string | null>(null);
+  const [b2bError, setB2bError] = useState<string | null>(null);
 
   const canAccessRangeReports = actualRole === 'superadmin' && activeRole === 'superadmin';
 
@@ -1730,6 +1739,152 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
           </div>
         )}
       </section>
+
+      {/* B2B Wholesaler / Distributor Onboarding Requests (Approved by Sales Manager & Super Admin) */}
+      {(data.b2bApplications || []).length > 0 && (
+        <section className="bg-white border border-indigo-200 rounded-2xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="font-display text-base font-semibold text-zinc-900">
+                B2B Wholesaler &amp; Distributor Applications (
+                {(data.b2bApplications || []).filter((a) => a.status === 'Pending').length} Pending)
+              </h3>
+              <p className="text-xs text-zinc-500">
+                Field Reps apply here for Wholesalers &amp; Distributors (B2B). Sales Manager or Super Admin must approve before the party enters the active CRM.
+              </p>
+            </div>
+          </div>
+
+          {b2bError && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800">
+              {b2bError}
+            </div>
+          )}
+          {b2bNotice && (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-900">
+              {b2bNotice}
+            </div>
+          )}
+
+          <div className="space-y-2.5">
+            {(data.b2bApplications || []).map((app) => {
+              const canReviewThis =
+                Boolean(onReviewB2BApplication) &&
+                (activeRole === 'sales_manager' ||
+                  activeRole === 'superadmin' ||
+                  activeRole === 'marketing_coordinator');
+              return (
+                <div
+                  key={app.id}
+                  className={`rounded-xl border p-3.5 text-xs flex flex-col lg:flex-row lg:items-center justify-between gap-3 ${
+                    app.status === 'Pending'
+                      ? 'border-indigo-200 bg-indigo-50/40'
+                      : app.status === 'Approved'
+                      ? 'border-emerald-200 bg-emerald-50/30'
+                      : 'border-zinc-200 bg-zinc-50'
+                  }`}
+                >
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-sm text-zinc-900">{app.businessName}</span>
+                      <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-900 font-bold uppercase text-[10px]">
+                        {app.requestedTier} · B2B
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                          app.status === 'Pending'
+                            ? 'bg-amber-100 text-amber-900'
+                            : app.status === 'Approved'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-red-100 text-red-700'
+                        }`}
+                      >
+                        {app.status}
+                      </span>
+                    </div>
+                    <p className="text-zinc-600">
+                      Applied by <strong>{app.requestedByName}</strong> · Zone: {app.zone} · Ph:{' '}
+                      <span className="font-mono-num">{app.phone}</span>
+                      {app.gstin ? ` · GSTIN: ${app.gstin}` : ''}
+                    </p>
+                    {app.address && <p className="text-zinc-500">{app.address}</p>}
+                    {app.remarks && (
+                      <p className="text-amber-900 bg-amber-50/80 border border-amber-200 rounded px-2 py-1 inline-block">
+                        Note: {app.remarks}
+                      </p>
+                    )}
+                    {app.reviewedByName && (
+                      <p className="text-[11px] text-zinc-500">
+                        {app.status} by {app.reviewedByName}
+                        {app.reviewNotes ? ` — "${app.reviewNotes}"` : ''}
+                      </p>
+                    )}
+                  </div>
+
+                  {app.status === 'Pending' && canReviewThis && onReviewB2BApplication && (
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <input
+                        value={b2bReviewNotes[app.id] || ''}
+                        onChange={(e) =>
+                          setB2bReviewNotes((prev) => ({ ...prev, [app.id]: e.target.value }))
+                        }
+                        placeholder="Optional review note..."
+                        className="min-h-[34px] px-2.5 rounded-lg border border-zinc-200 bg-white text-xs w-44"
+                      />
+                      <button
+                        type="button"
+                        disabled={reviewingAppId === app.id}
+                        onClick={async () => {
+                          setReviewingAppId(app.id);
+                          setB2bError(null);
+                          setB2bNotice(null);
+                          try {
+                            await onReviewB2BApplication(app.id, {
+                              action: 'Approve',
+                              reviewNotes: (b2bReviewNotes[app.id] || '').trim() || undefined,
+                            });
+                            setB2bNotice(`Approved & added B2B ${app.requestedTier} "${app.businessName}" to CRM.`);
+                          } catch (err: any) {
+                            setB2bError(err?.message || 'Could not approve application.');
+                          } finally {
+                            setReviewingAppId(null);
+                          }
+                        }}
+                        className="px-3 min-h-[34px] rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white font-semibold cursor-pointer"
+                      >
+                        Approve &amp; Add
+                      </button>
+                      <button
+                        type="button"
+                        disabled={reviewingAppId === app.id}
+                        onClick={async () => {
+                          setReviewingAppId(app.id);
+                          setB2bError(null);
+                          setB2bNotice(null);
+                          try {
+                            await onReviewB2BApplication(app.id, {
+                              action: 'Reject',
+                              reviewNotes: (b2bReviewNotes[app.id] || '').trim() || undefined,
+                            });
+                            setB2bNotice(`Rejected B2B application for "${app.businessName}".`);
+                          } catch (err: any) {
+                            setB2bError(err?.message || 'Could not reject application.');
+                          } finally {
+                            setReviewingAppId(null);
+                          }
+                        }}
+                        className="px-3 min-h-[34px] rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 disabled:opacity-50 text-red-700 font-semibold cursor-pointer"
+                      >
+                        Reject
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Live Field Activity Feed */}
       <section className="bg-white border border-zinc-200 rounded-2xl p-5 space-y-4">

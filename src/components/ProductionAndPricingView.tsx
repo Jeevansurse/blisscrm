@@ -41,7 +41,9 @@ interface ProductionAndPricingViewProps {
   ) => Promise<void>;
   onRecalculateMargins?: () => Promise<void>;
   onToggleSankrantiOffer?: (enabled: boolean) => Promise<void>;
+  onCreateAccount?: (payload: any) => Promise<any>;
   onUpdateAccount: (accountId: string, payload: any) => Promise<void>;
+  onDeleteAccount?: (accountId: string) => Promise<{ deleted?: boolean; archived?: boolean; message?: string }>;
   onSearchAccounts?: (q: string, tier: string) => Promise<Account[]>;
   onCreateUser: (payload: {
     fullName: string;
@@ -92,7 +94,9 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
   onUpdatePrice,
   onRecalculateMargins,
   onToggleSankrantiOffer,
+  onCreateAccount,
   onUpdateAccount,
+  onDeleteAccount,
   onSearchAccounts,
   onCreateUser,
   onUpdateUserRole,
@@ -200,6 +204,7 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
   // Shops Data Management
   const [shopSearch, setShopSearch] = useState('');
   const [shopTierFilter, setShopTierFilter] = useState<'all' | CustomerTier>('all');
+  const [showArchivedShops, setShowArchivedShops] = useState(false);
   const [editingShop, setEditingShop] = useState<{
     id: string;
     businessName: string;
@@ -208,9 +213,25 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
     accountType: CustomerTier;
     zone: string;
     address: string;
+    gstin: string;
     potentialTier: string;
+    isActive: boolean;
   } | null>(null);
   const [savingShop, setSavingShop] = useState(false);
+  const [showAddAdminShop, setShowAddAdminShop] = useState(false);
+  const [newAdminShop, setNewAdminShop] = useState({
+    businessName: '',
+    contactPerson: '',
+    phone: '',
+    accountType: 'retailer' as CustomerTier,
+    zone: '',
+    address: '',
+    gstin: '',
+    potentialTier: 'High',
+  });
+  const [creatingAdminShop, setCreatingAdminShop] = useState(false);
+  const [confirmDeleteShopId, setConfirmDeleteShopId] = useState<string | null>(null);
+  const [deletingShopId, setDeletingShopId] = useState<string | null>(null);
   const [exportingShops, setExportingShops] = useState(false);
   const [remoteShops, setRemoteShops] = useState<Account[] | null>(null);
 
@@ -300,19 +321,21 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
     const source = remoteShops !== null ? remoteShops : data.accounts;
     const q = shopSearch.trim().toLowerCase();
     return source.filter((a) => {
+      if (!showArchivedShops && a.isActive === false) return false;
       if (shopTierFilter !== 'all' && a.accountType !== shopTierFilter) return false;
       if (q) {
         return (
           a.businessName.toLowerCase().includes(q) ||
           a.zone.toLowerCase().includes(q) ||
           a.phone.toLowerCase().includes(q) ||
+          (a.gstin || '').toLowerCase().includes(q) ||
           (a.contactPerson || '').toLowerCase().includes(q) ||
           (a.address || '').toLowerCase().includes(q)
         );
       }
       return true;
     });
-  }, [remoteShops, data.accounts, shopSearch, shopTierFilter]);
+  }, [remoteShops, data.accounts, shopSearch, shopTierFilter, showArchivedShops]);
 
   const handleLogBatch = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -418,6 +441,41 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
     }
   };
 
+  const handleCreateAdminShop = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onCreateAccount || creatingAdminShop) return;
+    setCreatingAdminShop(true);
+    setErrorMsg(null);
+    setNotice(null);
+    try {
+      await onCreateAccount({
+        ...newAdminShop,
+        businessName: newAdminShop.businessName.trim(),
+        contactPerson: newAdminShop.contactPerson.trim(),
+        phone: newAdminShop.phone.trim(),
+        zone: newAdminShop.zone.trim(),
+        address: newAdminShop.address.trim(),
+        gstin: newAdminShop.gstin.trim().toUpperCase(),
+      });
+      setNotice(`Added "${newAdminShop.businessName.trim()}" (${newAdminShop.accountType.toUpperCase()}).`);
+      setNewAdminShop({
+        businessName: '',
+        contactPerson: '',
+        phone: '',
+        accountType: 'retailer',
+        zone: '',
+        address: '',
+        gstin: '',
+        potentialTier: 'High',
+      });
+      setShowAddAdminShop(false);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Could not add shop.');
+    } finally {
+      setCreatingAdminShop(false);
+    }
+  };
+
   const handleSaveEditedShop = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingShop || savingShop) return;
@@ -432,7 +490,9 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
         accountType: editingShop.accountType,
         zone: editingShop.zone.trim(),
         address: editingShop.address.trim(),
+        gstin: editingShop.gstin.trim().toUpperCase(),
         potentialTier: editingShop.potentialTier,
+        isActive: editingShop.isActive,
       });
       setNotice(`Updated shop "${editingShop.businessName.trim()}".`);
       setEditingShop(null);
@@ -440,6 +500,27 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
       setErrorMsg(err?.message || 'Could not update shop details.');
     } finally {
       setSavingShop(false);
+    }
+  };
+
+  const handleDeleteShop = async (acc: Account) => {
+    if (!onDeleteAccount || deletingShopId) return;
+    setDeletingShopId(acc.id);
+    setNotice(null);
+    setErrorMsg(null);
+    try {
+      const res = await onDeleteAccount(acc.id);
+      setConfirmDeleteShopId(null);
+      setNotice(
+        res?.message ||
+          (res?.archived
+            ? `Archived "${acc.businessName}" (historical orders preserved).`
+            : `Deleted "${acc.businessName}".`)
+      );
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Could not delete shop.');
+    } finally {
+      setDeletingShopId(null);
     }
   };
 
@@ -455,28 +536,30 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
       };
       const headers: Row = [
         { value: 'Shop / Business Name', type: String, ...headerStyle },
+        { value: 'Segment (B2C/B2B)', type: String, ...headerStyle },
         { value: 'Tier', type: String, ...headerStyle },
+        { value: 'GSTIN', type: String, ...headerStyle },
         { value: 'Contact Person', type: String, ...headerStyle },
         { value: 'Phone', type: String, ...headerStyle },
         { value: 'Zone', type: String, ...headerStyle },
         { value: 'Full Address', type: String, ...headerStyle },
         { value: 'Potential', type: String, ...headerStyle },
         { value: 'Repeat Customer', type: String, ...headerStyle },
-        { value: 'Latitude', type: String, ...headerStyle },
-        { value: 'Longitude', type: String, ...headerStyle },
+        { value: 'Status', type: String, ...headerStyle },
         { value: 'Created (IST)', type: String, ...headerStyle },
       ];
       const rows: Row[] = filteredShops.map((a) => [
         { value: a.businessName, type: String },
+        { value: a.accountType === 'retailer' ? 'B2C' : 'B2B', type: String },
         { value: a.accountType.toUpperCase(), type: String },
+        { value: a.gstin || '', type: String },
         { value: a.contactPerson || '', type: String },
         { value: a.phone, type: String },
         { value: a.zone, type: String },
         { value: a.address || '', type: String, wrap: true },
         { value: a.potentialTier || 'Standard', type: String },
         { value: a.isRepeatCustomer ? 'Yes' : 'No', type: String },
-        { value: a.latitude !== null ? String(a.latitude) : '', type: String },
-        { value: a.longitude !== null ? String(a.longitude) : '', type: String },
+        { value: a.isActive === false ? 'Archived' : 'Active', type: String },
         { value: a.createdAt ? a.createdAt.slice(0, 10) : '', type: String },
       ]);
       const sheets: Sheet<File>[] = [
@@ -486,15 +569,16 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
           stickyRowsCount: 1,
           columns: [
             { width: 30 },
+            { width: 12 },
             { width: 14 },
+            { width: 18 },
             { width: 20 },
             { width: 15 },
             { width: 18 },
             { width: 38 },
             { width: 14 },
             { width: 14 },
-            { width: 13 },
-            { width: 13 },
+            { width: 12 },
             { width: 14 },
           ],
         },
@@ -525,6 +609,7 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
   };
 
   const openShopEditor = (acc: Account) => {
+    setConfirmDeleteShopId(null);
     setEditingShop({
       id: acc.id,
       businessName: acc.businessName,
@@ -533,7 +618,9 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
       accountType: acc.accountType,
       zone: acc.zone,
       address: acc.address || '',
+      gstin: acc.gstin || '',
       potentialTier: acc.potentialTier || 'High',
+      isActive: acc.isActive !== false,
     });
   };
 
@@ -2047,19 +2134,119 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
                 Shops &amp; Outlets Data Management ({filteredShops.length})
               </h3>
               <p className="text-xs text-zinc-500">
-                Edit outlet names, contacts, phone numbers, tiers, zones, addresses, or export the full shop directory to Excel
+                Add, edit, or delete/archive shops (B2C Retailers &amp; B2B Wholesalers/Distributors), manage GSTIN numbers, or export to Excel
               </p>
             </div>
-            <button
-              type="button"
-              disabled={filteredShops.length === 0 || exportingShops}
-              onClick={handleExportShopsExcel}
-              className="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-            >
-              <FileSpreadsheet className="w-4 h-4" />
-              {exportingShops ? 'Exporting...' : 'Export Shops (.xlsx)'}
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {isSuperAdmin && (
+                <label className="inline-flex items-center gap-1.5 text-xs text-zinc-600 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={showArchivedShops}
+                    onChange={(e) => setShowArchivedShops(e.target.checked)}
+                    className="h-3.5 w-3.5 accent-amber-800"
+                  />
+                  Show Archived
+                </label>
+              )}
+              {onCreateAccount && (
+                <button
+                  type="button"
+                  onClick={() => setShowAddAdminShop((v) => !v)}
+                  className="min-h-[40px] px-3.5 py-2 rounded-xl bg-amber-800 hover:bg-amber-900 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <Plus className="w-4 h-4" />
+                  {showAddAdminShop ? 'Close Add Form' : 'Add New Shop'}
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={filteredShops.length === 0 || exportingShops}
+                onClick={handleExportShopsExcel}
+                className="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <FileSpreadsheet className="w-4 h-4" />
+                {exportingShops ? 'Exporting...' : 'Export Shops (.xlsx)'}
+              </button>
+            </div>
           </div>
+
+          {showAddAdminShop && onCreateAccount && (
+            <form
+              onSubmit={handleCreateAdminShop}
+              className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 p-4 rounded-xl bg-zinc-50 border border-zinc-200/80"
+            >
+              <input
+                required
+                value={newAdminShop.businessName}
+                onChange={(e) =>
+                  setNewAdminShop({ ...newAdminShop, businessName: e.target.value })
+                }
+                placeholder="Shop / Business Name *"
+                className="min-h-[40px] border border-zinc-200 rounded-lg px-3 text-xs bg-white"
+              />
+              <input
+                required
+                value={newAdminShop.phone}
+                onChange={(e) => setNewAdminShop({ ...newAdminShop, phone: e.target.value })}
+                placeholder="Phone *"
+                className="min-h-[40px] border border-zinc-200 rounded-lg px-3 text-xs bg-white font-mono-num"
+              />
+              <select
+                value={newAdminShop.accountType}
+                onChange={(e) =>
+                  setNewAdminShop({
+                    ...newAdminShop,
+                    accountType: e.target.value as CustomerTier,
+                  })
+                }
+                className="min-h-[40px] border border-zinc-200 rounded-lg px-3 text-xs bg-white"
+              >
+                <option value="retailer">Retailer (B2C)</option>
+                <option value="wholesaler">Wholesaler (B2B)</option>
+                <option value="distributor">Distributor (B2B)</option>
+              </select>
+              <input
+                required
+                value={newAdminShop.zone}
+                onChange={(e) => setNewAdminShop({ ...newAdminShop, zone: e.target.value })}
+                placeholder="Market Zone *"
+                className="min-h-[40px] border border-zinc-200 rounded-lg px-3 text-xs bg-white"
+              />
+              <input
+                value={newAdminShop.contactPerson}
+                onChange={(e) =>
+                  setNewAdminShop({ ...newAdminShop, contactPerson: e.target.value })
+                }
+                placeholder="Contact Person"
+                className="min-h-[40px] border border-zinc-200 rounded-lg px-3 text-xs bg-white"
+              />
+              <input
+                value={newAdminShop.gstin}
+                onChange={(e) =>
+                  setNewAdminShop({ ...newAdminShop, gstin: e.target.value.toUpperCase() })
+                }
+                maxLength={15}
+                placeholder="Customer GSTIN (if any)"
+                className="min-h-[40px] border border-zinc-200 rounded-lg px-3 text-xs bg-white font-mono-num uppercase"
+              />
+              <input
+                value={newAdminShop.address}
+                onChange={(e) => setNewAdminShop({ ...newAdminShop, address: e.target.value })}
+                placeholder="Full Address"
+                className="min-h-[40px] border border-zinc-200 rounded-lg px-3 text-xs bg-white sm:col-span-2"
+              />
+              <div className="sm:col-span-2 lg:col-span-4 flex justify-end gap-2">
+                <button
+                  type="submit"
+                  disabled={creatingAdminShop}
+                  className="px-4 min-h-[38px] rounded-xl bg-zinc-900 hover:bg-zinc-800 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+                >
+                  {creatingAdminShop ? 'Saving Shop...' : 'Save Shop Directly'}
+                </button>
+              </div>
+            </form>
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="relative flex-1 min-w-[220px]">
@@ -2103,8 +2290,31 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
               </thead>
               <tbody className="divide-y divide-zinc-100">
                 {filteredShops.map((acc) => (
-                  <tr key={acc.id} className="hover:bg-zinc-50/70 align-top">
-                    <td className="py-3 pr-4 font-semibold text-zinc-900">{acc.businessName}</td>
+                  <tr key={acc.id} className={`hover:bg-zinc-50/70 align-top ${acc.isActive === false ? 'opacity-60 bg-zinc-50' : ''}`}>
+                    <td className="py-3 pr-4">
+                      <span className="font-semibold text-zinc-900 block">{acc.businessName}</span>
+                      <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                            acc.accountType === 'retailer'
+                              ? 'bg-zinc-100 text-zinc-700'
+                              : 'bg-indigo-100 text-indigo-900'
+                          }`}
+                        >
+                          {acc.accountType === 'retailer' ? 'B2C' : 'B2B'}
+                        </span>
+                        {acc.gstin && (
+                          <span className="text-[10px] font-mono-num text-emerald-800 bg-emerald-50 border border-emerald-200 rounded px-1.5 py-0.5">
+                            GSTIN: {acc.gstin}
+                          </span>
+                        )}
+                        {acc.isActive === false && (
+                          <span className="text-[10px] font-semibold text-red-700 bg-red-50 rounded px-1.5 py-0.5">
+                            Archived
+                          </span>
+                        )}
+                      </div>
+                    </td>
                     <td className="py-3 pr-4 text-zinc-600">
                       <p>{acc.contactPerson || '—'}</p>
                       <p className="font-mono-num text-zinc-800">{acc.phone}</p>
@@ -2118,14 +2328,47 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
                       <p className="text-zinc-500">{acc.address || '—'}</p>
                     </td>
                     <td className="py-3 text-right">
-                      <button
-                        type="button"
-                        onClick={() => openShopEditor(acc)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700 font-medium cursor-pointer"
-                      >
-                        <Edit3 className="w-3 h-3" />
-                        Edit
-                      </button>
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openShopEditor(acc)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700 font-medium cursor-pointer"
+                        >
+                          <Edit3 className="w-3 h-3" />
+                          Edit
+                        </button>
+                        {isSuperAdmin && onDeleteAccount && acc.isActive !== false && (
+                          confirmDeleteShopId === acc.id ? (
+                            <span className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={deletingShopId === acc.id}
+                                onClick={() => handleDeleteShop(acc)}
+                                className="px-2 py-1 rounded-lg bg-red-700 hover:bg-red-800 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                              >
+                                {deletingShopId === acc.id ? '...' : 'Confirm'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteShopId(null)}
+                                className="px-2 py-1 rounded-lg border border-zinc-200 bg-white text-[11px] text-zinc-600 cursor-pointer"
+                              >
+                                No
+                              </button>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteShopId(acc.id)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 font-medium cursor-pointer"
+                              title="Delete shop (or archive if orders/bills exist)"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              Delete
+                            </button>
+                          )
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -2350,6 +2593,28 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
                 placeholder="Full Address"
                 className="w-full min-h-[42px] border border-zinc-200 rounded-xl px-3 text-sm"
               />
+              <input
+                value={editingShop.gstin}
+                onChange={(e) =>
+                  setEditingShop({ ...editingShop, gstin: e.target.value.toUpperCase() })
+                }
+                maxLength={15}
+                placeholder="Customer GST Number / GSTIN (if any)"
+                className="w-full min-h-[42px] border border-zinc-200 rounded-xl px-3 text-sm font-mono-num uppercase"
+              />
+              {isSuperAdmin && (
+                <label className="flex items-center gap-2 text-xs text-zinc-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editingShop.isActive}
+                    onChange={(e) =>
+                      setEditingShop({ ...editingShop, isActive: e.target.checked })
+                    }
+                    className="h-4 w-4 accent-emerald-700"
+                  />
+                  Shop Active (uncheck to archive from field dropdowns)
+                </label>
+              )}
             </div>
             <div className="flex gap-2 pt-1">
               <button

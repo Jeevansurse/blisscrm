@@ -7,7 +7,7 @@ declare(strict_types=1);
 
 const VALID_ROLES = ['superadmin', 'admin', 'owner', 'marketing_coordinator', 'sales_manager', 'sales_rep', 'production', 'dispatch', 'delivery', 'accountant'];
 const VALID_DOC_TYPES = ['TAX_INVOICE', 'ESTIMATE', 'CHALLAN'];
-const VALID_TAX_MODES = ['CGST_SGST', 'IGST', 'NONE'];
+const VALID_TAX_MODES = ['CGST_SGST_INCLUSIVE', 'CGST_SGST', 'IGST', 'NONE'];
 const VALID_PAYMENT_ENTRY_TYPES = ['PAYMENT', 'CREDIT_NOTE', 'OPENING_DUE'];
 const VALID_PAYMENT_MODES = ['Cash', 'UPI', 'NEFT/IMPS', 'Cheque', 'Credit Note', 'Adjustment'];
 const VALID_OUTCOMES = ['Order Booked', 'No Order', 'Shop Closed', 'Follow-up Needed'];
@@ -159,10 +159,20 @@ function calculate_invoice_totals(
     $ratio = ($subtotal > 0.0) ? max(0.0, ($subtotal - $discount) / $subtotal) : 1.0;
 
     $totalTax = 0.0;
+    $taxableLinesSum = 0.0;
     $computedLines = [];
     foreach ($normalized as $line) {
-        $taxableVal = round($line['rawLine'] * $ratio, 2);
-        $taxAmt = ($taxMode === 'NONE') ? 0.0 : round($taxableVal * ($line['gstPct'] / 100.0), 2);
+        $adjustedRaw = round($line['rawLine'] * $ratio, 2);
+        if ($taxMode === 'CGST_SGST_INCLUSIVE') {
+            $taxableVal = round($adjustedRaw / (1.0 + ($line['gstPct'] / 100.0)), 2);
+            $taxAmt = round($adjustedRaw - $taxableVal, 2);
+            $lineTotal = $adjustedRaw;
+        } else {
+            $taxableVal = $adjustedRaw;
+            $taxAmt = ($taxMode === 'NONE') ? 0.0 : round($taxableVal * ($line['gstPct'] / 100.0), 2);
+            $lineTotal = round($taxableVal + $taxAmt, 2);
+        }
+        $taxableLinesSum = round($taxableLinesSum + $taxableVal, 2);
         $totalTax = round($totalTax + $taxAmt, 2);
         $computedLines[] = [
             'productId' => $line['productId'],
@@ -176,14 +186,24 @@ function calculate_invoice_totals(
             'gstPct' => $line['gstPct'],
             'taxableValue' => $taxableVal,
             'taxAmount' => $taxAmt,
-            'lineTotal' => round($taxableVal + $taxAmt, 2),
+            'lineTotal' => $lineTotal,
         ];
     }
 
-    $taxableAmount = round(max(0.0, $subtotal - $discount) + $freight, 2);
-    $cgstAmount = ($taxMode === 'CGST_SGST') ? round($totalTax / 2.0, 2) : 0.0;
-    $sgstAmount = ($taxMode === 'CGST_SGST') ? round($totalTax - $cgstAmount, 2) : 0.0;
-    $igstAmount = ($taxMode === 'IGST') ? $totalTax : 0.0;
+    if ($taxMode === 'CGST_SGST_INCLUSIVE') {
+        $freightTaxable = $freight > 0.0 ? round($freight / 1.05, 2) : 0.0;
+        $freightTax = $freight > 0.0 ? round($freight - $freightTaxable, 2) : 0.0;
+        $taxableAmount = round($taxableLinesSum + $freightTaxable, 2);
+        $totalTax = round($totalTax + $freightTax, 2);
+        $cgstAmount = round($totalTax / 2.0, 2);
+        $sgstAmount = round($totalTax - $cgstAmount, 2);
+        $igstAmount = 0.0;
+    } else {
+        $taxableAmount = round(max(0.0, $subtotal - $discount) + $freight, 2);
+        $cgstAmount = ($taxMode === 'CGST_SGST') ? round($totalTax / 2.0, 2) : 0.0;
+        $sgstAmount = ($taxMode === 'CGST_SGST') ? round($totalTax - $cgstAmount, 2) : 0.0;
+        $igstAmount = ($taxMode === 'IGST') ? $totalTax : 0.0;
+    }
     $rawGrand = round($taxableAmount + $cgstAmount + $sgstAmount + $igstAmount, 2);
     $roundedGrand = round($rawGrand, 0);
     $roundOff = round($roundedGrand - $rawGrand, 2);
@@ -539,4 +559,39 @@ function build_invoice_items_signature(array $items): string
     }
     sort($parts, SORT_STRING);
     return implode(';;', $parts);
+}
+
+function account_segment(?string $tier): string
+{
+    $t = strtolower(trim((string)$tier));
+    return ($t === 'wholesaler' || $t === 'distributor') ? 'B2B' : 'B2C';
+}
+
+function format_account_application_row(array $app, array $userMap): array
+{
+    $reqUser = $userMap[(string)$app['requested_by']] ?? null;
+    $revUser = !empty($app['reviewed_by']) ? ($userMap[(string)$app['reviewed_by']] ?? null) : null;
+    return [
+        'id' => (string)$app['id'],
+        'businessName' => (string)$app['business_name'],
+        'contactPerson' => $app['contact_person'] !== null ? (string)$app['contact_person'] : null,
+        'phone' => (string)$app['phone'],
+        'requestedTier' => (string)$app['requested_tier'],
+        'segment' => account_segment((string)$app['requested_tier']),
+        'zone' => (string)$app['zone'],
+        'address' => $app['address'] !== null ? (string)$app['address'] : null,
+        'gstin' => isset($app['gstin']) && $app['gstin'] !== null ? (string)$app['gstin'] : null,
+        'potentialTier' => $app['potential_tier'] !== null ? (string)$app['potential_tier'] : 'High',
+        'latitude' => $app['latitude'] !== null ? (float)$app['latitude'] : null,
+        'longitude' => $app['longitude'] !== null ? (float)$app['longitude'] : null,
+        'remarks' => $app['remarks'] !== null ? (string)$app['remarks'] : null,
+        'status' => (string)$app['status'],
+        'requestedBy' => (string)$app['requested_by'],
+        'requestedByName' => $reqUser ? (string)$reqUser['full_name'] : 'Field Rep',
+        'reviewedByName' => $revUser ? (string)$revUser['full_name'] : null,
+        'reviewNotes' => $app['review_notes'] !== null ? (string)$app['review_notes'] : null,
+        'createdAccountId' => $app['created_account_id'] !== null ? (string)$app['created_account_id'] : null,
+        'createdAt' => iso_ist((string)$app['created_at']) ?? '',
+        'reviewedAt' => iso_ist($app['reviewed_at'] ?? null),
+    ];
 }

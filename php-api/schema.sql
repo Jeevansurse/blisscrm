@@ -111,8 +111,35 @@ CREATE TABLE IF NOT EXISTS accounts (
   gstin VARCHAR(32) NULL,
   credit_limit DECIMAL(12,2) NULL,
   credit_days INT NOT NULL DEFAULT 15,
+  is_active TINYINT(1) NOT NULL DEFAULT 1,
   created_by CHAR(36) NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS account_applications (
+  id CHAR(36) PRIMARY KEY,
+  business_name VARCHAR(191) NOT NULL,
+  contact_person VARCHAR(191) NULL,
+  phone VARCHAR(64) NOT NULL,
+  requested_tier VARCHAR(32) NOT NULL,
+  zone VARCHAR(120) NOT NULL,
+  address TEXT NULL,
+  gstin VARCHAR(32) NULL,
+  potential_tier VARCHAR(32) DEFAULT 'High',
+  latitude DOUBLE NULL,
+  longitude DOUBLE NULL,
+  remarks TEXT NULL,
+  status VARCHAR(24) NOT NULL DEFAULT 'Pending',
+  requested_by CHAR(36) NOT NULL,
+  reviewed_by CHAR(36) NULL,
+  review_notes TEXT NULL,
+  created_account_id CHAR(36) NULL,
+  reviewed_at DATETIME NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_acc_app_status (status, created_at),
+  CONSTRAINT fk_acc_app_req_user FOREIGN KEY (requested_by) REFERENCES users(id) ON DELETE CASCADE,
+  CONSTRAINT fk_acc_app_rev_user FOREIGN KEY (reviewed_by) REFERENCES users(id) ON DELETE SET NULL,
+  CONSTRAINT fk_acc_app_created_acc FOREIGN KEY (created_account_id) REFERENCES accounts(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS leads (
@@ -236,6 +263,8 @@ CREATE TABLE IF NOT EXISTS orders (
   rate_change_reason TEXT NULL,
   dispatch_reason TEXT NULL,
   rescheduled_date DATE NULL,
+  customer_asked_gst_bill TINYINT(1) NULL DEFAULT NULL,
+  bill_given_at_delivery TINYINT(1) NULL DEFAULT NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   INDEX idx_orders_date (order_date),
   CONSTRAINT fk_orders_rep FOREIGN KEY (sales_rep_id) REFERENCES users(id),

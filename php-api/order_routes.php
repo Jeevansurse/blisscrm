@@ -646,11 +646,24 @@ function handle_order_routes(PDO $pdo, string $method, string $route): bool
                     ->execute([':oid' => $orderId]);
             }
 
+            $askedGstBill = $existing['customer_asked_gst_bill'] ?? null;
+            $billGivenDelivery = $existing['bill_given_at_delivery'] ?? null;
+            if ($dispatchStatus === 'Delivered') {
+                if (array_key_exists('customerAskedGstBill', $body)) {
+                    $askedGstBill = $body['customerAskedGstBill'] === null ? null : (!empty($body['customerAskedGstBill']) ? 1 : 0);
+                }
+                if (array_key_exists('billGivenAtDelivery', $body)) {
+                    $billGivenDelivery = $body['billGivenAtDelivery'] === null ? null : (!empty($body['billGivenAtDelivery']) ? 1 : 0);
+                }
+            }
+
             $upd = $pdo->prepare(
                 'UPDATE orders
                  SET dispatch_status = :status,
                      dispatch_reason = :dreason,
-                     rescheduled_date = :rdate
+                     rescheduled_date = :rdate,
+                     customer_asked_gst_bill = :asked_gst,
+                     bill_given_at_delivery = :bill_given
                  WHERE id = :id'
             );
             $upd->execute([
@@ -659,6 +672,8 @@ function handle_order_routes(PDO $pdo, string $method, string $route): bool
                     ? $reason
                     : ($dispatchStatus === 'Dispatched' && $reason !== '' ? $reason : $existing['dispatch_reason'] ?? null),
                 ':rdate' => $dispatchStatus === 'Rescheduled' ? $rescheduleDate : null,
+                ':asked_gst' => $askedGstBill,
+                ':bill_given' => $billGivenDelivery,
                 ':id' => $orderId,
             ]);
 

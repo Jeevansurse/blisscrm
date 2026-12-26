@@ -11,7 +11,7 @@ export type UserRole =
   | 'accountant';
 
 export type DocType = 'TAX_INVOICE' | 'ESTIMATE' | 'CHALLAN';
-export type TaxMode = 'CGST_SGST' | 'IGST' | 'NONE';
+export type TaxMode = 'CGST_SGST_INCLUSIVE' | 'CGST_SGST' | 'IGST' | 'NONE';
 
 export type CustomerTier = 'retailer' | 'wholesaler' | 'distributor';
 export type VisitOutcome = 'Order Booked' | 'No Order' | 'Shop Closed' | 'Follow-up Needed';
@@ -64,12 +64,17 @@ export interface Account {
   contactPerson: string | null;
   phone: string;
   accountType: CustomerTier;
+  segment?: 'B2C' | 'B2B';
   zone: string;
   address: string | null;
+  gstin?: string;
   potentialTier: string | null;
+  creditLimit?: number | null;
+  creditDays?: number;
   latitude: number | null;
   longitude: number | null;
   isRepeatCustomer: boolean;
+  isActive?: boolean;
   bookedOrderCount?: number;
   lastDeliveredDate?: string | null;
   daysSinceLastDelivery?: number | null;
@@ -118,6 +123,8 @@ export interface OrderRecord {
   collectedMode?: string | null;
   paymentVerificationStatus?: string | null;
   invoiceNumber?: string | null;
+  customerAskedGstBill?: boolean | null;
+  billGivenAtDelivery?: boolean | null;
   createdAt: string;
   accountName: string;
   accountContactPerson: string | null;
@@ -144,6 +151,30 @@ export interface Lead {
   nextFollowupDate: string | null;
   competitorNotes: string | null;
   createdAt: string;
+}
+
+export interface B2BAccountApplication {
+  id: string;
+  businessName: string;
+  contactPerson: string | null;
+  phone: string;
+  requestedTier: 'wholesaler' | 'distributor';
+  segment: 'B2B' | 'B2C';
+  zone: string;
+  address: string | null;
+  gstin: string | null;
+  potentialTier: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  remarks: string | null;
+  status: 'Pending' | 'Approved' | 'Rejected';
+  requestedBy: string;
+  requestedByName: string;
+  reviewedByName: string | null;
+  reviewNotes: string | null;
+  createdAccountId: string | null;
+  createdAt: string;
+  reviewedAt: string | null;
 }
 
 export interface RepLocationPing {
@@ -313,6 +344,7 @@ export interface BootstrapPayload {
   sampleProducts?: SampleProduct[];
   prices: ProductPrice[];
   accounts: Account[];
+  b2bApplications?: B2BAccountApplication[];
   orders: OrderRecord[];
   pendingDispatchOrders: OrderRecord[];
   deliveryOrders: OrderRecord[];
@@ -393,6 +425,11 @@ export interface InvoiceRecord {
   partyAddress: string;
   partyZone: string;
   partyTier: string;
+  segment?: 'B2C' | 'B2B';
+  paymentChannel?: 'Cash' | 'Online' | 'Cheque' | 'Mixed' | 'Unpaid';
+  paidAmount?: number;
+  customerAskedGstBill?: boolean | null;
+  billGivenAtDelivery?: boolean | null;
   bookedByName?: string | null;
   taxMode: TaxMode;
   subtotal: number;
@@ -472,6 +509,8 @@ export interface BillableOrderSummary {
   totalAmount: number;
   collectedAmount?: number;
   hasTaxInvoice: boolean;
+  customerAskedGstBill?: boolean | null;
+  billGivenAtDelivery?: boolean | null;
   items: Array<{
     productId: number;
     productName: string;

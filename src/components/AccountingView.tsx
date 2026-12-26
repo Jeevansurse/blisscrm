@@ -100,8 +100,12 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
   );
 
   const [docTypeFilter, setDocTypeFilter] = useState<'ALL' | DocType>('ALL');
+  const [docSegmentFilter, setDocSegmentFilter] = useState<'ALL' | 'B2C' | 'B2B'>('ALL');
+  const [docPaymentFilter, setDocPaymentFilter] = useState<'ALL' | 'Cash' | 'Online' | 'Unpaid'>('ALL');
+  const [docSort, setDocSort] = useState<'newest' | 'oldest' | 'amount_desc' | 'amount_asc' | 'doc_no'>('newest');
   const [docSearch, setDocSearch] = useState('');
   const [docPage, setDocPage] = useState(1);
+  const isSuperAdminView = actualRole === 'superadmin' && activeRole === 'superadmin';
   const [ledgerSearch, setLedgerSearch] = useState('');
   const [overdueOnly, setOverdueOnly] = useState(false);
   const [ledgerPage, setLedgerPage] = useState(1);
@@ -287,10 +291,10 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
   const openOrderToDocument = (ord: BillableOrderSummary, docType: DocType) => {
     const settings = overview?.settings;
     setErrorMsg(null);
-    // Default ALL bills to Non-GST (Exclusive of GST); authorised roles can toggle GST ON in modal
-    const taxMode: TaxMode = 'NONE';
+    // Default Tax Invoices to 5% GST Included (CGST 2.5% + SGST 2.5% within order total)
+    const taxMode: TaxMode = docType === 'TAX_INVOICE' ? 'CGST_SGST_INCLUSIVE' : 'NONE';
     const defHsn = settings?.defaultHsn || '33074100';
-    const defGst = 0;
+    const defGst = taxMode === 'NONE' ? 0 : settings?.defaultGstPct ?? 5;
     const sk = calculateSankrantiOffer(
       ord.accountType,
       ord.orderDate,
@@ -328,7 +332,8 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
   const openCustomDocument = (docType: DocType) => {
     const settings = overview?.settings;
     setErrorMsg(null);
-    const taxMode: TaxMode = 'NONE';
+    const taxMode: TaxMode = docType === 'TAX_INVOICE' ? 'CGST_SGST_INCLUSIVE' : 'NONE';
+    const defGst = taxMode === 'NONE' ? 0 : settings?.defaultGstPct ?? 5;
     const firstAcc = overview?.partyLedgers[0] || bootstrapData.accounts[0];
     const firstProd = bootstrapData.products[0];
     const nowTag = String(Date.now()).slice(-4);
@@ -361,7 +366,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
           unitLabel: 'Outer',
           rate: Number(firstProd?.mrp || 0),
           schemeApplied: firstProd?.schemeLabel || 'Standard',
-          gstPct: 0,
+          gstPct: defGst,
         },
       ],
     });
@@ -370,8 +375,9 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
   const openConvertEstimate = (est: InvoiceRecord) => {
     const settings = overview?.settings;
     setErrorMsg(null);
-    const taxMode: TaxMode = est.taxMode && est.taxMode !== 'NONE' ? est.taxMode : 'NONE';
-    const defGst = taxMode === 'NONE' ? 0 : settings?.defaultGstPct ?? 5;
+    const taxMode: TaxMode =
+      est.taxMode && est.taxMode !== 'NONE' ? est.taxMode : 'CGST_SGST_INCLUSIVE';
+    const defGst = settings?.defaultGstPct ?? 5;
     setDraftModal({
       idempotencyKey: makeDocIdempotencyKey(),
       docType: 'TAX_INVOICE',
@@ -395,7 +401,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
         unitLabel: it.unitLabel || 'Outer',
         rate: it.rate,
         schemeApplied: it.schemeApplied,
-        gstPct: taxMode === 'NONE' ? 0 : it.gstPct > 0 ? it.gstPct : defGst,
+        gstPct: it.gstPct > 0 ? it.gstPct : defGst,
       })),
     });
   };
@@ -593,18 +599,34 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
 
   const filteredInvoices = useMemo(() => {
     const q = docSearch.trim().toLowerCase();
-    return invoices.filter((inv) => {
+    const list = invoices.filter((inv) => {
       if (docTypeFilter !== 'ALL' && inv.docType !== docTypeFilter) return false;
+      const seg =
+        inv.segment ||
+        (inv.partyTier === 'wholesaler' || inv.partyTier === 'distributor' ? 'B2B' : 'B2C');
+      if (docSegmentFilter !== 'ALL' && seg !== docSegmentFilter) return false;
+      const pCh = inv.paymentChannel || 'Unpaid';
+      if (docPaymentFilter !== 'ALL' && pCh !== docPaymentFilter) return false;
       if (q) {
         return (
           inv.docNumber.toLowerCase().includes(q) ||
           inv.partyName.toLowerCase().includes(q) ||
-          inv.partyZone.toLowerCase().includes(q)
+          inv.partyZone.toLowerCase().includes(q) ||
+          (inv.partyGstin || '').toLowerCase().includes(q)
         );
       }
       return true;
     });
-  }, [invoices, docTypeFilter, docSearch]);
+    return [...list].sort((a, b) => {
+      if (docSort === 'oldest') {
+        return a.docDate.localeCompare(b.docDate) || a.createdAt.localeCompare(b.createdAt);
+      }
+      if (docSort === 'amount_desc') return Number(b.grandTotal) - Number(a.grandTotal);
+      if (docSort === 'amount_asc') return Number(a.grandTotal) - Number(b.grandTotal);
+      if (docSort === 'doc_no') return a.docNumber.localeCompare(b.docNumber);
+      return b.docDate.localeCompare(a.docDate) || b.createdAt.localeCompare(a.createdAt);
+    });
+  }, [invoices, docTypeFilter, docSegmentFilter, docPaymentFilter, docSearch, docSort]);
 
   const filteredLedgers = useMemo(() => {
     const q = ledgerSearch.trim().toLowerCase();
@@ -624,7 +646,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
 
   useEffect(() => {
     setDocPage(1);
-  }, [docTypeFilter, docSearch, invoices.length]);
+  }, [docTypeFilter, docSegmentFilter, docPaymentFilter, docSort, docSearch, invoices.length]);
 
   useEffect(() => {
     setLedgerPage(1);
@@ -680,10 +702,27 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
     [todayBillableOrders]
   );
 
-  const exportGstRegisterXlsx = async () => {
+  const exportSalesInvoicesXlsx = async (
+    mode: 'filtered' | 'cash' | 'online' | 'b2c' | 'b2b' = 'filtered'
+  ) => {
     if (exportingExcel) return;
     setExportingExcel('gst');
     try {
+      const baseList =
+        mode === 'filtered'
+          ? filteredInvoices
+          : invoices.filter((inv) => {
+              if (inv.docType !== 'TAX_INVOICE' || inv.status === 'Cancelled') return false;
+              const seg =
+                inv.segment ||
+                (inv.partyTier === 'wholesaler' || inv.partyTier === 'distributor' ? 'B2B' : 'B2C');
+              const pCh = inv.paymentChannel || 'Unpaid';
+              if (mode === 'cash') return pCh === 'Cash';
+              if (mode === 'online') return pCh === 'Online';
+              if (mode === 'b2c') return seg === 'B2C';
+              if (mode === 'b2b') return seg === 'B2B';
+              return true;
+            });
       const headerStyle = {
         fontWeight: 'bold' as const,
         backgroundColor: '#f4f4f5',
@@ -693,8 +732,12 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
         { value: 'Doc Type', type: String, ...headerStyle },
         { value: 'Doc Number', type: String, ...headerStyle },
         { value: 'Date (IST)', type: String, ...headerStyle },
+        { value: 'Segment (B2C/B2B)', type: String, ...headerStyle },
         { value: 'Party Name', type: String, ...headerStyle },
         { value: 'Party GSTIN', type: String, ...headerStyle },
+        { value: 'Payment Channel', type: String, ...headerStyle },
+        { value: 'Asked GST Bill (Deliv)', type: String, ...headerStyle },
+        { value: 'Bill Given (Deliv)', type: String, ...headerStyle },
         { value: 'Tax Mode', type: String, ...headerStyle },
         { value: 'Taxable Value', type: String, ...headerStyle },
         { value: 'CGST', type: String, ...headerStyle },
@@ -704,33 +747,62 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
         { value: 'Grand Total', type: String, ...headerStyle },
         { value: 'Status', type: String, ...headerStyle },
       ];
-      const rows: Row[] = filteredInvoices.map((inv) => [
-        { value: DOC_TYPE_LABELS[inv.docType], type: String },
-        { value: inv.docNumber, type: String },
-        { value: inv.docDate, type: String },
-        { value: inv.partyName, type: String },
-        { value: inv.partyGstin || '', type: String },
-        { value: inv.taxMode, type: String },
-        { value: inv.taxableAmount, type: Number },
-        { value: inv.cgstAmount, type: Number },
-        { value: inv.sgstAmount, type: Number },
-        { value: inv.igstAmount, type: Number },
-        { value: inv.roundOff, type: Number },
-        { value: inv.grandTotal, type: Number },
-        { value: inv.status, type: String },
-      ]);
+      const rows: Row[] = baseList.map((inv) => {
+        const seg =
+          inv.segment ||
+          (inv.partyTier === 'wholesaler' || inv.partyTier === 'distributor' ? 'B2B' : 'B2C');
+        return [
+          { value: DOC_TYPE_LABELS[inv.docType], type: String },
+          { value: inv.docNumber, type: String },
+          { value: inv.docDate, type: String },
+          { value: seg, type: String },
+          { value: inv.partyName, type: String },
+          { value: inv.partyGstin || '', type: String },
+          { value: inv.paymentChannel || 'Unpaid', type: String },
+          {
+            value:
+              inv.customerAskedGstBill === true
+                ? 'Yes'
+                : inv.customerAskedGstBill === false
+                ? 'No'
+                : '—',
+            type: String,
+          },
+          {
+            value:
+              inv.billGivenAtDelivery === true
+                ? 'Yes'
+                : inv.billGivenAtDelivery === false
+                ? 'No'
+                : '—',
+            type: String,
+          },
+          { value: inv.taxMode, type: String },
+          { value: inv.taxableAmount, type: Number },
+          { value: inv.cgstAmount, type: Number },
+          { value: inv.sgstAmount, type: Number },
+          { value: inv.igstAmount, type: Number },
+          { value: inv.roundOff, type: Number },
+          { value: inv.grandTotal, type: Number },
+          { value: inv.status, type: String },
+        ];
+      });
       const sheets: Sheet<File>[] = [
         {
-          sheet: 'GST & Bills Register',
+          sheet: 'GST & Sales Register',
           data: [headers, ...rows],
           stickyRowsCount: 1,
           columns: [
             { width: 16 },
             { width: 14 },
             { width: 13 },
+            { width: 15 },
             { width: 28 },
             { width: 18 },
-            { width: 13 },
+            { width: 15 },
+            { width: 18 },
+            { width: 15 },
+            { width: 22 },
             { width: 14 },
             { width: 11 },
             { width: 11 },
@@ -742,11 +814,13 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
         },
       ];
       const { default: writeXlsxFile } = await import('write-excel-file/browser');
-      await writeXlsxFile(sheets).toFile(`bliss-gst-register-${bootstrapData.dateIST}.xlsx`);
+      const suffix = mode === 'filtered' ? 'register' : `${mode}-sales-invoices`;
+      await writeXlsxFile(sheets).toFile(`bliss-${suffix}-${bootstrapData.dateIST}.xlsx`);
     } finally {
       setExportingExcel(null);
     }
   };
+  const exportGstRegisterXlsx = () => exportSalesInvoicesXlsx('filtered');
 
   const exportOutstandingXlsx = async () => {
     if (exportingExcel) return;
@@ -1107,8 +1181,10 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                 </h3>
                 <p className="text-xs text-zinc-600 mt-0.5">
                   Reflects final Sales Manager-approved order amounts. Bills default to{' '}
-                  <span className="font-semibold text-zinc-900">Non-GST (Exclusive of GST)</span>
-                  ; authorised roles can toggle 5% GST when required.
+                  <span className="font-semibold text-zinc-900">
+                    Tax Invoice (5% GST Included · CGST 2.5% + SGST 2.5%)
+                  </span>
+                  ; authorised roles can switch GST modes when needed.
                 </p>
               </div>
               <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto">
@@ -1382,6 +1458,35 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                                     </span>
                                   ) : null;
                                 })()}
+                                {(o.customerAskedGstBill !== undefined && o.customerAskedGstBill !== null) ||
+                                (o.billGivenAtDelivery !== undefined && o.billGivenAtDelivery !== null) ? (
+                                  <div className="flex flex-wrap gap-1 mt-1">
+                                    {o.customerAskedGstBill !== null && o.customerAskedGstBill !== undefined && (
+                                      <span
+                                        className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                                          o.customerAskedGstBill
+                                            ? 'bg-blue-100 text-blue-900'
+                                            : 'bg-zinc-100 text-zinc-600'
+                                        }`}
+                                      >
+                                        Asked GST Bill: {o.customerAskedGstBill ? 'Yes' : 'No'}
+                                      </span>
+                                    )}
+                                    {o.billGivenAtDelivery !== null && o.billGivenAtDelivery !== undefined && (
+                                      <span
+                                        className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                                          o.billGivenAtDelivery
+                                            ? 'bg-emerald-100 text-emerald-800'
+                                            : o.customerAskedGstBill
+                                            ? 'bg-red-100 text-red-800'
+                                            : 'bg-zinc-100 text-zinc-600'
+                                        }`}
+                                      >
+                                        Bill Given: {o.billGivenAtDelivery ? 'Yes' : 'No'}
+                                      </span>
+                                    )}
+                                  </div>
+                                ) : null}
                               </div>
                               <div className="text-right shrink-0">
                                 <p className="font-mono-num font-bold text-zinc-900">
@@ -1514,7 +1619,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                                   ) : null;
                                 })()}
                               </td>
-                              <td className="py-2.5 pr-3 text-zinc-600">
+                                <td className="py-2.5 pr-3 text-zinc-600">
                                 <span>{o.repName} · <strong>{o.dispatchStatus}</strong></span>
                                 {isApproved ? (
                                   <span className="ml-1.5 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-semibold">
@@ -1527,6 +1632,35 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                                     Approval Pending
                                   </span>
                                 )}
+                                {(o.customerAskedGstBill !== undefined && o.customerAskedGstBill !== null) ||
+                                (o.billGivenAtDelivery !== undefined && o.billGivenAtDelivery !== null) ? (
+                                  <div className="flex flex-wrap gap-1 mt-1">
+                                    {o.customerAskedGstBill !== null && o.customerAskedGstBill !== undefined && (
+                                      <span
+                                        className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                                          o.customerAskedGstBill
+                                            ? 'bg-blue-100 text-blue-900'
+                                            : 'bg-zinc-100 text-zinc-600'
+                                        }`}
+                                      >
+                                        Asked GST: {o.customerAskedGstBill ? 'Yes' : 'No'}
+                                      </span>
+                                    )}
+                                    {o.billGivenAtDelivery !== null && o.billGivenAtDelivery !== undefined && (
+                                      <span
+                                        className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                                          o.billGivenAtDelivery
+                                            ? 'bg-emerald-100 text-emerald-800'
+                                            : o.customerAskedGstBill
+                                            ? 'bg-red-100 text-red-800'
+                                            : 'bg-zinc-100 text-zinc-600'
+                                        }`}
+                                      >
+                                        Bill Given: {o.billGivenAtDelivery ? 'Yes' : 'No'}
+                                      </span>
+                                    )}
+                                  </div>
+                                ) : null}
                               </td>
                               <td className="py-2.5 pr-3 text-right font-mono-num font-semibold text-zinc-900">
                                 {formatINR(o.totalAmount)}
@@ -1615,33 +1749,125 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
 
           {/* Documents Register */}
           <section className="bg-white border border-zinc-200 rounded-2xl p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap gap-1.5">
-                {(['ALL', 'TAX_INVOICE', 'ESTIMATE', 'CHALLAN'] as const).map((dt) => (
-                  <button
-                    key={dt}
-                    type="button"
-                    onClick={() => setDocTypeFilter(dt)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
-                      docTypeFilter === dt
-                        ? 'bg-zinc-900 text-white'
-                        : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200'
-                    }`}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap gap-1.5">
+                  {(['ALL', 'TAX_INVOICE', 'ESTIMATE', 'CHALLAN'] as const).map((dt) => (
+                    <button
+                      key={dt}
+                      type="button"
+                      onClick={() => setDocTypeFilter(dt)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                        docTypeFilter === dt
+                          ? 'bg-zinc-900 text-white'
+                          : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200'
+                      }`}
+                    >
+                      {dt === 'ALL' ? 'All Docs' : DOC_TYPE_LABELS[dt]}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                  <select
+                    value={docSort}
+                    onChange={(e) => setDocSort(e.target.value as typeof docSort)}
+                    aria-label="Sort invoices"
+                    className="min-h-[36px] px-2.5 rounded-xl border border-zinc-200 text-xs bg-zinc-50 text-zinc-800"
                   >
-                    {dt === 'ALL' ? 'All Docs' : DOC_TYPE_LABELS[dt]}
-                  </button>
-                ))}
+                    <option value="newest">Sort: Newest First</option>
+                    <option value="oldest">Sort: Oldest First</option>
+                    <option value="amount_desc">Sort: Highest Amount</option>
+                    <option value="amount_asc">Sort: Lowest Amount</option>
+                    <option value="doc_no">Sort: Invoice No.</option>
+                  </select>
+                  <div className="relative flex-1 sm:w-60">
+                    <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      value={docSearch}
+                      onChange={(e) => setDocSearch(e.target.value)}
+                      placeholder="Search doc #, party, GSTIN..."
+                      className="w-full min-h-[36px] pl-8 pr-3 rounded-xl border border-zinc-200 text-xs bg-zinc-50"
+                    />
+                  </div>
+                </div>
               </div>
-              <div className="relative w-full sm:w-64">
-                <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  value={docSearch}
-                  onChange={(e) => setDocSearch(e.target.value)}
-                  placeholder="Search doc # or party..."
-                  className="w-full min-h-[36px] pl-8 pr-3 rounded-xl border border-zinc-200 text-xs bg-zinc-50"
-                />
-              </div>
-            </div>
+
+              {isSuperAdminView && (
+                <div className="rounded-xl border border-zinc-200 bg-zinc-50/80 p-3 space-y-2.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-semibold text-zinc-700 mr-1">Segment:</span>
+                      {(['ALL', 'B2C', 'B2B'] as const).map((seg) => (
+                        <button
+                          key={seg}
+                          type="button"
+                          onClick={() => setDocSegmentFilter(seg)}
+                          className={`px-2.5 py-1 rounded-lg font-semibold cursor-pointer ${
+                            docSegmentFilter === seg
+                              ? 'bg-indigo-700 text-white'
+                              : 'bg-white border border-zinc-200 text-zinc-700'
+                          }`}
+                        >
+                          {seg === 'ALL' ? 'All' : seg === 'B2C' ? 'B2C (Retailers)' : 'B2B (Wholesaler/Dist)'}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-semibold text-zinc-700 mr-1">Payment:</span>
+                      {(['ALL', 'Cash', 'Online', 'Unpaid'] as const).map((pf) => (
+                        <button
+                          key={pf}
+                          type="button"
+                          onClick={() => setDocPaymentFilter(pf)}
+                          className={`px-2.5 py-1 rounded-lg font-semibold cursor-pointer ${
+                            docPaymentFilter === pf
+                              ? 'bg-emerald-700 text-white'
+                              : 'bg-white border border-zinc-200 text-zinc-700'
+                          }`}
+                        >
+                          {pf === 'ALL' ? 'All Payments' : pf === 'Online' ? 'Online (UPI/Bank)' : pf === 'Cash' ? 'Paid Cash' : 'Unpaid / Credit'}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-zinc-200/80">
+                    <span className="text-[11px] font-semibold text-zinc-600 mr-1">
+                      Separate Super Admin Downloads (.xlsx):
+                    </span>
+                    <button
+                      type="button"
+                      disabled={!!exportingExcel}
+                      onClick={() => exportSalesInvoicesXlsx('cash')}
+                      className="px-2.5 py-1 rounded-lg bg-white border border-zinc-300 hover:bg-zinc-100 text-[11px] font-semibold text-zinc-800 cursor-pointer"
+                    >
+                      Cash Paid Bills (.xlsx)
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!!exportingExcel}
+                      onClick={() => exportSalesInvoicesXlsx('online')}
+                      className="px-2.5 py-1 rounded-lg bg-white border border-zinc-300 hover:bg-zinc-100 text-[11px] font-semibold text-zinc-800 cursor-pointer"
+                    >
+                      Online Paid Bills (.xlsx)
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!!exportingExcel}
+                      onClick={() => exportSalesInvoicesXlsx('b2c')}
+                      className="px-2.5 py-1 rounded-lg bg-white border border-zinc-300 hover:bg-zinc-100 text-[11px] font-semibold text-zinc-800 cursor-pointer"
+                    >
+                      B2C Bills (.xlsx)
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!!exportingExcel}
+                      onClick={() => exportSalesInvoicesXlsx('b2b')}
+                      className="px-2.5 py-1 rounded-lg bg-white border border-zinc-300 hover:bg-zinc-100 text-[11px] font-semibold text-zinc-800 cursor-pointer"
+                    >
+                      B2B Bills (.xlsx)
+                    </button>
+                  </div>
+                </div>
+              )}
 
             <div className="md:hidden space-y-2.5">
               {paginatedInvoices.map((inv) => (
@@ -1661,8 +1887,27 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                         {inv.partyName}
                       </p>
                       <p className="text-[11px] text-zinc-500">
-                        {inv.docDate} · {inv.partyZone}
+                        {inv.docDate} · {inv.partyZone} ·{' '}
+                        <strong>
+                          {inv.segment || (inv.partyTier === 'wholesaler' || inv.partyTier === 'distributor' ? 'B2B' : 'B2C')}
+                        </strong>
+                        {inv.paymentChannel ? ` · ${inv.paymentChannel}` : ''}
                       </p>
+                      {(inv.customerAskedGstBill !== null && inv.customerAskedGstBill !== undefined) ||
+                      (inv.billGivenAtDelivery !== null && inv.billGivenAtDelivery !== undefined) ? (
+                        <div className="flex flex-wrap gap-1 mt-1">
+                          {inv.customerAskedGstBill !== null && inv.customerAskedGstBill !== undefined && (
+                            <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${inv.customerAskedGstBill ? 'bg-blue-100 text-blue-900' : 'bg-zinc-100 text-zinc-600'}`}>
+                              Asked GST: {inv.customerAskedGstBill ? 'Yes' : 'No'}
+                            </span>
+                          )}
+                          {inv.billGivenAtDelivery !== null && inv.billGivenAtDelivery !== undefined && (
+                            <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${inv.billGivenAtDelivery ? 'bg-emerald-100 text-emerald-800' : inv.customerAskedGstBill ? 'bg-red-100 text-red-800' : 'bg-zinc-100 text-zinc-600'}`}>
+                              Bill Given: {inv.billGivenAtDelivery ? 'Yes' : 'No'}
+                            </span>
+                          )}
+                        </div>
+                      ) : null}
                     </div>
                     <div className="text-right shrink-0">
                       <p className="font-mono-num font-bold text-sm text-zinc-900">
@@ -1787,11 +2032,44 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                           )}
                         </td>
                         <td className="py-3 pr-3">
-                          <p className="font-semibold text-zinc-900">{inv.partyName}</p>
+                          <div className="flex items-center gap-1.5">
+                            <p className="font-semibold text-zinc-900">{inv.partyName}</p>
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                (inv.segment ||
+                                  (inv.partyTier === 'wholesaler' || inv.partyTier === 'distributor'
+                                    ? 'B2B'
+                                    : 'B2C')) === 'B2B'
+                                  ? 'bg-indigo-100 text-indigo-900'
+                                  : 'bg-zinc-100 text-zinc-700'
+                              }`}
+                            >
+                              {inv.segment ||
+                                (inv.partyTier === 'wholesaler' || inv.partyTier === 'distributor'
+                                  ? 'B2B'
+                                  : 'B2C')}
+                            </span>
+                          </div>
                           <p className="text-[11px] text-zinc-500">
                             {inv.partyZone}
                             {inv.partyGstin ? ` · GSTIN ${inv.partyGstin}` : ''}
+                            {inv.paymentChannel ? ` · Pay: ${inv.paymentChannel}` : ''}
                           </p>
+                          {(inv.customerAskedGstBill !== null && inv.customerAskedGstBill !== undefined) ||
+                          (inv.billGivenAtDelivery !== null && inv.billGivenAtDelivery !== undefined) ? (
+                            <div className="flex flex-wrap gap-1 mt-1">
+                              {inv.customerAskedGstBill !== null && inv.customerAskedGstBill !== undefined && (
+                                <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${inv.customerAskedGstBill ? 'bg-blue-100 text-blue-900' : 'bg-zinc-100 text-zinc-600'}`}>
+                                  Asked GST: {inv.customerAskedGstBill ? 'Yes' : 'No'}
+                                </span>
+                              )}
+                              {inv.billGivenAtDelivery !== null && inv.billGivenAtDelivery !== undefined && (
+                                <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${inv.billGivenAtDelivery ? 'bg-emerald-100 text-emerald-800' : inv.customerAskedGstBill ? 'bg-red-100 text-red-800' : 'bg-zinc-100 text-zinc-600'}`}>
+                                  Bill Given: {inv.billGivenAtDelivery ? 'Yes' : 'No'}
+                                </span>
+                              )}
+                            </div>
+                          ) : null}
                         </td>
                         <td className="py-3 pr-3 text-right font-mono-num text-zinc-700">
                           {formatINR(inv.taxableAmount)}
@@ -2711,8 +2989,10 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
               <div className="flex flex-wrap items-center gap-2">
                 <FileText className="w-5 h-5 text-amber-800" />
                 <h3 className="font-display text-base font-bold text-zinc-900">
-                  {draftModal.docType === 'TAX_INVOICE' && draftModal.taxMode === 'NONE'
-                    ? 'Create Invoice (Non-GST / Excl. GST)'
+                  {draftModal.docType === 'TAX_INVOICE' && draftModal.taxMode === 'CGST_SGST_INCLUSIVE'
+                    ? 'Create Tax Invoice (5% GST Included)'
+                    : draftModal.docType === 'TAX_INVOICE' && draftModal.taxMode === 'NONE'
+                    ? 'Create Tax Invoice (Excl. GST)'
                     : `Create ${DOC_TYPE_LABELS[draftModal.docType]}`}
                 </h3>
                 {draftModal.orderRef && (
@@ -2742,19 +3022,21 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                   value={draftModal.docType}
                   onChange={(e) => {
                     const nextType = e.target.value as DocType;
+                    const nextTax: TaxMode = nextType === 'TAX_INVOICE' ? 'CGST_SGST_INCLUSIVE' : 'NONE';
+                    const defGst = overview?.settings.defaultGstPct ?? 5;
                     setDraftModal({
                       ...draftModal,
                       docType: nextType,
-                      taxMode: 'NONE',
+                      taxMode: nextTax,
                       items: draftModal.items.map((it) => ({
                         ...it,
-                        gstPct: 0,
+                        gstPct: nextTax === 'NONE' ? 0 : it.gstPct || defGst,
                       })),
                     });
                   }}
                   className="w-full min-h-[38px] border border-zinc-200 rounded-lg px-2.5 bg-zinc-50"
                 >
-                  <option value="TAX_INVOICE">Bill / Invoice (Default Ex-GST)</option>
+                  <option value="TAX_INVOICE">Tax Invoice (Default 5% GST Incl.)</option>
                   <option value="ESTIMATE">Estimate / Quotation</option>
                   <option value="CHALLAN">Delivery Challan</option>
                 </select>
@@ -2762,7 +3044,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
 
               <div>
                 <label className="block text-[11px] text-zinc-600 mb-1">
-                  GST Toggle (Default: Exclusive)
+                  GST Mode (Default: 5% Included)
                 </label>
                 <select
                   value={draftModal.taxMode}
@@ -2780,9 +3062,10 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                   }}
                   className="w-full min-h-[38px] border border-zinc-200 rounded-lg px-2.5 bg-zinc-50 font-medium"
                 >
-                  <option value="NONE">Exclusive of GST (Non-GST Default)</option>
-                  <option value="CGST_SGST">Include 5% GST (CGST + SGST)</option>
-                  <option value="IGST">Include 5% IGST (Inter-State)</option>
+                  <option value="CGST_SGST_INCLUSIVE">5% GST Included in Order Amt (CGST 2.5% + SGST 2.5% · Default)</option>
+                  <option value="NONE">Exclusive of GST (Non-GST)</option>
+                  <option value="CGST_SGST">Add 5% GST Extra on Top (CGST + SGST)</option>
+                  <option value="IGST">Add 5% IGST Extra on Top (Inter-State)</option>
                 </select>
               </div>
 
@@ -3317,9 +3600,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                       }`}
                     >
                       {printDoc.docType === 'TAX_INVOICE'
-                        ? printDoc.taxMode === 'NONE'
-                          ? 'BILL OF SUPPLY (NON-GST)'
-                          : 'TAX INVOICE (GST)'
+                        ? 'TAX INVOICE'
                         : DOC_TYPE_LABELS[printDoc.docType]}
                     </span>
                   </div>
@@ -3340,7 +3621,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-zinc-50 p-3 rounded-xl border border-zinc-200">
                 <div className="sm:col-span-2 space-y-0.5">
                   <p className="text-[10px] uppercase tracking-wider text-zinc-500 font-bold">
-                    Bill To / Consignee
+                    Bill To / Consignee ({printDoc.segment || (printDoc.partyTier === 'wholesaler' || printDoc.partyTier === 'distributor' ? 'B2B' : 'B2C')})
                   </p>
                   <p className="font-bold text-sm text-zinc-900">{printDoc.partyName}</p>
                   {printDoc.partyAddress && (
@@ -3366,8 +3647,10 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                     {printDoc.taxMode === 'NONE'
                       ? 'Exclusive of GST (Non-GST)'
                       : printDoc.taxMode === 'IGST'
-                      ? 'IGST (5%)'
-                      : 'CGST + SGST (2.5% + 2.5%)'}
+                      ? 'IGST (5% Extra)'
+                      : printDoc.taxMode === 'CGST_SGST_INCLUSIVE'
+                      ? '5% GST Included (CGST 2.5% + SGST 2.5%)'
+                      : 'CGST + SGST (2.5% + 2.5% Extra)'}
                   </p>
                 </div>
               </div>
@@ -3481,10 +3764,17 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                 </div>
 
                 <div className="w-56 space-y-1 text-right font-mono-num ml-auto">
-                  <div className="flex justify-between">
-                    <span className="text-zinc-500">Subtotal:</span>
-                    <span>{formatINR(printDoc.subtotal)}</span>
-                  </div>
+                  {printDoc.taxMode === 'CGST_SGST_INCLUSIVE' ? (
+                    <div className="flex justify-between">
+                      <span className="text-zinc-500">Taxable Value:</span>
+                      <span>{formatINR(printDoc.taxableAmount)}</span>
+                    </div>
+                  ) : (
+                    <div className="flex justify-between">
+                      <span className="text-zinc-500">Subtotal:</span>
+                      <span>{formatINR(printDoc.subtotal)}</span>
+                    </div>
+                  )}
                   {printDoc.discountAmount > 0 && (
                     <div className="flex justify-between text-emerald-700">
                       <span>Discount:</span>

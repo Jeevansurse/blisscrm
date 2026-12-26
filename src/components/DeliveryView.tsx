@@ -57,6 +57,8 @@ interface DeliveryViewProps {
       reason?: string;
       rescheduledDate?: string;
       cancelLinkedInvoice?: boolean;
+      customerAskedGstBill?: boolean;
+      billGivenAtDelivery?: boolean;
     }
   ) => Promise<void>;
   onUpdateAccountLocation?: (
@@ -110,6 +112,8 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
   const [upiProof, setUpiProof] = useState<{ dataUrl: string; compressedKB: number } | null>(null);
   const [compressingProof, setCompressingProof] = useState(false);
   const [updateShopPin, setUpdateShopPin] = useState(false);
+  const [askedGstBill, setAskedGstBill] = useState<boolean | null>(null);
+  const [billGiven, setBillGiven] = useState<boolean | null>(null);
   const [cancelReschedTarget, setCancelReschedTarget] = useState<{
     order: OrderRecord;
     mode: 'Cancelled' | 'Rescheduled';
@@ -605,6 +609,8 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
       reason?: string;
       rescheduledDate?: string;
       cancelLinkedInvoice?: boolean;
+      customerAskedGstBill?: boolean;
+      billGivenAtDelivery?: boolean;
     },
     fixPinOnDeliver = false
   ) => {
@@ -641,6 +647,8 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
       setCollectionNote('');
       setUpiProof(null);
       setUpdateShopPin(false);
+      setAskedGstBill(null);
+      setBillGiven(null);
       setActionReason('');
       setCancelLinkedInvoice(false);
     } catch (err: any) {
@@ -666,6 +674,8 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
     setUpiProof(null);
     setShowUpiQr(false);
     setUpdateShopPin(false);
+    setAskedGstBill(null);
+    setBillGiven(null);
     setErrorMsg(null);
   };
 
@@ -2247,6 +2257,68 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
               </label>
             )}
 
+            <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 space-y-3 text-xs">
+              <p className="font-semibold text-amber-950">GST Bill Check (Mandatory)</p>
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-medium text-zinc-800">
+                  1. Did customer ask for GST Bill?
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setAskedGstBill(true)}
+                    className={`min-h-[36px] rounded-lg border font-semibold cursor-pointer ${
+                      askedGstBill === true
+                        ? 'bg-emerald-700 text-white border-emerald-700'
+                        : 'bg-white text-zinc-700 border-zinc-200'
+                    }`}
+                  >
+                    Yes
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAskedGstBill(false)}
+                    className={`min-h-[36px] rounded-lg border font-semibold cursor-pointer ${
+                      askedGstBill === false
+                        ? 'bg-zinc-900 text-white border-zinc-900'
+                        : 'bg-white text-zinc-700 border-zinc-200'
+                    }`}
+                  >
+                    No
+                  </button>
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-medium text-zinc-800">
+                  2. Is Bill given to customer?
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setBillGiven(true)}
+                    className={`min-h-[36px] rounded-lg border font-semibold cursor-pointer ${
+                      billGiven === true
+                        ? 'bg-emerald-700 text-white border-emerald-700'
+                        : 'bg-white text-zinc-700 border-zinc-200'
+                    }`}
+                  >
+                    Yes
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBillGiven(false)}
+                    className={`min-h-[36px] rounded-lg border font-semibold cursor-pointer ${
+                      billGiven === false
+                        ? 'bg-zinc-900 text-white border-zinc-900'
+                        : 'bg-white text-zinc-700 border-zinc-200'
+                    }`}
+                  >
+                    No
+                  </button>
+                </div>
+              </div>
+            </div>
+
             {errorMsg && (
               <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
                 {errorMsg}
@@ -2367,6 +2439,68 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
               </label>
             )}
 
+            <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 space-y-3 text-xs">
+              <p className="font-semibold text-amber-950">GST Bill Check (Mandatory)</p>
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-medium text-zinc-800">
+                  1. Did customer ask for GST Bill?
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setAskedGstBill(true)}
+                    className={`min-h-[36px] rounded-lg border font-semibold cursor-pointer ${
+                      askedGstBill === true
+                        ? 'bg-emerald-700 text-white border-emerald-700'
+                        : 'bg-white text-zinc-700 border-zinc-200'
+                    }`}
+                  >
+                    Yes
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAskedGstBill(false)}
+                    className={`min-h-[36px] rounded-lg border font-semibold cursor-pointer ${
+                      askedGstBill === false
+                        ? 'bg-zinc-900 text-white border-zinc-900'
+                        : 'bg-white text-zinc-700 border-zinc-200'
+                    }`}
+                  >
+                    No
+                  </button>
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-medium text-zinc-800">
+                  2. Is Bill given to customer?
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setBillGiven(true)}
+                    className={`min-h-[36px] rounded-lg border font-semibold cursor-pointer ${
+                      billGiven === true
+                        ? 'bg-emerald-700 text-white border-emerald-700'
+                        : 'bg-white text-zinc-700 border-zinc-200'
+                    }`}
+                  >
+                    Yes
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBillGiven(false)}
+                    className={`min-h-[36px] rounded-lg border font-semibold cursor-pointer ${
+                      billGiven === false
+                        ? 'bg-zinc-900 text-white border-zinc-900'
+                        : 'bg-white text-zinc-700 border-zinc-200'
+                    }`}
+                  >
+                    No
+                  </button>
+                </div>
+              </div>
+            </div>
+
             {cancelReschedTarget.mode === 'Cancelled' &&
               cancelReschedTarget.order.invoiceNumber &&
               actualRole === 'superadmin' &&
@@ -2432,8 +2566,22 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
             onClick={(e) => e.stopPropagation()}
             onSubmit={(e) => {
               e.preventDefault();
+              if (askedGstBill === null || billGiven === null) {
+                setErrorMsg(
+                  'Please answer Yes or No for both GST Bill questions before confirming delivery.'
+                );
+                return;
+              }
               if (collectionChoice === 'credit') {
-                handleStatusUpdate(deliverModalOrder, 'Delivered', undefined, updateShopPin);
+                handleStatusUpdate(
+                  deliverModalOrder,
+                  'Delivered',
+                  {
+                    customerAskedGstBill: askedGstBill,
+                    billGivenAtDelivery: billGiven,
+                  },
+                  updateShopPin
+                );
                 return;
               }
               const amt = Math.max(0, Number(collectedAmount) || 0);
@@ -2453,6 +2601,8 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                   collectedMode,
                   collectionNote: collectionNote.trim() || undefined,
                   proofDataUrl: collectedMode === 'UPI' ? upiProof?.dataUrl : undefined,
+                  customerAskedGstBill: askedGstBill,
+                  billGivenAtDelivery: billGiven,
                 },
                 updateShopPin
               );
@@ -2650,6 +2800,68 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
               </label>
             )}
 
+            <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 space-y-3 text-xs">
+              <p className="font-semibold text-amber-950">GST Bill Check (Mandatory)</p>
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-medium text-zinc-800">
+                  1. Did customer ask for GST Bill?
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setAskedGstBill(true)}
+                    className={`min-h-[36px] rounded-lg border font-semibold cursor-pointer ${
+                      askedGstBill === true
+                        ? 'bg-emerald-700 text-white border-emerald-700'
+                        : 'bg-white text-zinc-700 border-zinc-200'
+                    }`}
+                  >
+                    Yes
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAskedGstBill(false)}
+                    className={`min-h-[36px] rounded-lg border font-semibold cursor-pointer ${
+                      askedGstBill === false
+                        ? 'bg-zinc-900 text-white border-zinc-900'
+                        : 'bg-white text-zinc-700 border-zinc-200'
+                    }`}
+                  >
+                    No
+                  </button>
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-medium text-zinc-800">
+                  2. Is Bill given to customer?
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setBillGiven(true)}
+                    className={`min-h-[36px] rounded-lg border font-semibold cursor-pointer ${
+                      billGiven === true
+                        ? 'bg-emerald-700 text-white border-emerald-700'
+                        : 'bg-white text-zinc-700 border-zinc-200'
+                    }`}
+                  >
+                    Yes
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBillGiven(false)}
+                    className={`min-h-[36px] rounded-lg border font-semibold cursor-pointer ${
+                      billGiven === false
+                        ? 'bg-zinc-900 text-white border-zinc-900'
+                        : 'bg-white text-zinc-700 border-zinc-200'
+                    }`}
+                  >
+                    No
+                  </button>
+                </div>
+              </div>
+            </div>
+
             {errorMsg && (
               <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
                 {errorMsg}
@@ -2671,6 +2883,8 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                 type="submit"
                 disabled={
                   busyId === deliverModalOrder.id ||
+                  askedGstBill === null ||
+                  billGiven === null ||
                   (collectionChoice === 'paid' &&
                     (Number(collectedAmount || 0) <= 0 ||
                       (collectedMode === 'UPI' && !upiProof?.dataUrl)))

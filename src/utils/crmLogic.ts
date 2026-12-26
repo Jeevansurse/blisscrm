@@ -1,4 +1,4 @@
-import { CustomerTier, StockSummaryItem, UserRole } from '../types';
+import { CustomerTier, StockSummaryItem, TaxMode, UserRole } from '../types';
 
 export interface ParsedImportRow {
   businessName: string;
@@ -250,7 +250,7 @@ export function calculateInvoiceTotals(
   items: InvoiceLineInput[],
   discountAmount: number,
   freightCharge: number,
-  taxMode: 'CGST_SGST' | 'IGST' | 'NONE'
+  taxMode: TaxMode
 ) {
   const round2 = (n: number) => Math.round(n * 100) / 100;
   let subtotal = 0;
@@ -279,9 +279,22 @@ export function calculateInvoiceTotals(
   const ratio = subtotal > 0 ? Math.max(0, (subtotal - discount) / subtotal) : 1;
 
   let totalTax = 0;
+  let taxableLinesSum = 0;
   const computedLines = normalized.map((line) => {
-    const taxableValue = round2(line.rawLine * ratio);
-    const taxAmount = taxMode === 'NONE' ? 0 : round2(taxableValue * (line.gstPct / 100));
+    const adjustedRaw = round2(line.rawLine * ratio);
+    let taxableValue: number;
+    let taxAmount: number;
+    let lineTotal: number;
+    if (taxMode === 'CGST_SGST_INCLUSIVE') {
+      taxableValue = round2(adjustedRaw / (1 + line.gstPct / 100));
+      taxAmount = round2(adjustedRaw - taxableValue);
+      lineTotal = adjustedRaw;
+    } else {
+      taxableValue = adjustedRaw;
+      taxAmount = taxMode === 'NONE' ? 0 : round2(taxableValue * (line.gstPct / 100));
+      lineTotal = round2(taxableValue + taxAmount);
+    }
+    taxableLinesSum = round2(taxableLinesSum + taxableValue);
     totalTax = round2(totalTax + taxAmount);
     return {
       productId: line.productId,
@@ -295,14 +308,27 @@ export function calculateInvoiceTotals(
       gstPct: line.gstPct,
       taxableValue,
       taxAmount,
-      lineTotal: round2(taxableValue + taxAmount),
+      lineTotal,
     };
   });
 
-  const taxableAmount = round2(Math.max(0, subtotal - discount) + freight);
-  const cgstAmount = taxMode === 'CGST_SGST' ? round2(totalTax / 2) : 0;
-  const sgstAmount = taxMode === 'CGST_SGST' ? round2(totalTax - cgstAmount) : 0;
-  const igstAmount = taxMode === 'IGST' ? totalTax : 0;
+  let taxableAmount: number;
+  let cgstAmount = 0;
+  let sgstAmount = 0;
+  let igstAmount = 0;
+  if (taxMode === 'CGST_SGST_INCLUSIVE') {
+    const freightTaxable = freight > 0 ? round2(freight / 1.05) : 0;
+    const freightTax = freight > 0 ? round2(freight - freightTaxable) : 0;
+    taxableAmount = round2(taxableLinesSum + freightTaxable);
+    totalTax = round2(totalTax + freightTax);
+    cgstAmount = round2(totalTax / 2);
+    sgstAmount = round2(totalTax - cgstAmount);
+  } else {
+    taxableAmount = round2(Math.max(0, subtotal - discount) + freight);
+    cgstAmount = taxMode === 'CGST_SGST' ? round2(totalTax / 2) : 0;
+    sgstAmount = taxMode === 'CGST_SGST' ? round2(totalTax - cgstAmount) : 0;
+    igstAmount = taxMode === 'IGST' ? totalTax : 0;
+  }
   const rawGrand = round2(taxableAmount + cgstAmount + sgstAmount + igstAmount);
   const grandTotal = Math.round(rawGrand);
   const roundOff = round2(grandTotal - rawGrand);
@@ -319,6 +345,11 @@ export function calculateInvoiceTotals(
     roundOff,
     grandTotal,
   };
+}
+
+export function getAccountSegment(tier?: string | null): 'B2C' | 'B2B' {
+  const t = (tier || '').trim().toLowerCase();
+  return t === 'wholesaler' || t === 'distributor' ? 'B2B' : 'B2C';
 }
 
 export const WHOLESALER_TRIAL_MOQ = 5000;

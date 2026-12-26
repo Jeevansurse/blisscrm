@@ -118,16 +118,78 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
         ) {
             $linkedOrderIds[(string)$lRow['order_id']] = true;
         }
+        $invOrderIds = array_values(array_unique(array_filter(array_map(
+            static fn($r) => (string)($r['order_id'] ?? ''),
+            $invRows
+        ))));
+        $invOrdFlags = [];
+        if (count($invOrderIds) > 0) {
+            $ophInv = implode(',', array_fill(0, count($invOrderIds), '?'));
+            $fStmt = $pdo->prepare("SELECT id, customer_asked_gst_bill, bill_given_at_delivery FROM orders WHERE id IN ($ophInv)");
+            $fStmt->execute($invOrderIds);
+            foreach ($fStmt->fetchAll() as $fr) {
+                $invOrdFlags[(string)$fr['id']] = [
+                    'asked' => $fr['customer_asked_gst_bill'] !== null ? (bool)(int)$fr['customer_asked_gst_bill'] : null,
+                    'given' => $fr['bill_given_at_delivery'] !== null ? (bool)(int)$fr['bill_given_at_delivery'] : null,
+                ];
+            }
+        }
+        $invPayModes = [];
+        $invPaySums = [];
+        if (count($invIds) > 0 || count($invOrderIds) > 0) {
+            $conds = [];
+            $bindVals = [];
+            if (count($invIds) > 0) {
+                $phI = implode(',', array_fill(0, count($invIds), '?'));
+                $conds[] = "invoice_id IN ($phI)";
+                array_push($bindVals, ...$invIds);
+            }
+            if (count($invOrderIds) > 0) {
+                $phO = implode(',', array_fill(0, count($invOrderIds), '?'));
+                $conds[] = "order_id IN ($phO)";
+                array_push($bindVals, ...$invOrderIds);
+            }
+            $vpStmt = $pdo->prepare(
+                "SELECT invoice_id, order_id, payment_mode, amount
+                 FROM party_payments
+                 WHERE entry_type = 'PAYMENT' AND verification_status = 'Verified' AND (" . implode(' OR ', $conds) . ')'
+            );
+            $vpStmt->execute($bindVals);
+            foreach ($vpStmt->fetchAll() as $vp) {
+                $modeRaw = (string)$vp['payment_mode'];
+                $ch = $modeRaw === 'Cash'
+                    ? 'Cash'
+                    : (in_array($modeRaw, ['UPI', 'NEFT/IMPS'], true) ? 'Online' : ($modeRaw === 'Cheque' ? 'Cheque' : 'Other'));
+                $amt = (float)$vp['amount'];
+                if (!empty($vp['invoice_id'])) {
+                    $k = 'inv:' . (string)$vp['invoice_id'];
+                    $invPayModes[$k][$ch] = true;
+                    $invPaySums[$k] = ($invPaySums[$k] ?? 0.0) + $amt;
+                }
+                if (!empty($vp['order_id'])) {
+                    $k = 'ord:' . (string)$vp['order_id'];
+                    $invPayModes[$k][$ch] = true;
+                    $invPaySums[$k] = ($invPaySums[$k] ?? 0.0) + $amt;
+                }
+            }
+        }
+
         $formattedInvoices = [];
         foreach ($invRows as $inv) {
             $id = (string)$inv['id'];
+            $oidStr = $inv['order_id'] !== null ? (string)$inv['order_id'] : null;
+            $chMap = ($invPayModes['inv:' . $id] ?? []) + ($oidStr ? ($invPayModes['ord:' . $oidStr] ?? []) : []);
+            $chKeys = array_keys($chMap);
+            $payChannel = count($chKeys) === 0 ? 'Unpaid' : (count($chKeys) === 1 ? $chKeys[0] : 'Mixed');
+            $paidAmt = round((float)($invPaySums['inv:' . $id] ?? ($oidStr ? ($invPaySums['ord:' . $oidStr] ?? 0.0) : 0.0)), 2);
+            $flags = $oidStr ? ($invOrdFlags[$oidStr] ?? null) : null;
             $formattedInvoices[] = [
                 'id' => $id,
                 'docType' => (string)$inv['doc_type'],
                 'docNumber' => (string)$inv['doc_number'],
                 'docDate' => (string)$inv['doc_date'],
                 'dueDate' => $inv['due_date'] !== null ? (string)$inv['due_date'] : null,
-                'orderId' => $inv['order_id'] !== null ? (string)$inv['order_id'] : null,
+                'orderId' => $oidStr,
                 'orderRef' => !empty($inv['order_ref'])
                     ? (string)$inv['order_ref']
                     : ('ORD-' . date('dmHi', strtotime((string)$inv['created_at'])) . '-' . strtoupper(substr($inv['order_id'] ?? $id, 0, 4))),
@@ -138,6 +200,11 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
                 'partyAddress' => $inv['party_address'] !== null ? (string)$inv['party_address'] : '',
                 'partyZone' => (string)$inv['party_zone'],
                 'partyTier' => (string)$inv['party_tier'],
+                'segment' => account_segment((string)$inv['party_tier']),
+                'paymentChannel' => $payChannel,
+                'paidAmount' => $paidAmt,
+                'customerAskedGstBill' => $flags ? $flags['asked'] : null,
+                'billGivenAtDelivery' => $flags ? $flags['given'] : null,
                 'bookedByName' => !empty($inv['booked_by_name']) ? (string)$inv['booked_by_name'] : null,
                 'taxMode' => (string)$inv['tax_mode'],
                 'subtotal' => (float)$inv['subtotal'],
@@ -376,6 +443,8 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
                 'totalAmount' => (float)$o['total_amount'],
                 'collectedAmount' => (float)($paidByOrder[$oid] ?? 0),
                 'hasTaxInvoice' => isset($linkedOrderIds[$oid]),
+                'customerAskedGstBill' => isset($o['customer_asked_gst_bill']) && $o['customer_asked_gst_bill'] !== null ? (bool)(int)$o['customer_asked_gst_bill'] : null,
+                'billGivenAtDelivery' => isset($o['bill_given_at_delivery']) && $o['bill_given_at_delivery'] !== null ? (bool)(int)$o['bill_given_at_delivery'] : null,
                 'items' => $ordItemsByOrder[$oid] ?? [],
             ];
         }
@@ -474,7 +543,7 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
         if (!in_array($docType, VALID_DOC_TYPES, true)) {
             json_response(400, ['error' => 'Invalid document type.']);
         }
-        $taxMode = (string)($body['taxMode'] ?? 'NONE');
+        $taxMode = (string)($body['taxMode'] ?? 'CGST_SGST_INCLUSIVE');
         if (!in_array($taxMode, VALID_TAX_MODES, true)) {
             json_response(400, ['error' => 'Invalid tax mode.']);
         }

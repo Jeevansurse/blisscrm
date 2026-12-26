@@ -163,4 +163,25 @@ $sigC = build_invoice_items_signature([
 assert_same($sigA, $sigB, 'identical SKU/qty/rate invoice signatures match regardless of item order or spacing');
 assert_same(true, $sigA !== $sigC, 'different SKU quantity changes signature');
 
+// 16. Inclusive 5% GST (CGST + SGST) reverse math & B2C/B2B segment helper
+$inc100 = calculate_invoice_totals([
+    ['itemName' => 'Test Item', 'fragrance' => 'Standard', 'qty' => 1, 'rate' => 100, 'gstPct' => 5],
+], 0.0, 0.0, 'CGST_SGST_INCLUSIVE');
+assert_same(95.24, $inc100['taxableAmount'], 'inclusive GST 100 taxableAmount = 95.24');
+assert_same(2.38, $inc100['cgstAmount'], 'inclusive GST 100 cgstAmount = 2.38');
+assert_same(2.38, $inc100['sgstAmount'], 'inclusive GST 100 sgstAmount = 2.38');
+assert_same(100.0, $inc100['grandTotal'], 'inclusive GST 100 grandTotal = 100');
+
+$inc180 = calculate_invoice_totals([
+    ['itemName' => 'Mixed 20gm Latkan', 'fragrance' => 'Mixed Assorted', 'qty' => 1, 'rate' => 180, 'gstPct' => 5],
+], 0.0, 0.0, 'CGST_SGST_INCLUSIVE');
+assert_same(171.43, $inc180['taxableAmount'], 'inclusive GST 180 taxableAmount = 171.43');
+assert_same(4.29, $inc180['cgstAmount'], 'inclusive GST 180 cgstAmount = 4.29');
+assert_same(4.28, $inc180['sgstAmount'], 'inclusive GST 180 sgstAmount = 4.28');
+assert_same(180.0, $inc180['grandTotal'], 'inclusive GST 180 grandTotal = 180');
+
+assert_same('B2C', account_segment('retailer'), 'retailer maps to B2C');
+assert_same('B2B', account_segment('wholesaler'), 'wholesaler maps to B2B');
+assert_same('B2B', account_segment('distributor'), 'distributor maps to B2B');
+
 echo "PHP_UNIT_TESTS_PASSED\n";

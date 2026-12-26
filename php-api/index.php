@@ -348,12 +348,17 @@ function format_account_row(array $a, ?array $stats, DateTimeImmutable $refDateO
         'contactPerson' => $a['contact_person'] !== null ? (string)$a['contact_person'] : null,
         'phone' => (string)$a['phone'],
         'accountType' => (string)$a['account_type'],
+        'segment' => account_segment((string)$a['account_type']),
         'zone' => (string)$a['zone'],
         'address' => $a['address'] !== null ? (string)$a['address'] : null,
+        'gstin' => isset($a['gstin']) && $a['gstin'] !== null ? (string)$a['gstin'] : '',
         'potentialTier' => $a['potential_tier'] !== null ? (string)$a['potential_tier'] : null,
+        'creditLimit' => isset($a['credit_limit']) && $a['credit_limit'] !== null ? (float)$a['credit_limit'] : null,
+        'creditDays' => isset($a['credit_days']) ? (int)$a['credit_days'] : 15,
         'latitude' => $a['latitude'] !== null ? (float)$a['latitude'] : null,
         'longitude' => $a['longitude'] !== null ? (float)$a['longitude'] : null,
         'isRepeatCustomer' => (bool)$a['is_repeat_customer'],
+        'isActive' => !isset($a['is_active']) || (bool)(int)$a['is_active'],
         'bookedOrderCount' => $stats ? (int)$stats['booked_order_count'] : 0,
         'lastDeliveredDate' => $lastDelivered,
         'daysSinceLastDelivery' => $daysSince,
@@ -655,14 +660,14 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
         $productMap[(int)$p['id']] = $p;
     }
 
-    // Smart zone-scoped & recent accounts (+ referenced order accounts)
-    $accountsTotalCount = (int)$pdo->query('SELECT COUNT(*) FROM accounts')->fetchColumn();
+    // Smart zone-scoped & recent active accounts (+ referenced order accounts)
+    $accountsTotalCount = (int)$pdo->query('SELECT COUNT(*) FROM accounts WHERE is_active = 1')->fetchColumn();
     $accountMap = [];
     $formattedAccounts = [];
     $listedAccountsRows = [];
 
     if ($isAdminOrManager) {
-        $listedAccountsRows = $pdo->query('SELECT * FROM accounts ORDER BY created_at DESC LIMIT 500')->fetchAll();
+        $listedAccountsRows = $pdo->query('SELECT * FROM accounts ORDER BY is_active DESC, created_at DESC LIMIT 500')->fetchAll();
     } elseif ($isRep) {
         $repZones = [];
         if (!empty($currentUser['assigned_zone'])) {
@@ -678,16 +683,15 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
             $zPh = implode(',', array_fill(0, count($repZones), '?'));
             $accStmt = $pdo->prepare(
                 "SELECT * FROM accounts
-                 WHERE zone IN ($zPh)
-                    OR DATE(created_at) = ?
-                    OR created_by = ?
+                 WHERE is_active = 1
+                   AND (zone IN ($zPh) OR DATE(created_at) = ? OR created_by = ?)
                  ORDER BY business_name ASC
                  LIMIT 300"
             );
             $accStmt->execute([...$repZones, $dateIST, $userId]);
             $listedAccountsRows = $accStmt->fetchAll();
         } else {
-            $listedAccountsRows = $pdo->query('SELECT * FROM accounts ORDER BY created_at DESC LIMIT 200')->fetchAll();
+            $listedAccountsRows = $pdo->query('SELECT * FROM accounts WHERE is_active = 1 ORDER BY created_at DESC LIMIT 200')->fetchAll();
         }
     }
 
@@ -909,6 +913,8 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
             'collectedMode' => $payStat ? $payStat['mode'] : null,
             'paymentVerificationStatus' => $payStat ? $payStat['status'] : null,
             'invoiceNumber' => $invNo,
+            'customerAskedGstBill' => isset($o['customer_asked_gst_bill']) && $o['customer_asked_gst_bill'] !== null ? (bool)(int)$o['customer_asked_gst_bill'] : null,
+            'billGivenAtDelivery' => isset($o['bill_given_at_delivery']) && $o['bill_given_at_delivery'] !== null ? (bool)(int)$o['bill_given_at_delivery'] : null,
             'createdAt' => iso_ist((string)$o['created_at']) ?? '',
             'accountName' => $acc ? (string)$acc['business_name'] : 'Unknown Outlet',
             'accountContactPerson' => ($acc && $acc['contact_person'] !== null) ? (string)$acc['contact_person'] : null,
@@ -1098,6 +1104,20 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
         }
     }
 
+    $formattedB2bApps = [];
+    try {
+        if ($isAdminOrManager) {
+            $appRows = $pdo->query("SELECT * FROM account_applications ORDER BY FIELD(status, 'Pending', 'Approved', 'Rejected'), created_at DESC LIMIT 100")->fetchAll();
+            $formattedB2bApps = array_map(static fn(array $r): array => format_account_application_row($r, $userMap), $appRows);
+        } elseif ($isRep) {
+            $appStmt = $pdo->prepare('SELECT * FROM account_applications WHERE requested_by = :uid ORDER BY created_at DESC LIMIT 50');
+            $appStmt->execute([':uid' => $userId]);
+            $formattedB2bApps = array_map(static fn(array $r): array => format_account_application_row($r, $userMap), $appStmt->fetchAll());
+        }
+    } catch (Throwable $e) {
+        $formattedB2bApps = [];
+    }
+
     return [
         'currentUser' => format_user($currentUser),
         'dateIST' => $dateIST,
@@ -1108,6 +1128,7 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
         'sampleProducts' => $formattedSampleProducts,
         'prices' => $formattedPrices,
         'accounts' => $formattedAccounts,
+        'b2bApplications' => $formattedB2bApps,
         'orders' => $formattedOrders,
         'pendingDispatchOrders' => $formattedPendingDispatchOrders,
         'deliveryOrders' => $formattedDeliveryOrders,
@@ -1375,6 +1396,8 @@ try {
                         'collectedMode' => $payStat ? $payStat['mode'] : null,
                         'paymentVerificationStatus' => $payStat ? $payStat['status'] : null,
                         'invoiceNumber' => $invNo,
+                        'customerAskedGstBill' => isset($o['customer_asked_gst_bill']) && $o['customer_asked_gst_bill'] !== null ? (bool)(int)$o['customer_asked_gst_bill'] : null,
+                        'billGivenAtDelivery' => isset($o['bill_given_at_delivery']) && $o['bill_given_at_delivery'] !== null ? (bool)(int)$o['bill_given_at_delivery'] : null,
                         'createdAt' => iso_ist((string)$o['created_at']) ?? '',
                         'accountName' => $acc ? (string)$acc['business_name'] : 'Unknown Outlet',
                         'accountContactPerson' => ($acc && $acc['contact_person'] !== null) ? (string)$acc['contact_person'] : null,
@@ -1451,14 +1474,19 @@ try {
 
         $where = [];
         $params = [];
+        $includeInactive = in_array((string)$user['role'], ['superadmin', 'marketing_coordinator'], true) && !empty($_GET['includeInactive']);
+        if (!$includeInactive) {
+            $where[] = 'is_active = 1';
+        }
         if ($q !== '') {
-            $where[] = '(business_name LIKE :q1 OR contact_person LIKE :q2 OR phone LIKE :q3 OR zone LIKE :q4 OR address LIKE :q5)';
+            $where[] = '(business_name LIKE :q1 OR contact_person LIKE :q2 OR phone LIKE :q3 OR zone LIKE :q4 OR address LIKE :q5 OR COALESCE(gstin, \'\') LIKE :q6)';
             $like = '%' . $q . '%';
             $params[':q1'] = $like;
             $params[':q2'] = $like;
             $params[':q3'] = $like;
             $params[':q4'] = $like;
             $params[':q5'] = $like;
+            $params[':q6'] = $like;
         }
         if ($tier !== 'all' && in_array($tier, VALID_TIERS, true)) {
             $where[] = 'account_type = :tier';

@@ -9,6 +9,14 @@ const DOC_BADGE_LABELS: Record<DocType, string> = {
   CHALLAN: 'DELIVERY CHALLAN',
 };
 
+function formatTaxBreakdownINR(amount: number | string): string {
+  const num = Number(amount || 0);
+  if (Math.abs(num - Math.round(num)) < 0.005) {
+    return formatINR(num);
+  }
+  return `₹${num.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
 function escapeHtml(val: string | number | null | undefined): string {
   return String(val ?? '')
     .replace(/&/g, '&amp;')
@@ -48,21 +56,25 @@ export function buildInvoicePrintHtml(
 
   const badgeText =
     inv.docType === 'TAX_INVOICE'
-      ? inv.taxMode === 'NONE'
-        ? 'BILL OF SUPPLY (NON-GST)'
-        : 'TAX INVOICE (GST)'
+      ? 'TAX INVOICE'
       : DOC_BADGE_LABELS[inv.docType];
 
   const badgeBg = inv.taxMode === 'NONE' ? '#18181b' : '#92400e';
   const showGstCol = inv.taxMode !== 'NONE';
+  const isInclusiveGst = inv.taxMode === 'CGST_SGST_INCLUSIVE';
+  const segmentLabel =
+    inv.segment ||
+    (inv.partyTier === 'wholesaler' || inv.partyTier === 'distributor' ? 'B2B' : 'B2C');
   const totalOuters = inv.items.reduce((sum, it) => sum + Number(it.qty || 0), 0);
 
   const taxRegimeText =
     inv.taxMode === 'NONE'
       ? 'Exclusive of GST (Non-GST)'
       : inv.taxMode === 'IGST'
-      ? 'IGST (5%)'
-      : 'CGST + SGST (2.5% + 2.5%)';
+      ? 'IGST (5% Extra)'
+      : inv.taxMode === 'CGST_SGST_INCLUSIVE'
+      ? '5% GST Included (CGST 2.5% + SGST 2.5%)'
+      : 'CGST + SGST (2.5% + 2.5% Extra)';
 
   const isCompactList = inv.items.length > 5;
 
@@ -120,12 +132,12 @@ export function buildInvoicePrintHtml(
 
     <div class="bill-grid">
       <div class="bill-left">
-        <span class="box-label">Bill To / Consignee:</span>
+        <span class="box-label">Bill To / Consignee (${escapeHtml(segmentLabel)}):</span>
         <span class="party-title">${escapeHtml(inv.partyName)}</span>
         <p class="meta-line">${
           inv.partyAddress ? `${escapeHtml(inv.partyAddress)} &middot; ` : ''
         }Zone: ${escapeHtml(inv.partyZone)} &middot; Ph: ${escapeHtml(inv.partyPhone)}${
-    inv.partyGstin ? ` &middot; GSTIN: ${escapeHtml(inv.partyGstin)}` : ''
+    inv.partyGstin ? ` &middot; <strong>GSTIN: ${escapeHtml(inv.partyGstin)}</strong>` : ''
   }</p>
       </div>
       <div class="bill-right">
@@ -193,9 +205,15 @@ export function buildInvoicePrintHtml(
       </div>
 
       <div class="totals num">
-        <div class="tot-line"><span style="color:#71717a">Subtotal:</span><span>${escapeHtml(
-          formatINR(inv.subtotal)
-        )}</span></div>
+        ${
+          isInclusiveGst
+            ? `<div class="tot-line"><span style="color:#71717a">Taxable Value:</span><span>${escapeHtml(
+                formatTaxBreakdownINR(inv.taxableAmount)
+              )}</span></div>`
+            : `<div class="tot-line"><span style="color:#71717a">Subtotal:</span><span>${escapeHtml(
+                formatINR(inv.subtotal)
+              )}</span></div>`
+        }
         ${
           inv.discountAmount > 0
             ? `<div class="tot-line" style="color:#15803d"><span>Discount:</span><span>-${escapeHtml(
@@ -212,22 +230,22 @@ export function buildInvoicePrintHtml(
         }
         ${
           showGstCol && inv.cgstAmount > 0
-            ? `<div class="tot-line"><span style="color:#71717a">CGST:</span><span>${escapeHtml(
-                formatINR(inv.cgstAmount)
+            ? `<div class="tot-line"><span style="color:#71717a">CGST (2.5%):</span><span>${escapeHtml(
+                formatTaxBreakdownINR(inv.cgstAmount)
               )}</span></div>`
             : ''
         }
         ${
           showGstCol && inv.sgstAmount > 0
-            ? `<div class="tot-line"><span style="color:#71717a">SGST:</span><span>${escapeHtml(
-                formatINR(inv.sgstAmount)
+            ? `<div class="tot-line"><span style="color:#71717a">SGST (2.5%):</span><span>${escapeHtml(
+                formatTaxBreakdownINR(inv.sgstAmount)
               )}</span></div>`
             : ''
         }
         ${
           showGstCol && inv.igstAmount > 0
             ? `<div class="tot-line"><span style="color:#71717a">IGST:</span><span>${escapeHtml(
-                formatINR(inv.igstAmount)
+                formatTaxBreakdownINR(inv.igstAmount)
               )}</span></div>`
             : ''
         }

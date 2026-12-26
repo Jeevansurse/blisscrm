@@ -6,16 +6,19 @@ declare(strict_types=1);
 
 function handle_field_routes(PDO $pdo, string $method, string $route): bool
 {
-    // POST /api/accounts
+    // POST /api/accounts (Sales Rep can directly add Retailer B2C only; Wholesaler/Distributor goes to Sales Manager & Super Admin approval)
     if ($method === 'POST' && $route === '/accounts') {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'marketing_coordinator', 'sales_rep']);
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'sales_manager', 'sales_rep']);
 
         $body = read_json_body();
         $businessName = trim((string)($body['businessName'] ?? ''));
         $phone = trim((string)($body['phone'] ?? ''));
         $accountType = (string)($body['accountType'] ?? '');
         $zone = trim((string)($body['zone'] ?? ''));
+        $gstin = isset($body['gstin']) && is_string($body['gstin'])
+            ? strtoupper(substr(trim($body['gstin']), 0, 32))
+            : '';
 
         if ($businessName === '') {
             json_response(400, ['error' => 'Shop / business name is required.']);
@@ -34,7 +37,8 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
         $contact = isset($body['contactPerson']) && is_string($body['contactPerson']) ? trim($body['contactPerson']) : null;
         $address = isset($body['address']) && is_string($body['address']) ? trim($body['address']) : null;
         $potential = isset($body['potentialTier']) && is_string($body['potentialTier']) ? trim($body['potentialTier']) : 'High';
-        $canRemoteAddAccount = in_array((string)$user['role'], ['superadmin', 'marketing_coordinator'], true);
+        $remarks = isset($body['remarks']) && is_string($body['remarks']) ? substr(trim($body['remarks']), 0, 500) : null;
+        $canRemoteAddAccount = in_array((string)$user['role'], ['superadmin', 'marketing_coordinator', 'sales_manager'], true);
         if ($canRemoteAddAccount) {
             $gpsPair = is_valid_gps_pair($body['latitude'] ?? null, $body['longitude'] ?? null);
             $lat = $gpsPair ? $gpsPair[0] : null;
@@ -47,9 +51,40 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
             );
         }
 
+        // Field Sales Reps cannot directly create B2B Wholesalers/Distributors — create pending approval request
+        if ((string)$user['role'] === 'sales_rep' && in_array($accountType, ['wholesaler', 'distributor'], true)) {
+            $appIns = $pdo->prepare(
+                'INSERT INTO account_applications
+                 (id, business_name, contact_person, phone, requested_tier, zone, address, gstin, potential_tier, latitude, longitude, remarks, status, requested_by)
+                 VALUES (:id, :name, :contact, :phone, :tier, :zone, :address, :gstin, :potential, :lat, :lng, :remarks, "Pending", :req_by)'
+            );
+            $appIns->execute([
+                ':id' => $id,
+                ':name' => $businessName,
+                ':contact' => $contact !== '' ? $contact : null,
+                ':phone' => $phone,
+                ':tier' => $accountType,
+                ':zone' => $zone,
+                ':address' => $address !== '' ? $address : null,
+                ':gstin' => $gstin !== '' ? $gstin : null,
+                ':potential' => $potential,
+                ':lat' => $lat,
+                ':lng' => $lng,
+                ':remarks' => $remarks !== '' ? $remarks : null,
+                ':req_by' => $user['id'],
+            ]);
+            $appSel = $pdo->prepare('SELECT * FROM account_applications WHERE id = :id');
+            $appSel->execute([':id' => $id]);
+            $appRow = $appSel->fetch();
+            json_response(201, [
+                'pendingApproval' => true,
+                'application' => format_account_application_row($appRow, [(string)$user['id'] => $user]),
+            ]);
+        }
+
         $ins = $pdo->prepare(
-            'INSERT INTO accounts (id, business_name, contact_person, phone, account_type, zone, address, potential_tier, latitude, longitude, is_repeat_customer, created_by)
-             VALUES (:id, :name, :contact, :phone, :type, :zone, :address, :potential, :lat, :lng, 0, :created_by)'
+            'INSERT INTO accounts (id, business_name, contact_person, phone, account_type, zone, address, gstin, potential_tier, latitude, longitude, is_repeat_customer, is_active, created_by)
+             VALUES (:id, :name, :contact, :phone, :type, :zone, :address, :gstin, :potential, :lat, :lng, 0, 1, :created_by)'
         );
         $ins->execute([
             ':id' => $id,
@@ -59,13 +94,13 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
             ':type' => $accountType,
             ':zone' => $zone,
             ':address' => $address !== '' ? $address : null,
+            ':gstin' => $gstin !== '' ? $gstin : null,
             ':potential' => $potential,
             ':lat' => $lat,
             ':lng' => $lng,
             ':created_by' => $user['id'],
         ]);
 
-        // Record map pin when physical GPS is captured (skip for office/digital remote buyer creation)
         if ($lat !== null && $lng !== null) {
             record_rep_location_pin(
                 $pdo,
@@ -87,14 +122,116 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
             'contactPerson' => $a['contact_person'],
             'phone' => (string)$a['phone'],
             'accountType' => (string)$a['account_type'],
+            'segment' => account_segment((string)$a['account_type']),
             'zone' => (string)$a['zone'],
             'address' => $a['address'],
+            'gstin' => $a['gstin'] !== null ? (string)$a['gstin'] : '',
             'potentialTier' => $a['potential_tier'],
             'latitude' => $a['latitude'] !== null ? (float)$a['latitude'] : null,
             'longitude' => $a['longitude'] !== null ? (float)$a['longitude'] : null,
             'isRepeatCustomer' => (bool)$a['is_repeat_customer'],
+            'isActive' => !isset($a['is_active']) || (bool)(int)$a['is_active'],
             'createdBy' => isset($a['created_by']) && $a['created_by'] !== null ? (string)$a['created_by'] : null,
             'createdAt' => iso_ist((string)$a['created_at']) ?? '',
+        ]);
+    }
+
+    // PATCH /api/account-applications/:id (Approve/Reject B2B Wholesaler/Distributor request by Sales Manager or Super Admin)
+    if ($method === 'PATCH' && preg_match('#^/account-applications/([^/]+)$#', $route, $m)) {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin', 'sales_manager', 'marketing_coordinator']);
+
+        $appId = $m[1];
+        if (!preg_match(UUID_RE, $appId)) {
+            json_response(400, ['error' => 'Invalid B2B application ID.']);
+        }
+        $body = read_json_body();
+        $action = (string)($body['action'] ?? '');
+        if (!in_array($action, ['Approve', 'Reject'], true)) {
+            json_response(400, ['error' => 'Action must be Approve or Reject.']);
+        }
+        $reviewNotes = isset($body['reviewNotes']) && is_string($body['reviewNotes'])
+            ? substr(trim($body['reviewNotes']), 0, 500)
+            : null;
+        $overrideTier = isset($body['requestedTier']) && in_array((string)$body['requestedTier'], ['wholesaler', 'distributor'], true)
+            ? (string)$body['requestedTier']
+            : null;
+
+        $pdo->beginTransaction();
+        try {
+            $sel = $pdo->prepare('SELECT * FROM account_applications WHERE id = :id LIMIT 1 FOR UPDATE');
+            $sel->execute([':id' => $appId]);
+            $app = $sel->fetch();
+            if (!$app) {
+                $pdo->rollBack();
+                json_response(404, ['error' => 'B2B application not found.']);
+            }
+            if ((string)$app['status'] !== 'Pending') {
+                $pdo->rollBack();
+                json_response(400, ['error' => 'This B2B application has already been reviewed.']);
+            }
+
+            $createdAccId = null;
+            if ($action === 'Approve') {
+                $createdAccId = uuidv4();
+                $finalTier = $overrideTier ?: (string)$app['requested_tier'];
+                $pdo->prepare(
+                    'INSERT INTO accounts
+                     (id, business_name, contact_person, phone, account_type, zone, address, gstin, potential_tier, latitude, longitude, is_repeat_customer, is_active, created_by)
+                     VALUES (:id, :name, :contact, :phone, :type, :zone, :address, :gstin, :potential, :lat, :lng, 0, 1, :created_by)'
+                )->execute([
+                    ':id' => $createdAccId,
+                    ':name' => (string)$app['business_name'],
+                    ':contact' => $app['contact_person'],
+                    ':phone' => (string)$app['phone'],
+                    ':type' => $finalTier,
+                    ':zone' => (string)$app['zone'],
+                    ':address' => $app['address'],
+                    ':gstin' => $app['gstin'] ?? null,
+                    ':potential' => $app['potential_tier'] ?? 'High',
+                    ':lat' => $app['latitude'],
+                    ':lng' => $app['longitude'],
+                    ':created_by' => (string)$app['requested_by'],
+                ]);
+                if ($app['latitude'] !== null && $app['longitude'] !== null) {
+                    record_rep_location_pin(
+                        $pdo,
+                        (string)$app['requested_by'],
+                        today_ist(),
+                        (float)$app['latitude'],
+                        (float)$app['longitude'],
+                        'shop_added',
+                        "Approved B2B {$finalTier}: {$app['business_name']} ({$app['zone']})"
+                    );
+                }
+            }
+
+            $pdo->prepare(
+                'UPDATE account_applications
+                 SET status = :st,
+                     reviewed_by = :rby,
+                     review_notes = :rnotes,
+                     created_account_id = :acc_id,
+                     reviewed_at = NOW()
+                 WHERE id = :id'
+            )->execute([
+                ':st' => $action === 'Approve' ? 'Approved' : 'Rejected',
+                ':rby' => $user['id'],
+                ':rnotes' => $reviewNotes !== '' ? $reviewNotes : null,
+                ':acc_id' => $createdAccId,
+                ':id' => $appId,
+            ]);
+            $pdo->commit();
+        } catch (Throwable $e) {
+            $pdo->rollBack();
+            throw $e;
+        }
+
+        json_response(200, [
+            'ok' => true,
+            'id' => $appId,
+            'status' => $action === 'Approve' ? 'Approved' : 'Rejected',
+            'createdAccountId' => $createdAccId,
         ]);
     }
 
@@ -167,10 +304,22 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
         $potential = array_key_exists('potentialTier', $body) && is_string($body['potentialTier'])
             ? trim($body['potentialTier'])
             : (string)$existing['potential_tier'];
+        $gstin = array_key_exists('gstin', $body)
+            ? (is_string($body['gstin']) ? strtoupper(substr(trim($body['gstin']), 0, 32)) : null)
+            : ($existing['gstin'] ?? null);
+        $creditLimit = array_key_exists('creditLimit', $body)
+            ? ($body['creditLimit'] === null || $body['creditLimit'] === '' ? null : max(0.0, (float)$body['creditLimit']))
+            : ($existing['credit_limit'] !== null ? (float)$existing['credit_limit'] : null);
+        $creditDays = array_key_exists('creditDays', $body) && is_numeric($body['creditDays'])
+            ? max(0, (int)$body['creditDays'])
+            : (int)($existing['credit_days'] ?? 15);
+        $isActive = array_key_exists('isActive', $body)
+            ? ((bool)$body['isActive'] ? 1 : 0)
+            : (isset($existing['is_active']) ? (int)$existing['is_active'] : 1);
 
         $upd = $pdo->prepare(
             'UPDATE accounts
-             SET business_name = :name, contact_person = :contact, phone = :phone, account_type = :type, zone = :zone, address = :address, potential_tier = :potential
+             SET business_name = :name, contact_person = :contact, phone = :phone, account_type = :type, zone = :zone, address = :address, gstin = :gstin, potential_tier = :potential, credit_limit = :climit, credit_days = :cdays, is_active = :active
              WHERE id = :id'
         );
         $upd->execute([
@@ -180,7 +329,11 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
             ':type' => $accountType,
             ':zone' => $zone,
             ':address' => ($address !== null && $address !== '') ? $address : null,
+            ':gstin' => ($gstin !== null && $gstin !== '') ? $gstin : null,
             ':potential' => $potential !== '' ? $potential : 'High',
+            ':climit' => $creditLimit !== null ? number_format($creditLimit, 2, '.', '') : null,
+            ':cdays' => $creditDays,
+            ':active' => $isActive,
             ':id' => $accId,
         ]);
 
@@ -192,14 +345,62 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
             'contactPerson' => $a['contact_person'],
             'phone' => (string)$a['phone'],
             'accountType' => (string)$a['account_type'],
+            'segment' => account_segment((string)$a['account_type']),
             'zone' => (string)$a['zone'],
             'address' => $a['address'],
+            'gstin' => $a['gstin'] !== null ? (string)$a['gstin'] : '',
             'potentialTier' => $a['potential_tier'],
+            'creditLimit' => $a['credit_limit'] !== null ? (float)$a['credit_limit'] : null,
+            'creditDays' => isset($a['credit_days']) ? (int)$a['credit_days'] : 15,
             'latitude' => $a['latitude'] !== null ? (float)$a['latitude'] : null,
             'longitude' => $a['longitude'] !== null ? (float)$a['longitude'] : null,
             'isRepeatCustomer' => (bool)$a['is_repeat_customer'],
+            'isActive' => !isset($a['is_active']) || (bool)(int)$a['is_active'],
             'createdBy' => isset($a['created_by']) && $a['created_by'] !== null ? (string)$a['created_by'] : null,
             'createdAt' => iso_ist((string)$a['created_at']) ?? '',
+        ]);
+    }
+
+    // DELETE /api/accounts/:id (Super Admin only: permanent delete if 0 orders/invoices; archive/deactivate if history exists)
+    if ($method === 'DELETE' && preg_match('#^/accounts/([^/]+)$#', $route, $m)) {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin']);
+
+        $accId = $m[1];
+        if (!preg_match(UUID_RE, $accId)) {
+            json_response(400, ['error' => 'Invalid shop/account ID.']);
+        }
+        $sel = $pdo->prepare('SELECT id, business_name FROM accounts WHERE id = :id LIMIT 1');
+        $sel->execute([':id' => $accId]);
+        $existing = $sel->fetch();
+        if (!$existing) {
+            json_response(404, ['error' => 'Shop account not found.']);
+        }
+
+        $ordStmt = $pdo->prepare('SELECT COUNT(*) FROM orders WHERE account_id = :id');
+        $ordStmt->execute([':id' => $accId]);
+        $invStmt = $pdo->prepare('SELECT COUNT(*) FROM invoices WHERE account_id = :id');
+        $invStmt->execute([':id' => $accId]);
+        $payStmt = $pdo->prepare('SELECT COUNT(*) FROM party_payments WHERE account_id = :id');
+        $payStmt->execute([':id' => $accId]);
+        $hasHistory = ((int)$ordStmt->fetchColumn() + (int)$invStmt->fetchColumn() + (int)$payStmt->fetchColumn()) > 0;
+
+        if ($hasHistory) {
+            $pdo->prepare('UPDATE accounts SET is_active = 0 WHERE id = :id')->execute([':id' => $accId]);
+            json_response(200, [
+                'ok' => true,
+                'deleted' => false,
+                'archived' => true,
+                'message' => "{$existing['business_name']} has existing orders/bills, so it was archived instead of deleting history.",
+            ]);
+        }
+
+        $pdo->prepare('DELETE FROM accounts WHERE id = :id')->execute([':id' => $accId]);
+        json_response(200, [
+            'ok' => true,
+            'deleted' => true,
+            'archived' => false,
+            'message' => "Deleted {$existing['business_name']} permanently.",
         ]);
     }
 
