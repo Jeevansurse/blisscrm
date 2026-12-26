@@ -110,12 +110,17 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
         }
 
         $linkedOrderIds = [];
+        foreach (
+            $pdo->query(
+                "SELECT DISTINCT order_id FROM invoices
+                 WHERE order_id IS NOT NULL AND doc_type = 'TAX_INVOICE' AND status != 'Cancelled'"
+            )->fetchAll() as $lRow
+        ) {
+            $linkedOrderIds[(string)$lRow['order_id']] = true;
+        }
         $formattedInvoices = [];
         foreach ($invRows as $inv) {
             $id = (string)$inv['id'];
-            if ($inv['order_id'] !== null && (string)$inv['status'] !== 'Cancelled' && (string)$inv['doc_type'] === 'TAX_INVOICE') {
-                $linkedOrderIds[(string)$inv['order_id']] = true;
-            }
             $formattedInvoices[] = [
                 'id' => $id,
                 'docType' => (string)$inv['doc_type'],
@@ -443,6 +448,28 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
         ensure_billing_settings($pdo);
 
         $body = read_json_body();
+        $idempotencyKey = isset($body['idempotencyKey']) && is_string($body['idempotencyKey'])
+            ? substr(trim($body['idempotencyKey']), 0, 100)
+            : null;
+        if ($idempotencyKey === '') {
+            $idempotencyKey = null;
+        }
+        if ($idempotencyKey !== null) {
+            try {
+                $idemStmt = $pdo->prepare('SELECT id, doc_number FROM invoices WHERE idempotency_key = :k LIMIT 1');
+                $idemStmt->execute([':k' => $idempotencyKey]);
+                $existingInv = $idemStmt->fetch();
+                if ($existingInv) {
+                    json_response(200, [
+                        'id' => (string)$existingInv['id'],
+                        'docNumber' => (string)$existingInv['doc_number'],
+                        'deduplicated' => true,
+                    ]);
+                }
+            } catch (Throwable $e) {
+                // idempotency_key column may not exist on older schemas prior to migration
+            }
+        }
         $docType = (string)($body['docType'] ?? 'TAX_INVOICE');
         if (!in_array($docType, VALID_DOC_TYPES, true)) {
             json_response(400, ['error' => 'Invalid document type.']);
@@ -549,10 +576,60 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
         $notes = isset($body['notes']) && is_string($body['notes']) ? substr(trim($body['notes']), 0, 1000) : null;
 
         $invId = uuidv4();
+        $incomingSig = build_invoice_items_signature($totals['items']);
         $pdo->beginTransaction();
         try {
             $setStmt = $pdo->query('SELECT * FROM billing_settings WHERE id = 1 FOR UPDATE');
             $setRow = $setStmt->fetch();
+
+            if ($docType === 'TAX_INVOICE') {
+                if ($orderId !== null) {
+                    $dupOrdStmt = $pdo->prepare(
+                        "SELECT doc_number, doc_date, grand_total
+                         FROM invoices
+                         WHERE order_id = :oid AND doc_type = 'TAX_INVOICE' AND status != 'Cancelled'
+                         LIMIT 1"
+                    );
+                    $dupOrdStmt->execute([':oid' => $orderId]);
+                    $dupOrd = $dupOrdStmt->fetch();
+                    if ($dupOrd) {
+                        $pdo->rollBack();
+                        json_response(409, [
+                            'error' => "Duplicate blocked: Tax Invoice {$dupOrd['doc_number']} (Rs." . number_format((float)$dupOrd['grand_total'], 2) . ") is already generated for this order on {$dupOrd['doc_date']}. Refresh to view it.",
+                        ]);
+                    }
+                }
+
+                $candStmt = $pdo->prepare(
+                    "SELECT id, doc_number, grand_total
+                     FROM invoices
+                     WHERE account_id = :aid
+                       AND doc_date = :ddate
+                       AND doc_type = 'TAX_INVOICE'
+                       AND status != 'Cancelled'
+                       AND ABS(grand_total - :grand) < 0.01"
+                );
+                $candStmt->execute([
+                    ':aid' => $accountId,
+                    ':ddate' => $docDate,
+                    ':grand' => number_format($totals['grandTotal'], 2, '.', ''),
+                ]);
+                $candidates = $candStmt->fetchAll();
+                if (count($candidates) > 0) {
+                    $itemLookupStmt = $pdo->prepare('SELECT product_id, item_name, fragrance, qty, rate FROM invoice_items WHERE invoice_id = :iid');
+                    foreach ($candidates as $cand) {
+                        $itemLookupStmt->execute([':iid' => (string)$cand['id']]);
+                        $candSig = build_invoice_items_signature($itemLookupStmt->fetchAll());
+                        if ($candSig !== '' && $candSig === $incomingSig) {
+                            $pdo->rollBack();
+                            json_response(409, [
+                                'error' => "Duplicate blocked: Tax Invoice {$cand['doc_number']} already exists for {$acc['business_name']} on {$docDate} with the exact same SKUs, quantities, and amount (Rs." . number_format((float)$cand['grand_total'], 2) . ').',
+                            ]);
+                        }
+                    }
+                }
+            }
+
             if ($docType === 'ESTIMATE') {
                 $prefix = (string)($setRow['estimate_prefix'] ?? 'EST-');
                 $seq = (int)($setRow['next_estimate_seq'] ?? 1);
@@ -572,12 +649,13 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
 
             $insInv = $pdo->prepare(
                 'INSERT INTO invoices
-                 (id, doc_type, doc_number, doc_date, due_date, order_id, order_ref, account_id, party_name, party_gstin, party_phone, party_address, party_zone, party_tier, booked_by_name, tax_mode, subtotal, discount_amount, freight_charge, taxable_amount, cgst_amount, sgst_amount, igst_amount, round_off, grand_total, status, notes, created_by)
+                 (id, idempotency_key, doc_type, doc_number, doc_date, due_date, order_id, order_ref, account_id, party_name, party_gstin, party_phone, party_address, party_zone, party_tier, booked_by_name, tax_mode, subtotal, discount_amount, freight_charge, taxable_amount, cgst_amount, sgst_amount, igst_amount, round_off, grand_total, status, notes, created_by)
                  VALUES
-                 (:id, :dtype, :dnum, :ddate, :due, :oid, :oref, :aid, :pname, :pgstin, :pphone, :paddr, :pzone, :ptier, :bby, :tmode, :sub, :disc, :frt, :taxable, :cgst, :sgst, :igst, :rnd, :grand, "Issued", :notes, :uid)'
+                 (:id, :idem, :dtype, :dnum, :ddate, :due, :oid, :oref, :aid, :pname, :pgstin, :pphone, :paddr, :pzone, :ptier, :bby, :tmode, :sub, :disc, :frt, :taxable, :cgst, :sgst, :igst, :rnd, :grand, "Issued", :notes, :uid)'
             );
             $insInv->execute([
                 ':id' => $invId,
+                ':idem' => $idempotencyKey,
                 ':dtype' => $docType,
                 ':dnum' => $docNumber,
                 ':ddate' => $docDate,

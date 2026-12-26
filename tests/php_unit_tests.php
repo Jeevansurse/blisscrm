@@ -147,4 +147,20 @@ $skDisabled = calculate_sankranti_offer('retailer', '2026-12-24', [
 assert_same(0, $skDisabled['totalFreeLatkanPcs'], 'global toggle OFF suppresses free latkan pcs');
 assert_same('', $skDisabled['summaryLabel'], 'global toggle OFF leaves summaryLabel empty');
 
+// 15. Invoice duplicate signature normalization (order-independent, case-insensitive fragrance)
+$sigA = build_invoice_items_signature([
+    ['productId' => 13, 'itemName' => 'Mixed 20gm Latkan', 'fragrance' => 'Mixed Assorted', 'qty' => 1, 'rate' => 180],
+    ['productId' => 14, 'itemName' => 'Mixed 115 gm Zipper', 'fragrance' => 'Mixed Assorted', 'qty' => 2, 'rate' => 840],
+]);
+$sigB = build_invoice_items_signature([
+    ['product_id' => 14, 'item_name' => 'Mixed 115 gm Zipper', 'fragrance' => ' mixed assorted ', 'qty' => 2, 'rate' => '840.00'],
+    ['product_id' => 13, 'item_name' => 'Mixed 20gm Latkan', 'fragrance' => 'MIXED ASSORTED', 'qty' => 1, 'rate' => '180.0'],
+]);
+$sigC = build_invoice_items_signature([
+    ['productId' => 13, 'itemName' => 'Mixed 20gm Latkan', 'fragrance' => 'Mixed Assorted', 'qty' => 2, 'rate' => 180],
+    ['productId' => 14, 'itemName' => 'Mixed 115 gm Zipper', 'fragrance' => 'Mixed Assorted', 'qty' => 2, 'rate' => 840],
+]);
+assert_same($sigA, $sigB, 'identical SKU/qty/rate invoice signatures match regardless of item order or spacing');
+assert_same(true, $sigA !== $sigC, 'different SKU quantity changes signature');
+
 echo "PHP_UNIT_TESTS_PASSED\n";

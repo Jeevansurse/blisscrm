@@ -109,6 +109,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
 
   // Invoice/Estimate/Challan Draft Modal
   const [draftModal, setDraftModal] = useState<{
+    idempotencyKey: string;
     docType: DocType;
     taxMode: TaxMode;
     accountId: string;
@@ -278,8 +279,14 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
     });
   };
 
+  const makeDocIdempotencyKey = () =>
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `doc-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
   const openOrderToDocument = (ord: BillableOrderSummary, docType: DocType) => {
     const settings = overview?.settings;
+    setErrorMsg(null);
     // Default ALL bills to Non-GST (Exclusive of GST); authorised roles can toggle GST ON in modal
     const taxMode: TaxMode = 'NONE';
     const defHsn = settings?.defaultHsn || '33074100';
@@ -291,6 +298,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
       bootstrapData.sankrantiOfferEnabled !== false
     );
     setDraftModal({
+      idempotencyKey: makeDocIdempotencyKey(),
       docType,
       taxMode,
       accountId: ord.accountId,
@@ -319,11 +327,13 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
 
   const openCustomDocument = (docType: DocType) => {
     const settings = overview?.settings;
+    setErrorMsg(null);
     const taxMode: TaxMode = 'NONE';
     const firstAcc = overview?.partyLedgers[0] || bootstrapData.accounts[0];
     const firstProd = bootstrapData.products[0];
     const nowTag = String(Date.now()).slice(-4);
     setDraftModal({
+      idempotencyKey: makeDocIdempotencyKey(),
       docType,
       taxMode,
       accountId:
@@ -359,9 +369,11 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
 
   const openConvertEstimate = (est: InvoiceRecord) => {
     const settings = overview?.settings;
+    setErrorMsg(null);
     const taxMode: TaxMode = est.taxMode && est.taxMode !== 'NONE' ? est.taxMode : 'NONE';
     const defGst = taxMode === 'NONE' ? 0 : settings?.defaultGstPct ?? 5;
     setDraftModal({
+      idempotencyKey: makeDocIdempotencyKey(),
       docType: 'TAX_INVOICE',
       taxMode,
       accountId: est.accountId,
@@ -2675,13 +2687,18 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
               setSavingDoc(true);
               setErrorMsg(null);
               try {
-                const res = await callAccounting<{ id: string; docNumber: string }>(
+                const res = await callAccounting<{ id: string; docNumber: string; deduplicated?: boolean }>(
                   '/api/accounting/invoices',
                   'POST',
                   draftModal
                 );
+                await onRefreshBootstrap?.();
                 setDraftModal(null);
-                setNotice(`Created ${DOC_TYPE_LABELS[draftModal.docType]} ${res.docNumber}.`);
+                setNotice(
+                  res.deduplicated
+                    ? `${DOC_TYPE_LABELS[draftModal.docType]} ${res.docNumber} was already saved (prevented duplicate).`
+                    : `Created ${DOC_TYPE_LABELS[draftModal.docType]} ${res.docNumber}.`
+                );
               } catch (err: any) {
                 setErrorMsg(err?.message || 'Could not create billing document.');
               } finally {
@@ -2970,10 +2987,19 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
               </div>
             </div>
 
+            {errorMsg && (
+              <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+                {errorMsg}
+              </div>
+            )}
+
             <div className="flex gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => setDraftModal(null)}
+                onClick={() => {
+                  setDraftModal(null);
+                  setErrorMsg(null);
+                }}
                 className="flex-1 min-h-[42px] rounded-xl border border-zinc-200 text-xs font-semibold text-zinc-700 cursor-pointer"
               >
                 Cancel

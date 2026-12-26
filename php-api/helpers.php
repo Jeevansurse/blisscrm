@@ -520,3 +520,23 @@ function sync_active_tax_invoice_for_order(PDO $pdo, array $invRow, array $valid
 
     return (string)$invRow['doc_number'];
 }
+
+/**
+ * Builds a deterministic fingerprint for invoice line items (SKU/Name + Fragrance + Qty + Rate)
+ * so exact duplicate bills for the same party and grand total can be rejected reliably.
+ */
+function build_invoice_items_signature(array $items): string
+{
+    $parts = [];
+    foreach ($items as $it) {
+        $pid = $it['productId'] ?? ($it['product_id'] ?? null);
+        $name = strtolower(trim((string)($it['itemName'] ?? ($it['item_name'] ?? ''))));
+        $skuKey = ($pid !== null && (int)$pid > 0) ? ('pid:' . (int)$pid) : ('name:' . $name);
+        $frag = strtolower(trim((string)($it['fragrance'] ?? 'standard')));
+        $qty = max(1, (int)($it['qty'] ?? 1));
+        $rate = number_format((float)($it['rate'] ?? 0.0), 2, '.', '');
+        $parts[] = "{$skuKey}|{$frag}|{$qty}|{$rate}";
+    }
+    sort($parts, SORT_STRING);
+    return implode(';;', $parts);
+}
