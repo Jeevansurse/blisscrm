@@ -130,6 +130,7 @@ export interface OrderRecord {
   deliveryTripId?: string | null;
   returnedQtyOuters?: number;
   deliveryReturnReason?: string | null;
+  applySankrantiOffer?: boolean | null;
   createdAt: string;
   accountName: string;
   accountContactPerson: string | null;
@@ -406,12 +407,17 @@ export interface BillingSettings {
   ifscCode: string;
   upiId: string;
   invoicePrefix: string;
+  b2cInvoicePrefix?: string;
+  b2bInvoicePrefix?: string;
   estimatePrefix: string;
   challanPrefix: string;
   creditNotePrefix?: string;
   defaultHsn: string;
   defaultGstPct: number;
   nextInvoiceSeq: number;
+  nextB2cInvoiceSeq?: number;
+  nextB2bInvoiceSeq?: number;
+  b2cB2bSeriesStartDate?: string;
   nextEstimateSeq: number;
   nextChallanSeq: number;
   nextCreditNoteSeq?: number;
@@ -540,6 +546,7 @@ export interface BillableOrderSummary {
   hasTaxInvoice: boolean;
   customerAskedGstBill?: boolean | null;
   billGivenAtDelivery?: boolean | null;
+  applySankrantiOffer?: boolean | null;
   items: Array<{
     productId: number;
     productName: string;

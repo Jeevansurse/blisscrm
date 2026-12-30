@@ -64,7 +64,10 @@ $regPass = evaluate_wholesaler_moq('wholesaler', 1, 20000.0);
 assert_eq(true, $regPass['qualified'], 'Wholesaler subsequent order >= 20000 qualifies');
 $margins = calculate_uniform_margin_rates(180.0);
 assert_eq(159.3, $margins['wholesaler'], '11.5% wholesaler margin on 180 = 159.3');
-assert_eq(152.4, $margins['distributor'], '15.35% distributor margin on 180 = 152.4');
+assert_eq(151.2, $margins['distributor'], '16% distributor margin on 180 = 151.2');
+$marginsZipper = calculate_uniform_margin_rates(840.0);
+assert_eq(743.4, $marginsZipper['wholesaler'], '11.5% wholesaler margin on 840 = 743.4');
+assert_eq(705.6, $marginsZipper['distributor'], '16% distributor margin on 840 = 705.6');
 
 // 5. GSTIN & State code validation
 assert_true(is_valid_gstin('27ALLPL1666M1ZJ'), 'AI Enterprises GSTIN valid');
@@ -93,6 +96,35 @@ assert_true(in_array('IGST_INCLUSIVE', VALID_TAX_MODES, true), 'IGST_INCLUSIVE t
 assert_eq('Marketing Coordinator', format_public_actor_name(['full_name' => 'Super Admin', 'role' => 'superadmin']), 'Super Admin name masked for frontend viewers');
 assert_eq('Office / Digital Desk (Marketing Coordinator)', format_order_rep_label(['full_name' => 'Super Admin', 'role' => 'superadmin']), 'Super Admin order desk masked as Marketing Coordinator');
 assert_eq('Mr. Nagori Saiffuddin', format_order_rep_label(['full_name' => 'Mr. Nagori Saiffuddin', 'role' => 'sales_rep']), 'Sales rep name preserved');
+
+// 10. New Year B2C / B2B Tax Invoice series (effective 2027-01-01) & per-order offer override
+$testSettings = [
+    'invoice_prefix' => 'INV-',
+    'b2c_invoice_prefix' => 'AIEB2C',
+    'b2b_invoice_prefix' => 'AIEB2B',
+    'estimate_prefix' => 'EST-',
+    'challan_prefix' => 'DC-',
+    'credit_note_prefix' => 'CN-',
+    'next_invoice_seq' => 19,
+    'next_b2c_invoice_seq' => 1,
+    'next_b2b_invoice_seq' => 4,
+    'b2c_b2b_series_start_date' => '2027-01-01',
+    'next_estimate_seq' => 2,
+    'next_challan_seq' => 3,
+    'next_credit_note_seq' => 5,
+];
+$decBill = resolve_invoice_series_target('TAX_INVOICE', '2026-12-31', $testSettings, 'retailer', '');
+assert_eq('INV-0019', $decBill['docNumber'], 'Pre-2027 tax invoice preserves INV- series');
+$janB2c = resolve_invoice_series_target('TAX_INVOICE', '2027-01-01', $testSettings, 'retailer', '');
+assert_eq('AIEB2C0001', $janB2c['docNumber'], '2027-01-01 retailer invoice uses AIEB2C0001');
+assert_eq('next_b2c_invoice_seq', $janB2c['seqCol'], 'B2C increments next_b2c_invoice_seq');
+$janB2bTier = resolve_invoice_series_target('TAX_INVOICE', '2027-01-01', $testSettings, 'wholesaler', '');
+assert_eq('AIEB2B0004', $janB2bTier['docNumber'], '2027-01-01 wholesaler invoice uses AIEB2B series');
+$janB2bGstin = resolve_invoice_series_target('TAX_INVOICE', '2027-01-01', $testSettings, 'retailer', '27ALLPL1666M1ZJ');
+assert_eq('AIEB2B0004', $janB2bGstin['docNumber'], '2027-01-01 GSTIN buyer uses AIEB2B series');
+assert_eq(false, resolve_order_sankranti_enabled(0, true), 'Per-order Force OFF overrides global ON');
+assert_eq(true, resolve_order_sankranti_enabled(1, false), 'Per-order Force ON overrides global OFF');
+assert_eq(true, resolve_order_sankranti_enabled(null, true), 'Per-order Auto inherits global ON');
 
 echo "Bliss CRM PHP Smoke Tests: {$passed} passed, {$failed} failed.\n";
 exit($failed > 0 ? 1 : 0);

@@ -232,12 +232,13 @@ function calculate_invoice_totals(
 const WHOLESALER_TRIAL_MOQ = 5000.0;
 const WHOLESALER_REGULAR_MOQ = 20000.0;
 const WHOLESALER_MARGIN_PCT = 11.5;
-const DISTRIBUTOR_MARGIN_PCT = 15.35;
+const DISTRIBUTOR_MARGIN_PCT = 16.0;
+const NEW_INVOICE_SERIES_START_DATE = '2027-01-01';
 const SANKRANTI_OFFER_START = '2026-12-06';
 const SANKRANTI_OFFER_END = '2027-01-14';
 
 /**
- * Computes exact 1-decimal Wholesaler (11.5% off) & Distributor (15.35% off) rates from Excl-GST Retailer rate.
+ * Computes exact 1-decimal Wholesaler (11.5% off) & Distributor (16% off) rates from Excl-GST Retailer rate.
  */
 function calculate_uniform_margin_rates(float $retailerRate): array
 {
@@ -763,4 +764,124 @@ function resolve_google_maps_coords(string $raw): ?array
         break;
     }
     return null;
+}
+
+function resolve_order_sankranti_enabled(mixed $orderOverride, bool $globalEnabled): bool
+{
+    if ($orderOverride === null || $orderOverride === '') {
+        return $globalEnabled;
+    }
+    if (is_bool($orderOverride)) {
+        return $orderOverride;
+    }
+    return (int)$orderOverride === 1;
+}
+
+function ensure_orders_offer_column(PDO $pdo): void
+{
+    static $checked = false;
+    if ($checked) {
+        return;
+    }
+    $checked = true;
+    try {
+        $col = $pdo->query("SHOW COLUMNS FROM orders LIKE 'apply_sankranti_offer'")->fetch();
+        if (!$col) {
+            $pdo->exec('ALTER TABLE orders ADD COLUMN apply_sankranti_offer TINYINT(1) NULL DEFAULT NULL AFTER delivery_return_reason');
+        }
+    } catch (Throwable $e) {
+        // Ignore if database already has column or lacks DDL privileges
+    }
+}
+
+/**
+ * Resolves prefix, sequence counter column, and starting number for invoices/docs.
+ * Tax Invoices dated on or after b2c_b2b_series_start_date (2027-01-01) split cleanly
+ * into separate AIEB2C0001 and AIEB2B0001 sequential series.
+ */
+function resolve_invoice_series_target(
+    string $docType,
+    string $docDate,
+    array $settingsRow,
+    string $partyTier,
+    ?string $buyerGstin
+): array {
+    if ($docType === 'ESTIMATE') {
+        $prefix = (string)($settingsRow['estimate_prefix'] ?? 'EST-');
+        $seq = max(1, (int)($settingsRow['next_estimate_seq'] ?? 1));
+        $seqCol = 'next_estimate_seq';
+        return [
+            'prefix' => $prefix,
+            'seq' => $seq,
+            'seqCol' => $seqCol,
+            'segment' => 'ESTIMATE',
+            'docNumber' => $prefix . str_pad((string)$seq, 4, '0', STR_PAD_LEFT),
+        ];
+    }
+    if ($docType === 'CHALLAN') {
+        $prefix = (string)($settingsRow['challan_prefix'] ?? 'DC-');
+        $seq = max(1, (int)($settingsRow['next_challan_seq'] ?? 1));
+        $seqCol = 'next_challan_seq';
+        return [
+            'prefix' => $prefix,
+            'seq' => $seq,
+            'seqCol' => $seqCol,
+            'segment' => 'CHALLAN',
+            'docNumber' => $prefix . str_pad((string)$seq, 4, '0', STR_PAD_LEFT),
+        ];
+    }
+    if ($docType === 'CREDIT_NOTE') {
+        $prefix = (string)($settingsRow['credit_note_prefix'] ?? 'CN-');
+        $seq = max(1, (int)($settingsRow['next_credit_note_seq'] ?? 1));
+        $seqCol = 'next_credit_note_seq';
+        return [
+            'prefix' => $prefix,
+            'seq' => $seq,
+            'seqCol' => $seqCol,
+            'segment' => 'CREDIT_NOTE',
+            'docNumber' => $prefix . str_pad((string)$seq, 4, '0', STR_PAD_LEFT),
+        ];
+    }
+
+    $seriesStartDate = trim((string)($settingsRow['b2c_b2b_series_start_date'] ?? NEW_INVOICE_SERIES_START_DATE));
+    if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $seriesStartDate) !== 1) {
+        $seriesStartDate = NEW_INVOICE_SERIES_START_DATE;
+    }
+    $cleanGstin = strtoupper(trim((string)($buyerGstin ?? '')));
+    $isB2B = account_segment($partyTier) === 'B2B' || ($cleanGstin !== '' && is_valid_gstin($cleanGstin));
+
+    if ($docDate >= $seriesStartDate) {
+        if ($isB2B) {
+            $prefix = trim((string)($settingsRow['b2b_invoice_prefix'] ?? 'AIEB2B')) ?: 'AIEB2B';
+            $seq = max(1, (int)($settingsRow['next_b2b_invoice_seq'] ?? 1));
+            $seqCol = 'next_b2b_invoice_seq';
+            return [
+                'prefix' => $prefix,
+                'seq' => $seq,
+                'seqCol' => $seqCol,
+                'segment' => 'B2B',
+                'docNumber' => $prefix . str_pad((string)$seq, 4, '0', STR_PAD_LEFT),
+            ];
+        }
+        $prefix = trim((string)($settingsRow['b2c_invoice_prefix'] ?? 'AIEB2C')) ?: 'AIEB2C';
+        $seq = max(1, (int)($settingsRow['next_b2c_invoice_seq'] ?? 1));
+        $seqCol = 'next_b2c_invoice_seq';
+        return [
+            'prefix' => $prefix,
+            'seq' => $seq,
+            'seqCol' => $seqCol,
+            'segment' => 'B2C',
+            'docNumber' => $prefix . str_pad((string)$seq, 4, '0', STR_PAD_LEFT),
+        ];
+    }
+
+    $prefix = (string)($settingsRow['invoice_prefix'] ?? 'INV-');
+    $seq = max(1, (int)($settingsRow['next_invoice_seq'] ?? 1));
+    return [
+        'prefix' => $prefix,
+        'seq' => $seq,
+        'seqCol' => 'next_invoice_seq',
+        'segment' => $isB2B ? 'B2B' : 'B2C',
+        'docNumber' => $prefix . str_pad((string)$seq, 4, '0', STR_PAD_LEFT),
+    ];
 }

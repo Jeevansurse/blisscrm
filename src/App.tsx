@@ -772,6 +772,13 @@ export default function App() {
                   onCreateAccount={(payload) => authedCall('/api/accounts', 'POST', payload)}
                   onBeatCheckin={(payload) => authedCall('/api/beats/checkin', 'POST', payload)}
                   onLogShopSample={(payload) => authedCall('/api/shop-samples', 'POST', payload)}
+                  onToggleSankrantiOffer={
+                    actualRole === 'superadmin'
+                      ? async (enabled) => {
+                          await authedCall('/api/settings/sankranti-offer', 'PATCH', { enabled });
+                        }
+                      : undefined
+                  }
                   onSearchAccounts={(q) => searchAccounts(q, 'all', 50)}
                   onResolveMapCoords={async (input) => {
                     const token = getToken();

@@ -37,6 +37,7 @@ import {
   calculateSankrantiOffer,
   InvoiceLineInput,
   maskSuperadminDisplay,
+  resolveOrderSankrantiEnabled,
 } from '../utils/crmLogic';
 import { compressStorefrontPhoto } from '../utils/imageCompress';
 import { isValidNumericDraft, NumInput } from './NumInput';
@@ -301,7 +302,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
       ord.accountType,
       ord.orderDate,
       ord.items,
-      bootstrapData.sankrantiOfferEnabled !== false
+      resolveOrderSankrantiEnabled(ord.applySankrantiOffer, bootstrapData.sankrantiOfferEnabled !== false)
     );
     setDraftModal({
       idempotencyKey: makeDocIdempotencyKey(),
@@ -1665,7 +1666,10 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                                     o.accountType,
                                     o.orderDate,
                                     o.items,
-                                    bootstrapData.sankrantiOfferEnabled !== false
+                                    resolveOrderSankrantiEnabled(
+                                      o.applySankrantiOffer,
+                                      bootstrapData.sankrantiOfferEnabled !== false
+                                    )
                                   );
                                   return sk.totalFreeLatkanPcs > 0 ? (
                                     <span className="mt-0.5 inline-block px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 border border-emerald-300 text-[10px] font-semibold">
@@ -1825,7 +1829,10 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                                     o.accountType,
                                     o.orderDate,
                                     o.items,
-                                    bootstrapData.sankrantiOfferEnabled !== false
+                                    resolveOrderSankrantiEnabled(
+                                      o.applySankrantiOffer,
+                                      bootstrapData.sankrantiOfferEnabled !== false
+                                    )
                                   );
                                   return sk.totalFreeLatkanPcs > 0 ? (
                                     <span className="ml-1.5 inline-block px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 border border-emerald-300 text-[10px] font-semibold">
@@ -3184,6 +3191,64 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                 }
                 className="w-full min-h-[40px] border border-zinc-200 rounded-lg px-3 bg-zinc-50 font-mono-num"
               />
+            </div>
+
+            <div className="sm:col-span-2 pt-2 border-t border-zinc-200 grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-[11px] text-zinc-600 mb-1">
+                  B2C Series Prefix (Next: {String(settingsDraft.nextB2cInvoiceSeq ?? 1).padStart(4, '0')})
+                </label>
+                <input
+                  disabled={!canEditAccounting}
+                  value={settingsDraft.b2cInvoicePrefix ?? 'AIEB2C'}
+                  onChange={(e) =>
+                    setSettingsDraft({ ...settingsDraft, b2cInvoicePrefix: e.target.value })
+                  }
+                  placeholder="AIEB2C"
+                  className="w-full min-h-[40px] border border-zinc-200 rounded-lg px-3 bg-zinc-50 font-mono-num uppercase"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-zinc-600 mb-1">
+                  B2B Series Prefix (Next: {String(settingsDraft.nextB2bInvoiceSeq ?? 1).padStart(4, '0')})
+                </label>
+                <input
+                  disabled={!canEditAccounting}
+                  value={settingsDraft.b2bInvoicePrefix ?? 'AIEB2B'}
+                  onChange={(e) =>
+                    setSettingsDraft({ ...settingsDraft, b2bInvoicePrefix: e.target.value })
+                  }
+                  placeholder="AIEB2B"
+                  className="w-full min-h-[40px] border border-zinc-200 rounded-lg px-3 bg-zinc-50 font-mono-num uppercase"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-zinc-600 mb-1">
+                  New Series Start Date
+                </label>
+                <input
+                  type="date"
+                  disabled={!canEditAccounting}
+                  value={settingsDraft.b2cB2bSeriesStartDate ?? '2027-01-01'}
+                  onChange={(e) =>
+                    setSettingsDraft({ ...settingsDraft, b2cB2bSeriesStartDate: e.target.value })
+                  }
+                  className="w-full min-h-[40px] border border-zinc-200 rounded-lg px-3 bg-zinc-50 font-mono-num"
+                />
+              </div>
+              <p className="sm:col-span-3 text-[11px] text-zinc-500">
+                Bills dated before <strong>{settingsDraft.b2cB2bSeriesStartDate ?? '2027-01-01'}</strong> use{' '}
+                <code className="font-mono-num">{settingsDraft.invoicePrefix || 'INV-'}</code>. Starting{' '}
+                <strong>{settingsDraft.b2cB2bSeriesStartDate ?? '2027-01-01'}</strong>, Retailers generate{' '}
+                <code className="font-mono-num font-semibold text-zinc-800">
+                  {(settingsDraft.b2cInvoicePrefix || 'AIEB2C') + '0001'}
+                </code>{' '}
+                and Wholesaler/Distributor/GSTIN parties generate{' '}
+                <code className="font-mono-num font-semibold text-zinc-800">
+                  {(settingsDraft.b2bInvoicePrefix || 'AIEB2B') + '0001'}
+                </code>
+                .
+              </p>
             </div>
           </div>
 

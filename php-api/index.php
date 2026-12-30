@@ -935,6 +935,9 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
             'deliveryTripId' => !empty($o['delivery_trip_id']) ? (string)$o['delivery_trip_id'] : null,
             'returnedQtyOuters' => isset($o['returned_qty_outers']) ? (int)$o['returned_qty_outers'] : 0,
             'deliveryReturnReason' => !empty($o['delivery_return_reason']) ? (string)$o['delivery_return_reason'] : null,
+            'applySankrantiOffer' => array_key_exists('apply_sankranti_offer', $o) && $o['apply_sankranti_offer'] !== null
+                ? (bool)(int)$o['apply_sankranti_offer']
+                : null,
             'createdAt' => iso_ist((string)$o['created_at']) ?? '',
             'accountName' => $acc ? (string)$acc['business_name'] : 'Unknown Outlet',
             'accountContactPerson' => ($acc && $acc['contact_person'] !== null) ? (string)$acc['contact_person'] : null,

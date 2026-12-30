@@ -381,7 +381,7 @@ export function getAccountSegment(tier?: string | null): 'B2C' | 'B2B' {
 export const WHOLESALER_TRIAL_MOQ = 5000;
 export const WHOLESALER_REGULAR_MOQ = 20000;
 export const WHOLESALER_MARGIN_PCT = 11.5;
-export const DISTRIBUTOR_MARGIN_PCT = 15.35;
+export const DISTRIBUTOR_MARGIN_PCT = 16;
 
 export const SANKRANTI_OFFER_START = '2026-12-06';
 export const SANKRANTI_OFFER_END = '2027-01-14';
@@ -389,7 +389,7 @@ export const SANKRANTI_OFFER_END = '2027-01-14';
 /**
  * Computes exact 1-decimal uniform margin prices from an Excl-GST Retailer rate:
  * - Wholesaler: 11.5% off Retailer
- * - Distributor: 15.35% off Retailer
+ * - Distributor: 16% off Retailer
  */
 export function calculateUniformMarginRates(retailerRate: number): {
   retailer: number;
@@ -484,6 +484,16 @@ export function isSankrantiOfferActive(
   if (!offerEnabled || !orderDate) return false;
   const d = orderDate.slice(0, 10);
   return d >= SANKRANTI_OFFER_START && d <= SANKRANTI_OFFER_END;
+}
+
+export function resolveOrderSankrantiEnabled(
+  orderOverride: boolean | null | undefined,
+  globalEnabled: boolean
+): boolean {
+  if (orderOverride === null || orderOverride === undefined) {
+    return globalEnabled;
+  }
+  return Boolean(orderOverride);
 }
 
 export function calculateZipper115gFreeLatkan(outers: number): number {

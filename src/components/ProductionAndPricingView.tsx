@@ -1045,7 +1045,7 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
                       try {
                         await onRecalculateMargins();
                         setPriceDrafts({});
-                        setNotice('Synced all SKUs to 11.5% Wholesaler & 15.35% Distributor margins.');
+                        setNotice('Synced all SKUs to 11.5% Wholesaler & 16% Distributor margins.');
                       } catch (err: any) {
                         setErrorMsg(err?.message || 'Failed to sync uniform margins.');
                       } finally {
@@ -1054,7 +1054,7 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
                     }}
                     className="min-h-[38px] px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                   >
-                    {syncingMargins ? 'Syncing...' : 'Sync 11.5% / 15.35% Margins'}
+                    {syncingMargins ? 'Syncing...' : 'Sync 11.5% / 16% Margins'}
                   </button>
                 )}
                 <button
@@ -1073,7 +1073,7 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
             <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-emerald-950">
               <p className="font-semibold">Uniform Margin &amp; Wholesaler MOQ Policy</p>
               <p className="text-[11px] text-emerald-800 mt-0.5">
-                Wholesaler = <strong>11.5%</strong> off Retailer Excl-GST · Distributor = <strong>15.35%</strong> off Retailer Excl-GST.
+                Wholesaler = <strong>11.5%</strong> off Retailer Excl-GST · Distributor = <strong>16%</strong> off Retailer Excl-GST.
                 New Wholesalers get a 1-time <strong>₹5,000</strong> Trial MOQ; subsequent orders require <strong>₹20,000</strong> MOQ (below MOQ automatically bills at Retailer rate).
               </p>
             </div>

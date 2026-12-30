@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Edit3, Lock, PackageCheck, Truck } from 'lucide-react';
 import { BootstrapPayload, UserRole } from '../types';
-import { calculateSankrantiOffer } from '../utils/crmLogic';
+import { calculateSankrantiOffer, resolveOrderSankrantiEnabled } from '../utils/crmLogic';
 import { formatINR, formatTimeIST } from '../utils/istDate';
 import { NumInput } from './NumInput';
 import { EditableOrderTarget, OrderRateApprovalModal } from './OrderRateApprovalModal';
@@ -246,7 +246,10 @@ export const InventoryAndDispatchView: React.FC<InventoryAndDispatchViewProps> =
                         order.accountType,
                         order.orderDate,
                         order.items,
-                        data.sankrantiOfferEnabled !== false
+                        resolveOrderSankrantiEnabled(
+                          order.applySankrantiOffer,
+                          data.sankrantiOfferEnabled !== false
+                        )
                       );
                       return sk.totalFreeLatkanPcs > 0 ? (
                         <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-900 border border-emerald-300 text-[11px] font-bold">

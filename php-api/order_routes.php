@@ -95,11 +95,18 @@ function handle_order_routes(PDO $pdo, string $method, string $route): bool
                 }
             }
             [$validatedItems, $computedTotal] = compute_validated_order_items($pdo, $items, $effectiveTier);
-            $sankrantiEnabled = is_sankranti_offer_enabled_globally($pdo);
+            $sankrantiGlobalEnabled = is_sankranti_offer_enabled_globally($pdo);
+            $requestedOffer = array_key_exists('applySankrantiOffer', $body) ? $body['applySankrantiOffer'] : null;
+            $orderOfferOverride = ($user['role'] === 'superadmin' && is_bool($requestedOffer))
+                ? ($requestedOffer ? 1 : 0)
+                : null;
+            $sankrantiEnabled = resolve_order_sankranti_enabled($orderOfferOverride, $sankrantiGlobalEnabled);
             $sankranti = calculate_sankranti_offer($tier, $orderDate, $validatedItems, $sankrantiEnabled);
             if ($sankranti['totalFreeLatkanPcs'] > 0) {
                 $sankrantiTag = $sankranti['summaryLabel'];
             }
+        } else {
+            $orderOfferOverride = null;
         }
 
         $orderId = uuidv4();
@@ -139,11 +146,12 @@ function handle_order_routes(PDO $pdo, string $method, string $route): bool
         }
         $remarks = $remarksText !== '' ? substr($remarksText, 0, 500) : null;
 
+        ensure_orders_offer_column($pdo);
         $pdo->beginTransaction();
         try {
             $insOrder = $pdo->prepare(
-                'INSERT INTO orders (id, idempotency_key, order_date, sales_rep_id, account_id, visit_outcome, is_repeat_order, total_amount, original_total_amount, payment_mode, dispatch_status, approval_status, checkin_lat, checkin_lng, photo_url, remarks)
-                 VALUES (:id, :idem, :odate, :rep, :acc, :outcome, :repeat_ord, :total, :orig_total, :pay, :disp, :appr, :lat, :lng, :photo, :remarks)'
+                'INSERT INTO orders (id, idempotency_key, order_date, sales_rep_id, account_id, visit_outcome, is_repeat_order, total_amount, original_total_amount, payment_mode, dispatch_status, approval_status, checkin_lat, checkin_lng, photo_url, remarks, apply_sankranti_offer)
+                 VALUES (:id, :idem, :odate, :rep, :acc, :outcome, :repeat_ord, :total, :orig_total, :pay, :disp, :appr, :lat, :lng, :photo, :remarks, :offer_ovr)'
             );
             $insOrder->execute([
                 ':id' => $orderId,
@@ -162,6 +170,7 @@ function handle_order_routes(PDO $pdo, string $method, string $route): bool
                 ':lng' => $checkinLng,
                 ':photo' => $safePhoto,
                 ':remarks' => $remarks,
+                ':offer_ovr' => $orderOfferOverride,
             ]);
 
             $gpsAccuracy = isset($body['gpsAccuracyMeters']) && is_numeric($body['gpsAccuracyMeters'])
@@ -241,6 +250,7 @@ function handle_order_routes(PDO $pdo, string $method, string $route): bool
         }
         $markApproved = !empty($body['approve']) || (($body['approvalStatus'] ?? '') === 'Approved');
 
+        ensure_orders_offer_column($pdo);
         $pdo->beginTransaction();
         try {
             $sel = $pdo->prepare('SELECT * FROM orders WHERE id = :id LIMIT 1 FOR UPDATE');
@@ -382,32 +392,43 @@ function handle_order_routes(PDO $pdo, string $method, string $route): bool
             $remarks = array_key_exists('remarks', $body) && is_string($body['remarks'])
                 ? substr(trim($body['remarks']), 0, 500)
                 : (string)($existing['remarks'] ?? '');
-            $sankrantiEnabled = is_sankranti_offer_enabled_globally($pdo);
+            $sankrantiGlobalEnabled = is_sankranti_offer_enabled_globally($pdo);
+            $orderOfferVal = $existing['apply_sankranti_offer'] ?? null;
+            if ($user['role'] === 'superadmin' && array_key_exists('applySankrantiOffer', $body)) {
+                $orderOfferVal = is_bool($body['applySankrantiOffer']) ? ($body['applySankrantiOffer'] ? 1 : 0) : null;
+            }
+            $sankrantiEnabled = resolve_order_sankranti_enabled($orderOfferVal, $sankrantiGlobalEnabled);
             $sankranti = calculate_sankranti_offer($tier, (string)$existing['order_date'], $validatedItems, $sankrantiEnabled);
-            $remarks = append_unique_remark_tag($remarks, 'Sankranti Offer:', $sankranti['summaryLabel']);
+            if ($sankranti['totalFreeLatkanPcs'] > 0) {
+                $remarks = append_unique_remark_tag($remarks, 'Sankranti Offer:', $sankranti['summaryLabel']);
+            } else {
+                $remarks = trim((string)preg_replace('/\s*\|\s*Sankranti Offer:[^|]*|^Sankranti Offer:[^|]*(?:\|\s*)?/i', '', $remarks));
+            }
             $remarks = substr($remarks, 0, 500);
             $reasonToSave = $rateChangeReason !== '' ? $rateChangeReason : ($existing['rate_change_reason'] ?? null);
             if ($markApproved) {
                 $updOrder = $pdo->prepare(
                     'UPDATE orders
-                     SET total_amount = :total, remarks = :remarks, rate_change_reason = :rreason, approval_status = "Approved", approved_by = :uid, approved_at = NOW()
+                     SET total_amount = :total, remarks = :remarks, rate_change_reason = :rreason, apply_sankranti_offer = :offer_ovr, approval_status = "Approved", approved_by = :uid, approved_at = NOW()
                      WHERE id = :id'
                 );
                 $updOrder->execute([
                     ':total' => number_format($computedTotal, 2, '.', ''),
                     ':remarks' => ($remarks !== null && $remarks !== '') ? $remarks : null,
                     ':rreason' => ($reasonToSave !== null && $reasonToSave !== '') ? $reasonToSave : null,
+                    ':offer_ovr' => $orderOfferVal !== null ? (int)$orderOfferVal : null,
                     ':uid' => $user['id'],
                     ':id' => $orderId,
                 ]);
             } else {
                 $updOrder = $pdo->prepare(
-                    'UPDATE orders SET total_amount = :total, remarks = :remarks, rate_change_reason = :rreason WHERE id = :id'
+                    'UPDATE orders SET total_amount = :total, remarks = :remarks, rate_change_reason = :rreason, apply_sankranti_offer = :offer_ovr WHERE id = :id'
                 );
                 $updOrder->execute([
                     ':total' => number_format($computedTotal, 2, '.', ''),
                     ':remarks' => ($remarks !== null && $remarks !== '') ? $remarks : null,
                     ':rreason' => ($reasonToSave !== null && $reasonToSave !== '') ? $reasonToSave : null,
+                    ':offer_ovr' => $orderOfferVal !== null ? (int)$orderOfferVal : null,
                     ':id' => $orderId,
                 ]);
             }

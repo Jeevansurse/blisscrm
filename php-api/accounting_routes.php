@@ -8,13 +8,43 @@ declare(strict_types=1);
 
 function ensure_billing_settings(PDO $pdo): array
 {
+    static $columnsChecked = false;
     $pdo->exec("INSERT IGNORE INTO billing_settings (id, company_name) VALUES (1, 'AI Enterprises — Bliss Premium Agarbatti')");
+    if (!$columnsChecked) {
+        $columnsChecked = true;
+        try {
+            $cols = [];
+            foreach ($pdo->query('SHOW COLUMNS FROM billing_settings')->fetchAll() as $c) {
+                $cols[(string)$c['Field']] = true;
+            }
+            if (!isset($cols['b2c_invoice_prefix'])) {
+                $pdo->exec("ALTER TABLE billing_settings ADD COLUMN b2c_invoice_prefix VARCHAR(24) NOT NULL DEFAULT 'AIEB2C' AFTER invoice_prefix");
+            }
+            if (!isset($cols['b2b_invoice_prefix'])) {
+                $pdo->exec("ALTER TABLE billing_settings ADD COLUMN b2b_invoice_prefix VARCHAR(24) NOT NULL DEFAULT 'AIEB2B' AFTER b2c_invoice_prefix");
+            }
+            if (!isset($cols['next_b2c_invoice_seq'])) {
+                $pdo->exec('ALTER TABLE billing_settings ADD COLUMN next_b2c_invoice_seq INT NOT NULL DEFAULT 1 AFTER next_invoice_seq');
+            }
+            if (!isset($cols['next_b2b_invoice_seq'])) {
+                $pdo->exec('ALTER TABLE billing_settings ADD COLUMN next_b2b_invoice_seq INT NOT NULL DEFAULT 1 AFTER next_b2c_invoice_seq');
+            }
+            if (!isset($cols['b2c_b2b_series_start_date'])) {
+                $pdo->exec("ALTER TABLE billing_settings ADD COLUMN b2c_b2b_series_start_date DATE NOT NULL DEFAULT '2027-01-01' AFTER next_b2b_invoice_seq");
+            }
+        } catch (Throwable $e) {
+            // Safe no-op if DB lacks DDL or columns already exist
+        }
+    }
     $row = $pdo->query('SELECT * FROM billing_settings WHERE id = 1 LIMIT 1')->fetch();
     return $row ?: [];
 }
 
 function format_billing_settings(array $s): array
 {
+    $b2cPrefix = trim((string)($s['b2c_invoice_prefix'] ?? 'AIEB2C'));
+    $b2bPrefix = trim((string)($s['b2b_invoice_prefix'] ?? 'AIEB2B'));
+    $seriesStart = trim((string)($s['b2c_b2b_series_start_date'] ?? NEW_INVOICE_SERIES_START_DATE));
     return [
         'companyName' => (string)($s['company_name'] ?? 'AI Enterprises — Bliss Premium Agarbatti'),
         'gstin' => $s['gstin'] !== null ? (string)$s['gstin'] : '',
@@ -26,12 +56,17 @@ function format_billing_settings(array $s): array
         'ifscCode' => $s['ifsc_code'] !== null ? (string)$s['ifsc_code'] : '',
         'upiId' => $s['upi_id'] !== null ? (string)$s['upi_id'] : '',
         'invoicePrefix' => (string)($s['invoice_prefix'] ?? 'INV-'),
+        'b2cInvoicePrefix' => $b2cPrefix !== '' ? $b2cPrefix : 'AIEB2C',
+        'b2bInvoicePrefix' => $b2bPrefix !== '' ? $b2bPrefix : 'AIEB2B',
         'estimatePrefix' => (string)($s['estimate_prefix'] ?? 'EST-'),
         'challanPrefix' => (string)($s['challan_prefix'] ?? 'DC-'),
         'creditNotePrefix' => (string)($s['credit_note_prefix'] ?? 'CN-'),
         'defaultHsn' => (string)($s['default_hsn'] ?? '33074100'),
         'defaultGstPct' => (float)($s['default_gst_pct'] ?? 5.0),
         'nextInvoiceSeq' => (int)($s['next_invoice_seq'] ?? 1),
+        'nextB2cInvoiceSeq' => (int)($s['next_b2c_invoice_seq'] ?? 1),
+        'nextB2bInvoiceSeq' => (int)($s['next_b2b_invoice_seq'] ?? 1),
+        'b2cB2bSeriesStartDate' => preg_match('/^\d{4}-\d{2}-\d{2}$/', $seriesStart) === 1 ? $seriesStart : NEW_INVOICE_SERIES_START_DATE,
         'nextEstimateSeq' => (int)($s['next_estimate_seq'] ?? 1),
         'nextChallanSeq' => (int)($s['next_challan_seq'] ?? 1),
         'nextCreditNoteSeq' => (int)($s['next_credit_note_seq'] ?? 1),
@@ -455,6 +490,7 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
                 'hasTaxInvoice' => isset($linkedOrderIds[$oid]),
                 'customerAskedGstBill' => isset($o['customer_asked_gst_bill']) && $o['customer_asked_gst_bill'] !== null ? (bool)(int)$o['customer_asked_gst_bill'] : null,
                 'billGivenAtDelivery' => isset($o['bill_given_at_delivery']) && $o['bill_given_at_delivery'] !== null ? (bool)(int)$o['bill_given_at_delivery'] : null,
+                'applySankrantiOffer' => array_key_exists('apply_sankranti_offer', $o) && $o['apply_sankranti_offer'] !== null ? (bool)(int)$o['apply_sankranti_offer'] : null,
                 'items' => $ordItemsByOrder[$oid] ?? [],
             ];
         }
@@ -633,6 +669,12 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
         $ifscCode = trim((string)($body['ifscCode'] ?? ''));
         $upiId = trim((string)($body['upiId'] ?? ''));
         $invPrefix = trim((string)($body['invoicePrefix'] ?? 'INV-')) ?: 'INV-';
+        $b2cInvPrefix = trim((string)($body['b2cInvoicePrefix'] ?? 'AIEB2C')) ?: 'AIEB2C';
+        $b2bInvPrefix = trim((string)($body['b2bInvoicePrefix'] ?? 'AIEB2B')) ?: 'AIEB2B';
+        $seriesStartDate = trim((string)($body['b2cB2bSeriesStartDate'] ?? NEW_INVOICE_SERIES_START_DATE));
+        if (preg_match(DATE_RE, $seriesStartDate) !== 1) {
+            $seriesStartDate = NEW_INVOICE_SERIES_START_DATE;
+        }
         $estPrefix = trim((string)($body['estimatePrefix'] ?? 'EST-')) ?: 'EST-';
         $dcPrefix = trim((string)($body['challanPrefix'] ?? 'DC-')) ?: 'DC-';
         $cnPrefix = trim((string)($body['creditNotePrefix'] ?? 'CN-')) ?: 'CN-';
@@ -643,11 +685,14 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
             json_response(400, ['error' => 'Invalid 15-character Company GSTIN format (e.g., 27ALLPL1666M1ZJ).']);
         }
 
+        ensure_billing_settings($pdo);
         $upd = $pdo->prepare(
             'UPDATE billing_settings
              SET company_name = :cname, gstin = :gstin, address = :addr, phone = :phone, state_name = :state,
                  bank_name = :bname, account_number = :accno, ifsc_code = :ifsc, upi_id = :upi,
-                 invoice_prefix = :ipref, estimate_prefix = :epref, challan_prefix = :dpref, credit_note_prefix = :cnpref,
+                 invoice_prefix = :ipref, b2c_invoice_prefix = :b2cpref, b2b_invoice_prefix = :b2bpref,
+                 b2c_b2b_series_start_date = :sstart,
+                 estimate_prefix = :epref, challan_prefix = :dpref, credit_note_prefix = :cnpref,
                  default_hsn = :hsn, default_gst_pct = :gstpct
              WHERE id = 1'
         );
@@ -662,6 +707,9 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
             ':ifsc' => $ifscCode !== '' ? strtoupper(substr($ifscCode, 0, 32)) : null,
             ':upi' => $upiId !== '' ? substr($upiId, 0, 120) : null,
             ':ipref' => substr($invPrefix, 0, 24),
+            ':b2cpref' => substr($b2cInvPrefix, 0, 24),
+            ':b2bpref' => substr($b2bInvPrefix, 0, 24),
+            ':sstart' => $seriesStartDate,
             ':epref' => substr($estPrefix, 0, 24),
             ':dpref' => substr($dcPrefix, 0, 24),
             ':cnpref' => substr($cnPrefix, 0, 24),
@@ -888,24 +936,27 @@ function handle_accounting_routes(PDO $pdo, string $method, string $route): bool
                 }
             }
 
-            if ($docType === 'ESTIMATE') {
-                $prefix = (string)($setRow['estimate_prefix'] ?? 'EST-');
-                $seq = (int)($setRow['next_estimate_seq'] ?? 1);
-                $seqCol = 'next_estimate_seq';
-            } elseif ($docType === 'CHALLAN') {
-                $prefix = (string)($setRow['challan_prefix'] ?? 'DC-');
-                $seq = (int)($setRow['next_challan_seq'] ?? 1);
-                $seqCol = 'next_challan_seq';
-            } elseif ($docType === 'CREDIT_NOTE') {
-                $prefix = (string)($setRow['credit_note_prefix'] ?? 'CN-');
-                $seq = (int)($setRow['next_credit_note_seq'] ?? 1);
-                $seqCol = 'next_credit_note_seq';
-            } else {
-                $prefix = (string)($setRow['invoice_prefix'] ?? 'INV-');
-                $seq = (int)($setRow['next_invoice_seq'] ?? 1);
-                $seqCol = 'next_invoice_seq';
+            $seriesTarget = resolve_invoice_series_target(
+                $docType,
+                $docDate,
+                $setRow,
+                (string)$acc['account_type'],
+                $buyerGstin
+            );
+            $prefix = (string)$seriesTarget['prefix'];
+            $seq = (int)$seriesTarget['seq'];
+            $seqCol = (string)$seriesTarget['seqCol'];
+            $docNumber = (string)$seriesTarget['docNumber'];
+
+            $dupDocStmt = $pdo->prepare('SELECT COUNT(*) FROM invoices WHERE doc_number = :dn');
+            while (true) {
+                $dupDocStmt->execute([':dn' => $docNumber]);
+                if ((int)$dupDocStmt->fetchColumn() === 0) {
+                    break;
+                }
+                $seq++;
+                $docNumber = $prefix . str_pad((string)$seq, 4, '0', STR_PAD_LEFT);
             }
-            $docNumber = $prefix . str_pad((string)$seq, 4, '0', STR_PAD_LEFT);
             $pdo->prepare("UPDATE billing_settings SET {$seqCol} = :nextSeq WHERE id = 1")
                 ->execute([':nextSeq' => $seq + 1]);
 

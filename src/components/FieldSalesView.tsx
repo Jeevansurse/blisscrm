@@ -40,6 +40,7 @@ import {
   evaluateWholesalerMoq,
   isSankrantiOfferActive,
   isSinglePieceSampleProduct,
+  resolveOrderSankrantiEnabled,
 } from '../utils/crmLogic';
 import { acquireAccurateGps } from '../utils/gps';
 import { useOnlineStatus } from '../hooks/usePWA';
@@ -54,6 +55,7 @@ interface FieldSalesViewProps {
   ) => Promise<Account | { pendingApproval: true; application: B2BAccountApplication }>;
   onBeatCheckin: (payload: any) => Promise<void>;
   onLogShopSample: (payload: any) => Promise<void>;
+  onToggleSankrantiOffer?: (enabled: boolean) => Promise<void>;
   onSearchAccounts?: (q: string) => Promise<Account[]>;
   onResolveMapCoords?: (input: string) => Promise<{ latitude: number; longitude: number; source: string }>;
 }
@@ -73,6 +75,7 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
   onCreateAccount,
   onBeatCheckin,
   onLogShopSample,
+  onToggleSankrantiOffer,
   onSearchAccounts,
   onResolveMapCoords,
 }) => {
@@ -532,7 +535,15 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
     [displayCart]
   );
 
-  const sankrantiEnabled = data.sankrantiOfferEnabled !== false;
+  const canControlOffers = actualRole === 'superadmin';
+  const [perOrderOfferMode, setPerOrderOfferMode] = useState<'auto' | 'on' | 'off'>('auto');
+  const [togglingGlobalOffer, setTogglingGlobalOffer] = useState(false);
+
+  const globalSankrantiEnabled = data.sankrantiOfferEnabled !== false;
+  const sankrantiEnabled =
+    canControlOffers && perOrderOfferMode !== 'auto'
+      ? perOrderOfferMode === 'on'
+      : globalSankrantiEnabled;
   const sankrantiOffer = useMemo(
     () => calculateSankrantiOffer(activeTier, data.dateIST, displayCart, sankrantiEnabled),
     [activeTier, data.dateIST, displayCart, sankrantiEnabled]
@@ -615,6 +626,8 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
         gpsAccuracyMeters: submitAcc,
         photoUrl: visitPhoto?.dataUrl || null,
         remarks,
+        applySankrantiOffer:
+          canControlOffers && perOrderOfferMode !== 'auto' ? perOrderOfferMode === 'on' : undefined,
         items: cart.map((c) => ({
           productId: c.productId,
           fragrance: c.fragrance,
@@ -657,6 +670,7 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
 
       setCart([]);
       setRemarks('');
+      setPerOrderOfferMode('auto');
       setVisitPhoto(null);
       setCopiedReceipt(false);
       setIdempotencyKey(
@@ -1592,11 +1606,100 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
                 </div>
               )}
 
+              {canControlOffers && (
+                <div className="rounded-xl border border-amber-300 bg-amber-50/70 px-3.5 py-2.5 text-xs space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-amber-950">Super Admin Offer Control</span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                          globalSankrantiEnabled
+                            ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                            : 'bg-zinc-200 text-zinc-700'
+                        }`}
+                      >
+                        Global Offer: {globalSankrantiEnabled ? 'ON' : 'OFF'}
+                      </span>
+                    </div>
+                    {onToggleSankrantiOffer && (
+                      <button
+                        type="button"
+                        disabled={togglingGlobalOffer}
+                        onClick={async () => {
+                          const next = !globalSankrantiEnabled;
+                          setTogglingGlobalOffer(true);
+                          setFeedback(null);
+                          try {
+                            await onToggleSankrantiOffer(next);
+                            setFeedback({
+                              type: 'success',
+                              message: next
+                                ? 'Global Sankranti Offer turned ON — eligible Retailer orders now unlock Free Latkan Pcs.'
+                                : 'Global Sankranti Offer turned OFF — CRM orders now use Regular Rates with 0 Free Pcs.',
+                            });
+                          } catch (err: any) {
+                            setFeedback({
+                              type: 'error',
+                              message: err?.message || 'Failed to update Global Offer status.',
+                            });
+                          } finally {
+                            setTogglingGlobalOffer(false);
+                          }
+                        }}
+                        className={`px-3 py-1 rounded-lg text-[11px] font-semibold text-white transition-colors cursor-pointer disabled:opacity-50 ${
+                          globalSankrantiEnabled
+                            ? 'bg-zinc-800 hover:bg-zinc-900'
+                            : 'bg-emerald-700 hover:bg-emerald-800'
+                        }`}
+                      >
+                        {togglingGlobalOffer
+                          ? 'Updating...'
+                          : globalSankrantiEnabled
+                          ? 'Turn OFF Global Offer'
+                          : 'Turn ON Global Offer'}
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-amber-200/80">
+                    <span className="text-[11px] font-medium text-amber-900">
+                      This Order Offer Override:
+                    </span>
+                    <div className="inline-flex rounded-lg bg-white border border-amber-200 p-0.5">
+                      {(
+                        [
+                          { id: 'auto', label: `Auto (${globalSankrantiEnabled ? 'ON' : 'OFF'})` },
+                          { id: 'on', label: 'Force ON' },
+                          { id: 'off', label: 'Force OFF' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setPerOrderOfferMode(opt.id)}
+                          className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer transition-colors ${
+                            perOrderOfferMode === opt.id
+                              ? opt.id === 'off'
+                                ? 'bg-zinc-800 text-white'
+                                : opt.id === 'on'
+                                ? 'bg-emerald-700 text-white'
+                                : 'bg-amber-800 text-white'
+                              : 'text-zinc-600 hover:bg-zinc-100'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {activeTier === 'retailer' && isSankrantiOfferActive(data.dateIST, sankrantiEnabled) ? (
                 <div className="rounded-xl border border-amber-300 bg-gradient-to-r from-amber-50 to-orange-50 px-3.5 py-2.5 text-xs space-y-1">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-bold text-amber-950">
                       Makar Sankranti Retailer Offer (6 Dec 2026 – 14 Jan 2027)
+                      {perOrderOfferMode === 'on' ? ' · Forced ON for This Order' : ''}
                     </span>
                     {sankrantiOffer.totalFreeLatkanPcs > 0 && (
                       <span className="px-2 py-0.5 rounded-full bg-emerald-700 text-white font-semibold text-[11px]">
@@ -1621,7 +1724,10 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
                 </div>
               ) : activeTier === 'retailer' && !sankrantiEnabled && isSankrantiOfferActive(data.dateIST, true) ? (
                 <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2 text-[11px] text-zinc-700">
-                  <strong>Sankranti Offer: OFF (Paused by Super Admin)</strong> — Standard Regular Rate active (0 Free Latkan Pieces).
+                  <strong>
+                    Sankranti Offer: OFF ({perOrderOfferMode === 'off' ? 'Disabled for This Order' : 'Paused by Super Admin'})
+                  </strong>{' '}
+                  — Standard Regular Rate active (0 Free Latkan Pieces).
                 </div>
               ) : null}
 
@@ -2190,7 +2296,7 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
                               o.accountType,
                               o.orderDate,
                               o.items,
-                              sankrantiEnabled
+                              resolveOrderSankrantiEnabled(o.applySankrantiOffer, globalSankrantiEnabled)
                             );
                             return sk.totalFreeLatkanPcs > 0 ? (
                               <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 border border-emerald-300 text-[10px] font-bold">
@@ -2286,7 +2392,10 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
                                     lineTotal: Number(it.lineTotal),
                                   })),
                                   totalAmount: Number(o.totalAmount),
-                                  sankrantiEnabled,
+                                  sankrantiEnabled: resolveOrderSankrantiEnabled(
+                                    o.applySankrantiOffer,
+                                    globalSankrantiEnabled
+                                  ),
                                 });
                                 navigator.clipboard.writeText(receipt);
                                 setFeedback({

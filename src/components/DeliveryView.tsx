@@ -28,6 +28,7 @@ import {
   calculateSankrantiOffer,
   haversineMeters,
   maskSuperadminDisplay,
+  resolveOrderSankrantiEnabled,
 } from '../utils/crmLogic';
 import { acquireAccurateGps } from '../utils/gps';
 import { compressStorefrontPhoto } from '../utils/imageCompress';
@@ -493,7 +494,12 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
       if (o.dispatchStatus === 'Cancelled') return sum;
       return (
         sum +
-        calculateSankrantiOffer(o.accountType, o.orderDate, o.items, sankrantiEnabled).totalFreeLatkanPcs
+        calculateSankrantiOffer(
+          o.accountType,
+          o.orderDate,
+          o.items,
+          resolveOrderSankrantiEnabled(o.applySankrantiOffer, sankrantiEnabled)
+        ).totalFreeLatkanPcs
       );
     }, 0);
     return { ...base, totalFreeLatkanPcs };
@@ -770,7 +776,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
           o.accountType,
           o.orderDate,
           o.items,
-          sankrantiEnabled
+          resolveOrderSankrantiEnabled(o.applySankrantiOffer, sankrantiEnabled)
         ).totalFreeLatkanPcs;
         const itemsSummary = o.items
           .map((it) => `${it.productName || `SKU #${it.productId}`} (${it.fragrance}) x ${it.qtyOuters}`)
@@ -810,7 +816,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                 o.accountType,
                 o.orderDate,
                 o.items,
-                data.sankrantiOfferEnabled !== false
+                resolveOrderSankrantiEnabled(o.applySankrantiOffer, data.sankrantiOfferEnabled !== false)
               ).totalFreeLatkanPcs,
         0
       );
@@ -1711,7 +1717,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                               o.accountType,
                               o.orderDate,
                               o.items,
-                              data.sankrantiOfferEnabled !== false
+                              resolveOrderSankrantiEnabled(o.applySankrantiOffer, data.sankrantiOfferEnabled !== false)
                             );
                             return sk.totalFreeLatkanPcs > 0 ? (
                               <span className="mt-1 inline-block px-2 py-0.5 rounded bg-emerald-100 border border-emerald-300 text-emerald-900 text-[10px] font-bold">
@@ -2114,7 +2120,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                         o.accountType,
                         o.orderDate,
                         o.items,
-                        data.sankrantiOfferEnabled !== false
+                        resolveOrderSankrantiEnabled(o.applySankrantiOffer, data.sankrantiOfferEnabled !== false)
                       );
                       return sk.totalFreeLatkanPcs > 0 ? (
                         <p className="text-emerald-900 bg-emerald-50 border border-emerald-300 rounded-lg px-2.5 py-1.5 font-semibold">
@@ -2360,7 +2366,10 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                   dispatchModalOrder.accountType,
                   dispatchModalOrder.orderDate,
                   dispatchModalOrder.items,
-                  data.sankrantiOfferEnabled !== false
+                  resolveOrderSankrantiEnabled(
+                    dispatchModalOrder.applySankrantiOffer,
+                    data.sankrantiOfferEnabled !== false
+                  )
                 );
                 return sk.totalFreeLatkanPcs > 0 ? (
                   <div className="mt-1.5 pt-1.5 border-t border-emerald-200 bg-emerald-50 rounded-lg px-2.5 py-1.5 text-emerald-900 font-semibold">

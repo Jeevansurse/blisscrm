@@ -352,7 +352,7 @@ function handle_catalog_routes(PDO $pdo, string $method, string $route): bool
         json_response(200, $sel->fetch() ?: []);
     }
 
-    // POST /api/prices/recalculate-margins (Apply 11.5% Wholesaler & 15.35% Distributor off Retailer rate)
+    // POST /api/prices/recalculate-margins (Apply 11.5% Wholesaler & 16% Distributor off Retailer rate)
     if ($method === 'POST' && $route === '/prices/recalculate-margins') {
         $user = require_auth($pdo);
         require_roles($user, ['superadmin', 'marketing_coordinator']);
@@ -381,7 +381,7 @@ function handle_catalog_routes(PDO $pdo, string $method, string $route): bool
         foreach ($retailerRows as $row) {
             $pid = (int)$row['product_id'];
             $calc = calculate_uniform_margin_rates((float)$row['price_with_scheme']);
-            foreach (['wholesaler' => '11.5%', 'distributor' => '15.35%'] as $t => $pctLabel) {
+            foreach (['wholesaler' => '11.5%', 'distributor' => '16%'] as $t => $pctLabel) {
                 $r = number_format((float)$calc[$t], 2, '.', '');
                 $upd->execute([
                     ':rate' => $r,
