@@ -151,15 +151,20 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
   );
   const canEditOrderRates =
     (activeRole === 'owner' ||
-      (activeRole !== 'admin' && actualRole !== 'owner' && actualRole !== 'admin')) &&
+      (activeRole !== 'admin' &&
+        activeRole !== 'marketing_manager' &&
+        actualRole !== 'owner' &&
+        actualRole !== 'admin' &&
+        actualRole !== 'marketing_manager')) &&
     ['superadmin', 'marketing_coordinator', 'sales_manager', 'accountant', 'owner'].includes(
       activeRole
     );
   const canViewGovernance =
-    activeRole === 'owner' ||
-    activeRole === 'admin' ||
-    activeRole === 'superadmin' ||
-    activeRole === 'marketing_coordinator';
+    (activeRole === 'owner' ||
+      activeRole === 'admin' ||
+      activeRole === 'superadmin' ||
+      activeRole === 'marketing_coordinator') &&
+    actualRole !== 'marketing_manager';
 
   const orderAuditLogs = data.orderAuditLogs || [];
   const paginatedAuditLogs = orderAuditLogs.slice((auditPage - 1) * 10, auditPage * 10);
@@ -995,8 +1000,10 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
   const isReadOnlyMonitor =
     activeRole === 'owner' ||
     activeRole === 'admin' ||
+    activeRole === 'marketing_manager' ||
     actualRole === 'owner' ||
-    actualRole === 'admin';
+    actualRole === 'admin' ||
+    actualRole === 'marketing_manager';
   const canManageBeats =
     !isReadOnlyMonitor &&
     (activeRole === 'superadmin' ||
@@ -1007,6 +1014,7 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
     activeRole === 'owner' ||
     activeRole === 'admin' ||
     activeRole === 'marketing_coordinator' ||
+    activeRole === 'marketing_manager' ||
     activeRole === 'sales_manager';
 
   return (
@@ -1950,9 +1958,9 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
           <div className="space-y-2.5">
             {(data.b2bApplications || []).map((app) => {
               const canReviewThis =
+                !isReadOnlyMonitor &&
                 Boolean(onReviewB2BApplication) &&
                 (activeRole === 'sales_manager' ||
-                  activeRole === 'marketing_manager' ||
                   activeRole === 'superadmin' ||
                   activeRole === 'marketing_coordinator');
               return (

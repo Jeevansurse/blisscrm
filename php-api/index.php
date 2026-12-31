@@ -547,7 +547,7 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
     $isDispatch = $role === 'dispatch';
     $isDelivery = $role === 'delivery';
     $isRouteStaff = $isDelivery || $isDispatch;
-    $canSeeMap = in_array($role, ['superadmin', 'owner', 'admin', 'marketing_coordinator', 'sales_manager'], true);
+    $canSeeMap = in_array($role, ['superadmin', 'owner', 'admin', 'marketing_coordinator', 'marketing_manager', 'sales_manager'], true);
 
     // Role-scoped user directory (low-privilege roles do not receive admin PII)
     $usersRows = $pdo->query('SELECT * FROM users ORDER BY full_name ASC')->fetchAll();
@@ -716,7 +716,7 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
         $accountMap[(string)$a['id']] = $a;
     }
     $shopSamplesRows = [];
-    if ($isAdminOrManager) {
+    if ($isAdminOrManager || $isMarketingManager) {
         $shopSamplesRows = $pdo->query('SELECT * FROM shop_samples ORDER BY sample_date DESC, id DESC LIMIT 400')->fetchAll();
     } elseif ($isRep) {
         $ssStmt = $pdo->prepare('SELECT * FROM shop_samples WHERE sales_rep_id = :uid AND sample_date = :d ORDER BY created_at DESC, id DESC');
@@ -1069,7 +1069,7 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
     }, $batchRows);
 
     $formattedOrderAuditLogs = [];
-    if ($isAdminOrManager || $isMarketingManager) {
+    if (in_array($role, ['superadmin', 'owner', 'admin', 'marketing_coordinator'], true)) {
         $auditRows = $pdo->query(
             'SELECT l.*, o.order_date, u.full_name AS actor_name, u.role AS actor_role, a.business_name AS account_name, r.full_name AS booked_by_name, r.role AS booked_by_role
              FROM (

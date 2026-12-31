@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
 import { ArrowRight, Eye, EyeOff, Lock, User } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { usePWAInstall } from '../hooks/usePWA';
 import { PWAInstallButton } from './PWAControls';
 
 export const SignInScreen: React.FC = () => {
   const { signIn, loginBusy, authError, clearAuthError } = useAuth();
+  const { isInstalled } = usePWAInstall();
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -107,6 +109,15 @@ export const SignInScreen: React.FC = () => {
             <span>{loginBusy ? 'Signing In...' : 'Sign In'}</span>
             <ArrowRight className="w-4 h-4" />
           </button>
+
+          {!isInstalled && (
+            <div className="pt-2 border-t border-zinc-100 space-y-2">
+              <p className="text-[11px] text-zinc-500 text-center">
+                Install Bliss CRM app on your phone home screen for faster field access:
+              </p>
+              <PWAInstallButton fullWidth />
+            </div>
+          )}
         </form>
       </div>
     </div>

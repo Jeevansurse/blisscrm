@@ -34,6 +34,8 @@ if (typeof window !== 'undefined') {
 export function usePWAInstall() {
   const [, setTick] = useState(0);
   const [isIOS, setIsIOS] = useState(false);
+  const [isAndroid, setIsAndroid] = useState(false);
+  const [isInAppBrowser, setIsInAppBrowser] = useState(false);
 
   useEffect(() => {
     const syncStandalone = () => {
@@ -49,6 +51,8 @@ export function usePWAInstall() {
     syncStandalone();
     const ua = window.navigator.userAgent.toLowerCase();
     setIsIOS(/iphone|ipad|ipod/.test(ua));
+    setIsAndroid(/android/.test(ua));
+    setIsInAppBrowser(/whatsapp|fbav|fban|instagram|wv\)/.test(ua));
 
     const listener = () => setTick((t) => t + 1);
     installSubscribers.add(listener);
@@ -74,6 +78,8 @@ export function usePWAInstall() {
     isInstallable: Boolean(deferredInstallPrompt),
     isInstalled: installedState,
     isIOS,
+    isAndroid,
+    isInAppBrowser,
     install,
   };
 }

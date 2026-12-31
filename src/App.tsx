@@ -100,7 +100,7 @@ const NAV_ITEMS: {
     label: 'Executive Vitals',
     shortLabel: 'Vitals',
     icon: BarChart3,
-    roles: ['superadmin', 'admin', 'owner', 'marketing_coordinator', 'sales_manager'],
+    roles: ['superadmin', 'admin', 'owner', 'marketing_coordinator', 'marketing_manager', 'sales_manager'],
   },
   {
     id: 'field',
