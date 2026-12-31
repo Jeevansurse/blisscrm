@@ -9,7 +9,7 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
     // POST /api/accounts (Sales Rep can directly add Retailer B2C only; Wholesaler/Distributor goes to Sales Manager, Marketing Manager & Super Admin approval)
     if ($method === 'POST' && $route === '/accounts') {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'marketing_coordinator', 'marketing_manager', 'sales_manager', 'sales_rep']);
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'marketing_manager', 'marketing_manager_2', 'sales_manager', 'sales_rep']);
 
         $body = read_json_body();
         $businessName = trim((string)($body['businessName'] ?? ''));
@@ -22,7 +22,7 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
         if ($gstin !== '' && !is_valid_gstin($gstin)) {
             json_response(400, ['error' => 'Invalid 15-character GSTIN format (e.g., 27ALLPL1666M1ZJ).']);
         }
-        if ((string)$user['role'] === 'marketing_manager' && !in_array($accountType, ['wholesaler', 'distributor'], true)) {
+        if (is_marketing_manager_role((string)$user['role']) && !in_array($accountType, ['wholesaler', 'distributor'], true)) {
             json_response(403, ['error' => 'Marketing Manager creates Wholesaler and Distributor accounts only.']);
         }
 
@@ -44,7 +44,7 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
         $address = isset($body['address']) && is_string($body['address']) ? trim($body['address']) : null;
         $potential = isset($body['potentialTier']) && is_string($body['potentialTier']) ? trim($body['potentialTier']) : 'High';
         $remarks = isset($body['remarks']) && is_string($body['remarks']) ? substr(trim($body['remarks']), 0, 500) : null;
-        $canRemoteAddAccount = in_array((string)$user['role'], ['superadmin', 'marketing_coordinator', 'marketing_manager', 'sales_manager'], true);
+        $canRemoteAddAccount = in_array((string)$user['role'], ['superadmin', 'marketing_coordinator', 'marketing_manager', 'marketing_manager_2', 'sales_manager'], true);
         $locationSource = 'gps';
         if ($canRemoteAddAccount) {
             $gpsPair = is_valid_gps_pair($body['latitude'] ?? null, $body['longitude'] ?? null);
@@ -161,7 +161,7 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
     // PATCH /api/account-applications/:id (Approve/Reject B2B Wholesaler/Distributor request by Sales Manager, Marketing Manager or Super Admin)
     if ($method === 'PATCH' && preg_match('#^/account-applications/([^/]+)$#', $route, $m)) {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'sales_manager', 'marketing_manager', 'marketing_coordinator']);
+        require_roles($user, ['superadmin', 'sales_manager', 'marketing_manager', 'marketing_manager_2', 'marketing_coordinator']);
 
         $appId = $m[1];
         if (!preg_match(UUID_RE, $appId)) {
@@ -260,7 +260,7 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
     // PATCH /api/accounts/:id/location (Delivery / Field Rep / Manager pin fix or Map Link resolution)
     if ($method === 'PATCH' && preg_match('#^/accounts/([^/]+)/location$#', $route, $m)) {
         $user = require_auth($pdo);
-        require_roles($user, ['sales_rep', 'delivery', 'sales_manager', 'marketing_manager', 'marketing_coordinator', 'superadmin', 'owner']);
+        require_roles($user, ['sales_rep', 'delivery', 'sales_manager', 'marketing_manager', 'marketing_manager_2', 'marketing_coordinator', 'superadmin', 'owner']);
 
         $accId = $m[1];
         if (!preg_match(UUID_RE, $accId)) {
@@ -300,7 +300,7 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
             if ((int)$delivCheck->fetchColumn() === 0) {
                 json_response(403, ['error' => 'Delivery team can only update GPS coordinates for outlets with an active Dispatched/Delivered order.']);
             }
-        } elseif ($role === 'marketing_manager' && !in_array((string)$accRow['account_type'], ['wholesaler', 'distributor'], true)) {
+        } elseif (is_marketing_manager_role($role) && !in_array((string)$accRow['account_type'], ['wholesaler', 'distributor'], true)) {
             json_response(403, ['error' => 'Marketing Manager can only update coordinates for Wholesaler and Distributor accounts.']);
         }
 
@@ -333,7 +333,8 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
     // PATCH /api/accounts/:id (Data management: Super Admin, Coordinator & B2B Marketing Manager)
     if ($method === 'PATCH' && preg_match('#^/accounts/([^/]+)$#', $route, $m)) {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'marketing_coordinator', 'marketing_manager']);
+        // Covers PATCH /accounts/:id, POST /leads, POST /leads/bulk, POST /leads/:id/sample, PATCH /leads/:id, POST /competitor-surveys
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'marketing_manager', 'marketing_manager_2']);
 
         $accId = $m[1];
         if (!preg_match(UUID_RE, $accId)) {
@@ -379,7 +380,7 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
         if ($gstin !== null && $gstin !== '' && !is_valid_gstin($gstin)) {
             json_response(400, ['error' => 'Invalid 15-character GSTIN format (e.g., 27ALLPL1666M1ZJ).']);
         }
-        if ((string)$user['role'] === 'marketing_manager' && !in_array($accountType, ['wholesaler', 'distributor'], true)) {
+        if (is_marketing_manager_role((string)$user['role']) && !in_array($accountType, ['wholesaler', 'distributor'], true)) {
             json_response(403, ['error' => 'Marketing Manager can only edit Wholesaler and Distributor accounts.']);
         }
         $creditLimit = array_key_exists('creditLimit', $body)
@@ -554,10 +555,11 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
     // POST /api/beats/checkin
     if ($method === 'POST' && $route === '/beats/checkin') {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'marketing_coordinator', 'sales_rep']);
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'sales_rep', 'marketing_manager', 'marketing_manager_2']);
 
         $body = read_json_body();
-        $salesRepId = $user['role'] === 'sales_rep'
+        $isSelfOnlyCheckin = in_array((string)$user['role'], ['sales_rep', 'marketing_manager', 'marketing_manager_2'], true);
+        $salesRepId = $isSelfOnlyCheckin
             ? (string)$user['id']
             : (string)($body['salesRepId'] ?? '');
         $checkinType = (string)($body['checkinType'] ?? '');
@@ -630,27 +632,27 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
             $beatId = (int)$pdo->lastInsertId();
         }
 
-        if ($checkinType === 'first_outlet') {
-            record_rep_location_pin(
-                $pdo,
-                $salesRepId,
-                $beatDate,
-                $lat,
-                $lng,
-                'first_outlet',
-                "9:30 AM First Outlet ({$zoneName})"
-            );
-        }
+        record_rep_location_pin(
+            $pdo,
+            $salesRepId,
+            $beatDate,
+            $lat,
+            $lng,
+            $checkinType === 'first_outlet' ? 'first_outlet' : 'checkin',
+            $checkinType === 'first_outlet'
+                ? "9:30 AM First Outlet ({$zoneName})"
+                : "Morning Reporting Check-In ({$zoneName})"
+        );
 
         $sel = $pdo->prepare('SELECT * FROM daily_beats WHERE id = :id');
         $sel->execute([':id' => $beatId]);
         json_response(200, $sel->fetch() ?: []);
     }
 
-    // POST /api/tracking/ping (Lightweight rep live GPS breadcrumb)
+    // POST /api/tracking/ping (Lightweight rep & marketing manager live GPS breadcrumb)
     if ($method === 'POST' && $route === '/tracking/ping') {
         $user = require_auth($pdo);
-        require_roles($user, ['sales_rep', 'superadmin', 'marketing_coordinator', 'sales_manager']);
+        require_roles($user, ['sales_rep', 'marketing_manager', 'marketing_manager_2', 'superadmin', 'marketing_coordinator', 'sales_manager']);
 
         $body = read_json_body();
         [$lat, $lng] = assert_valid_gps(
@@ -696,7 +698,8 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
     // POST /api/leads
     if ($method === 'POST' && $route === '/leads') {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'marketing_coordinator', 'marketing_manager']);
+        // Covers PATCH /accounts/:id, POST /leads, POST /leads/bulk, POST /leads/:id/sample, PATCH /leads/:id, POST /competitor-surveys
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'marketing_manager', 'marketing_manager_2']);
 
         $body = read_json_body();
         $businessName = trim((string)($body['businessName'] ?? ''));
@@ -747,7 +750,8 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
     // POST /api/leads/bulk (Bulk CSV/Excel Lead Importer)
     if ($method === 'POST' && $route === '/leads/bulk') {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'marketing_coordinator', 'marketing_manager']);
+        // Covers PATCH /accounts/:id, POST /leads, POST /leads/bulk, POST /leads/:id/sample, PATCH /leads/:id, POST /competitor-surveys
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'marketing_manager', 'marketing_manager_2']);
 
         $body = read_json_body();
         $rows = is_array($body['rows'] ?? null) ? $body['rows'] : [];
@@ -854,7 +858,8 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
     // POST /api/leads/:id/sample (Non-inventory sample drop log + sets Sample Sent & +3 days IST follow-up)
     if ($method === 'POST' && preg_match('#^/leads/([^/]+)/sample$#', $route, $m)) {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'marketing_coordinator', 'marketing_manager']);
+        // Covers PATCH /accounts/:id, POST /leads, POST /leads/bulk, POST /leads/:id/sample, PATCH /leads/:id, POST /competitor-surveys
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'marketing_manager', 'marketing_manager_2']);
 
         $leadId = $m[1];
         $body = read_json_body();
@@ -1092,12 +1097,14 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
     // POST /api/shop-samples (Log shop-by-shop single-piece sample drops with live GPS; zero inventory impact)
     if ($method === 'POST' && $route === '/shop-samples') {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'marketing_coordinator', 'sales_rep']);
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'sales_rep', 'marketing_manager', 'marketing_manager_2']);
 
         $body = read_json_body();
         $accountId = (string)($body['accountId'] ?? '');
         $requestedRepId = (string)($body['salesRepId'] ?? '');
-        $salesRepId = $user['role'] === 'sales_rep' ? (string)$user['id'] : ($requestedRepId ?: (string)$user['id']);
+        $salesRepId = ($user['role'] === 'sales_rep' || is_marketing_manager_role((string)$user['role']))
+            ? (string)$user['id']
+            : ($requestedRepId ?: (string)$user['id']);
         $rawDate = $body['sampleDate'] ?? null;
         $sampleDate = (is_string($rawDate) && preg_match(DATE_RE, $rawDate)) ? $rawDate : today_ist();
         $notes = isset($body['notes']) && is_string($body['notes']) ? substr(trim($body['notes']), 0, 500) : null;
@@ -1226,7 +1233,8 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
     // PATCH /api/leads/:id
     if ($method === 'PATCH' && preg_match('#^/leads/([^/]+)$#', $route, $m)) {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'marketing_coordinator', 'marketing_manager']);
+        // Covers PATCH /accounts/:id, POST /leads, POST /leads/bulk, POST /leads/:id/sample, PATCH /leads/:id, POST /competitor-surveys
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'marketing_manager', 'marketing_manager_2']);
 
         $leadId = $m[1];
         $body = read_json_body();
@@ -1330,7 +1338,8 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
     // POST /api/competitor-surveys
     if ($method === 'POST' && $route === '/competitor-surveys') {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'marketing_coordinator', 'marketing_manager']);
+        // Covers PATCH /accounts/:id, POST /leads, POST /leads/bulk, POST /leads/:id/sample, PATCH /leads/:id, POST /competitor-surveys
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'marketing_manager', 'marketing_manager_2']);
 
         $body = read_json_body();
         $zone = trim((string)($body['zone'] ?? ''));
@@ -1910,9 +1919,11 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
         $staffSummaryMap = [];
         foreach ($staffUsers as $uid => $su) {
             $rCode = (string)$su['role'];
-            $roleTitle = $rCode === 'superadmin' || $rCode === 'marketing_coordinator'
+            $roleTitle = ($rCode === 'superadmin' || $rCode === 'marketing_coordinator')
                 ? 'Marketing Coordinator'
-                : ucwords(str_replace('_', ' ', $rCode));
+                : ($rCode === 'marketing_manager_2'
+                    ? 'Area / Field Marketing Manager'
+                    : ucwords(str_replace('_', ' ', $rCode)));
             $staffSummaryMap[$uid] = [
                 'userId' => $uid,
                 'staffName' => format_public_actor_name($su),
@@ -1954,10 +1965,22 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
                 $lk = $uid . '|' . $d;
                 $loginInfo = $loginByRepDate[$lk] ?? null;
                 $actInfo = $staffActions[$lk] ?? ['cats' => [], 'count' => 0, 'minTs' => null, 'maxTs' => null];
+                $mBeat = is_marketing_manager_role($rCode) ? ($beatByRepDate[$lk] ?? null) : null;
+                $mRepChk = ($mBeat && !empty($mBeat['reporting_checkin_at'])) ? iso_ist((string)$mBeat['reporting_checkin_at']) : null;
+                $mFirstPh = ($mBeat && !empty($mBeat['first_outlet_checkin_at']) && !empty($mBeat['first_outlet_photo_url']))
+                    ? iso_ist((string)$mBeat['first_outlet_checkin_at'])
+                    : null;
+
                 $firstLoginIso = $loginInfo ? $loginInfo['firstLoginAt'] : ($actInfo['minTs'] ? (new DateTimeImmutable('@' . $actInfo['minTs']))->setTimezone($istTz)->format('c') : null);
                 $lastActiveTs = $loginInfo && $loginInfo['lastLoginAt'] ? strtotime($loginInfo['lastLoginAt']) : 0;
                 if ($actInfo['maxTs'] !== null && $actInfo['maxTs'] > $lastActiveTs) {
                     $lastActiveTs = $actInfo['maxTs'];
+                }
+                if ($mRepChk !== null && strtotime($mRepChk) > $lastActiveTs) {
+                    $lastActiveTs = strtotime($mRepChk);
+                }
+                if ($mFirstPh !== null && strtotime($mFirstPh) > $lastActiveTs) {
+                    $lastActiveTs = strtotime($mFirstPh);
                 }
                 $lastActiveIso = $lastActiveTs > 0 ? (new DateTimeImmutable('@' . $lastActiveTs))->setTimezone($istTz)->format('c') : null;
                 $actMins = ($firstLoginIso !== null && $lastActiveIso !== null)
@@ -1967,6 +1990,11 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
                 if ($isCoord) {
                     $stLabel = 'Present (Office / CRM Active)';
                     $presentFlag = true;
+                } elseif (is_marketing_manager_role($rCode)) {
+                    $presentFlag = ($mRepChk !== null && $mFirstPh !== null);
+                    $stLabel = $presentFlag
+                        ? 'Present (Check-In + 1st Photo)'
+                        : ($mRepChk !== null ? 'Absent (Missing 1st Photo)' : 'Absent (No Check-In / 1st Photo)');
                 } elseif ($actInfo['count'] > 0) {
                     $stLabel = 'Present';
                     $presentFlag = true;
@@ -1977,13 +2005,21 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
 
                 if ($presentFlag) {
                     $staffSummaryMap[$uid]['daysPresent']++;
-                } elseif ($loginInfo !== null) {
+                } elseif ($loginInfo !== null || $mRepChk !== null || $actInfo['count'] > 0) {
                     $staffSummaryMap[$uid]['daysLoggedInOnly']++;
                 }
                 $staffSummaryMap[$uid]['totalActiveMinutes'] += $actMins;
                 $staffSummaryMap[$uid]['totalActions'] += $actInfo['count'];
 
                 $summaryParts = [];
+                if (is_marketing_manager_role($rCode)) {
+                    if ($mRepChk !== null) {
+                        $summaryParts[] = 'Check-In: ' . date('H:i', strtotime($mRepChk));
+                    }
+                    if ($mFirstPh !== null) {
+                        $summaryParts[] = '1st Photo: ' . date('H:i', strtotime($mFirstPh));
+                    }
+                }
                 foreach ($actInfo['cats'] as $cName => $cVal) {
                     $summaryParts[] = "{$cName}: {$cVal}";
                 }

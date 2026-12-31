@@ -197,12 +197,14 @@ export const LeadsAndSurveysView: React.FC<LeadsAndSurveysViewProps> = ({
     (activeRole === 'superadmin' ||
       activeRole === 'marketing_coordinator' ||
       activeRole === 'marketing_manager' ||
+      activeRole === 'marketing_manager_2' ||
       activeRole === 'sales_manager');
   const canLogSample =
     !isReadOnlyMonitor &&
     (activeRole === 'superadmin' ||
       activeRole === 'marketing_coordinator' ||
       activeRole === 'marketing_manager' ||
+      activeRole === 'marketing_manager_2' ||
       activeRole === 'sales_manager' ||
       activeRole === 'sales_rep');
   const isReadOnlyOwner = isReadOnlyMonitor;

@@ -310,6 +310,7 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
     owner: 'Owner (Chairman)',
     marketing_coordinator: 'Marketing Coordinator',
     marketing_manager: 'Marketing Manager',
+    marketing_manager_2: 'Area / Field Marketing Manager',
     sales_manager: 'Sales Manager',
     sales_rep: 'Field Sales Representative',
     production: 'Factory Supervisor',
@@ -1862,6 +1863,7 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
                 <option value="accountant">Accountant (Billing)</option>
                 <option value="sales_manager">Sales Manager</option>
                 <option value="marketing_manager">Marketing Manager</option>
+                <option value="marketing_manager_2">Area / Field Marketing Manager</option>
                 <option value="production">Factory Supervisor</option>
                 <option value="marketing_coordinator">Marketing Coordinator</option>
                 <option value="admin">Admin</option>
@@ -2002,6 +2004,7 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
                             <option value="owner">Owner (Chairman)</option>
                             <option value="marketing_coordinator">Marketing Coordinator</option>
                             <option value="marketing_manager">Marketing Manager</option>
+                            <option value="marketing_manager_2">Area / Field Marketing Manager</option>
                             <option value="sales_manager">Sales Manager</option>
                             <option value="sales_rep">Field Sales Representative</option>
                             <option value="dispatch">Dispatch Person</option>

@@ -9,7 +9,7 @@ function handle_order_routes(PDO $pdo, string $method, string $route): bool
     // POST /api/orders
     if ($method === 'POST' && $route === '/orders') {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'marketing_coordinator', 'marketing_manager', 'sales_rep']);
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'marketing_manager', 'marketing_manager_2', 'sales_rep']);
 
         $body = read_json_body();
         $idempotencyKey = isset($body['idempotencyKey']) && is_string($body['idempotencyKey'])
@@ -18,8 +18,9 @@ function handle_order_routes(PDO $pdo, string $method, string $route): bool
         if ($idempotencyKey === '') {
             $idempotencyKey = null;
         }
-        $salesRepId = in_array($user['role'], ['sales_rep', 'marketing_manager'], true)
-            ? (trim((string)($body['salesRepId'] ?? '')) !== '' && $user['role'] === 'marketing_manager'
+        $isMmActor = is_marketing_manager_role((string)$user['role']);
+        $salesRepId = in_array($user['role'], ['sales_rep', 'marketing_manager', 'marketing_manager_2'], true)
+            ? (trim((string)($body['salesRepId'] ?? '')) !== '' && $isMmActor
                 ? (string)$body['salesRepId']
                 : (string)$user['id'])
             : (string)($body['salesRepId'] ?? '');
@@ -66,8 +67,26 @@ function handle_order_routes(PDO $pdo, string $method, string $route): bool
         }
 
         $tier = (string)$account['account_type'];
-        if ((string)$user['role'] === 'marketing_manager' && !in_array($tier, ['wholesaler', 'distributor'], true)) {
+        if ($isMmActor && !in_array($tier, ['wholesaler', 'distributor'], true)) {
             json_response(403, ['error' => 'Marketing Manager can only create orders for Wholesaler and Distributor accounts.']);
+        }
+        if ($isMmActor && $orderDate === today_ist()) {
+            $mmBeatStmt = $pdo->prepare(
+                'SELECT reporting_checkin_at, first_outlet_checkin_at, first_outlet_photo_url
+                 FROM daily_beats WHERE beat_date = :d AND sales_rep_id = :uid LIMIT 1'
+            );
+            $mmBeatStmt->execute([':d' => $orderDate, ':uid' => (string)$user['id']]);
+            $mmBeatRow = $mmBeatStmt->fetch();
+            if (
+                !$mmBeatRow ||
+                empty($mmBeatRow['reporting_checkin_at']) ||
+                empty($mmBeatRow['first_outlet_checkin_at']) ||
+                empty($mmBeatRow['first_outlet_photo_url'])
+            ) {
+                json_response(400, [
+                    'error' => 'Morning Check-In and 1st Outlet Storefront Photo are mandatory for Marketing Manager attendance before logging shop visits or orders.',
+                ]);
+            }
         }
         $computedTotal = 0.0;
         $validatedItems = [];
@@ -114,11 +133,11 @@ function handle_order_routes(PDO $pdo, string $method, string $route): bool
         $paymentMode = is_string($body['paymentMode'] ?? null) ? substr($body['paymentMode'], 0, 40) : 'Cash';
         $dispatchStatus = $visitOutcome === 'Order Booked' ? 'Pending' : 'Cancelled';
         $approvalStatus = $visitOutcome === 'Order Booked' ? 'Pending Approval' : 'Approved';
-        $canRemoteAnyLocation = in_array((string)$user['role'], ['superadmin', 'marketing_coordinator', 'marketing_manager'], true);
+        $canRemoteAnyLocation = in_array((string)$user['role'], ['superadmin', 'marketing_coordinator', 'marketing_manager', 'marketing_manager_2'], true);
         $orderChannel = isset($body['orderChannel']) && is_string($body['orderChannel'])
             ? trim($body['orderChannel'])
-            : ($user['role'] === 'marketing_manager' ? 'Digital / Office' : 'Field Visit');
-        $isDigitalOrPhoneRemote = ($user['role'] === 'marketing_manager')
+            : ($isMmActor ? 'Digital / Office' : 'Field Visit');
+        $isDigitalOrPhoneRemote = $isMmActor
             || ($canRemoteAnyLocation && in_array($orderChannel, ['Phone Call', 'Digital / Office'], true));
 
         if ($isDigitalOrPhoneRemote) {
@@ -226,6 +245,18 @@ function handle_order_routes(PDO $pdo, string $method, string $route): bool
                     $updAcc->execute([':id' => $accountId]);
                 }
             }
+            if ($isMmActor && $checkinLat !== null && $checkinLng !== null) {
+                record_rep_location_pin(
+                    $pdo,
+                    (string)$user['id'],
+                    $orderDate,
+                    $checkinLat,
+                    $checkinLng,
+                    'order',
+                    "{$visitOutcome}: {$account['business_name']}",
+                    $gpsAccuracy !== null ? (int)round($gpsAccuracy) : null
+                );
+            }
             $pdo->commit();
         } catch (Throwable $e) {
             $pdo->rollBack();
@@ -239,8 +270,9 @@ function handle_order_routes(PDO $pdo, string $method, string $route): bool
 
     // PATCH /api/orders/:id (Order rate/item edit & optional approval for Super Admin / Coordinator / Sales Manager / Marketing Manager / Accountant / Chairman)
     if ($method === 'PATCH' && preg_match('#^/orders/([^/]+)$#', $route, $m)) {
+        // Safe multi-match replacement covers both PATCH /orders/:id and PATCH /orders/:id/approve
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'marketing_coordinator', 'marketing_manager', 'sales_manager', 'accountant', 'owner']);
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'marketing_manager', 'marketing_manager_2', 'sales_manager', 'accountant', 'owner']);
 
         $orderId = $m[1];
         $body = read_json_body();
@@ -281,7 +313,7 @@ function handle_order_routes(PDO $pdo, string $method, string $route): bool
             $accStmt->execute([':id' => $existing['account_id']]);
             $account = $accStmt->fetch();
             $tier = $account ? (string)$account['account_type'] : 'retailer';
-            if ((string)$user['role'] === 'marketing_manager' && !in_array($tier, ['wholesaler', 'distributor'], true)) {
+            if (is_marketing_manager_role((string)$user['role']) && !in_array($tier, ['wholesaler', 'distributor'], true)) {
                 $pdo->rollBack();
                 json_response(403, ['error' => 'Marketing Manager can only edit or approve Wholesaler and Distributor orders.']);
             }
@@ -514,8 +546,9 @@ function handle_order_routes(PDO $pdo, string $method, string $route): bool
 
     // PATCH /api/orders/:id/approve (1-click approval without altering line items)
     if ($method === 'PATCH' && preg_match('#^/orders/([^/]+)/approve$#', $route, $m)) {
+        // Safe multi-match replacement covers both PATCH /orders/:id and PATCH /orders/:id/approve
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'marketing_coordinator', 'marketing_manager', 'sales_manager', 'accountant', 'owner']);
+        require_roles($user, ['superadmin', 'marketing_coordinator', 'marketing_manager', 'marketing_manager_2', 'sales_manager', 'accountant', 'owner']);
         $orderId = $m[1];
         if (!preg_match(UUID_RE, $orderId)) {
             json_response(400, ['error' => 'Invalid order ID.']);
@@ -532,7 +565,7 @@ function handle_order_routes(PDO $pdo, string $method, string $route): bool
                 $pdo->rollBack();
                 json_response(404, ['error' => 'Order not found.']);
             }
-            if ((string)$user['role'] === 'marketing_manager') {
+            if (is_marketing_manager_role((string)$user['role'])) {
                 $tierStmt = $pdo->prepare('SELECT account_type FROM accounts WHERE id = :aid LIMIT 1');
                 $tierStmt->execute([':aid' => $existing['account_id']]);
                 $accTier = (string)$tierStmt->fetchColumn();

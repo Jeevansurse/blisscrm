@@ -26,7 +26,7 @@ import { DateRangeBar } from './DateRangeBar';
 import { NumInput } from './NumInput';
 import { PaginationBar } from './PaginationBar';
 import { EditableOrderTarget, OrderRateApprovalModal } from './OrderRateApprovalModal';
-import { maskSuperadminDisplay, sanitizeCsvCell } from '../utils/crmLogic';
+import { isMarketingManagerRole, maskSuperadminDisplay, sanitizeCsvCell } from '../utils/crmLogic';
 const LiveRepMap = lazy(() =>
   import('./LiveRepMap').then((m) => ({ default: m.LiveRepMap }))
 );
@@ -152,10 +152,10 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
   const canEditOrderRates =
     (activeRole === 'owner' ||
       (activeRole !== 'admin' &&
-        activeRole !== 'marketing_manager' &&
+        !isMarketingManagerRole(activeRole) &&
         actualRole !== 'owner' &&
         actualRole !== 'admin' &&
-        actualRole !== 'marketing_manager')) &&
+        !isMarketingManagerRole(actualRole))) &&
     ['superadmin', 'marketing_coordinator', 'sales_manager', 'accountant', 'owner'].includes(
       activeRole
     );
@@ -164,7 +164,7 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
       activeRole === 'admin' ||
       activeRole === 'superadmin' ||
       activeRole === 'marketing_coordinator') &&
-    actualRole !== 'marketing_manager';
+    !isMarketingManagerRole(actualRole);
 
   const orderAuditLogs = data.orderAuditLogs || [];
   const paginatedAuditLogs = orderAuditLogs.slice((auditPage - 1) * 10, auditPage * 10);
@@ -1000,10 +1000,10 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
   const isReadOnlyMonitor =
     activeRole === 'owner' ||
     activeRole === 'admin' ||
-    activeRole === 'marketing_manager' ||
+    isMarketingManagerRole(activeRole) ||
     actualRole === 'owner' ||
     actualRole === 'admin' ||
-    actualRole === 'marketing_manager';
+    isMarketingManagerRole(actualRole);
   const canManageBeats =
     !isReadOnlyMonitor &&
     (activeRole === 'superadmin' ||
@@ -1014,7 +1014,7 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
     activeRole === 'owner' ||
     activeRole === 'admin' ||
     activeRole === 'marketing_coordinator' ||
-    activeRole === 'marketing_manager' ||
+    isMarketingManagerRole(activeRole) ||
     activeRole === 'sales_manager';
 
   return (
@@ -1268,7 +1268,12 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
             </div>
           }
         >
-          <LiveRepMap data={data} onRefresh={onRefresh} refreshing={refreshing} />
+          <LiveRepMap
+            data={data}
+            viewerRole={isMarketingManagerRole(actualRole) ? actualRole : activeRole}
+            onRefresh={onRefresh}
+            refreshing={refreshing}
+          />
         </Suspense>
       )}
 

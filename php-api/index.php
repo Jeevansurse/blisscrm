@@ -540,21 +540,26 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
     $refDateObj = DateTimeImmutable::createFromFormat('Y-m-d', $dateIST, $istTz) ?: new DateTimeImmutable('today', $istTz);
 
     $isAdminOrManager = in_array($role, ['superadmin', 'marketing_coordinator', 'owner', 'admin', 'sales_manager'], true);
-    $isMarketingManager = $role === 'marketing_manager';
+    $isMarketingManager = is_marketing_manager_role($role);
     $isAccountant = $role === 'accountant';
     $isRep = $role === 'sales_rep';
     $isProduction = $role === 'production';
     $isDispatch = $role === 'dispatch';
     $isDelivery = $role === 'delivery';
     $isRouteStaff = $isDelivery || $isDispatch;
-    $canSeeMap = in_array($role, ['superadmin', 'owner', 'admin', 'marketing_coordinator', 'marketing_manager', 'sales_manager'], true);
+    $canSeeMap = in_array($role, ['superadmin', 'owner', 'admin', 'marketing_coordinator', 'marketing_manager', 'marketing_manager_2', 'sales_manager'], true);
+    $canSeeMarketingManagerLocs = can_view_marketing_manager_locations($role);
 
     // Role-scoped user directory (low-privilege roles do not receive admin PII)
     $usersRows = $pdo->query('SELECT * FROM users ORDER BY full_name ASC')->fetchAll();
     $userMap = [];
+    $mmUserIds = [];
     $formattedUsers = [];
     foreach ($usersRows as $u) {
         $userMap[(string)$u['id']] = $u;
+        if (is_marketing_manager_role((string)($u['role'] ?? ''))) {
+            $mmUserIds[(string)$u['id']] = true;
+        }
         if ($isAdminOrManager || $isAccountant || $isMarketingManager || (string)$u['id'] === $userId) {
             $uFmt = format_user($u);
             if ($role !== 'superadmin' && (string)($u['role'] ?? '') === 'superadmin') {
@@ -756,7 +761,7 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
     }
 
     // Role-scoped leads, samples & surveys (hidden for sales_rep & sales_manager)
-    $canSeeLeads = in_array($role, ['superadmin', 'owner', 'admin', 'marketing_coordinator', 'marketing_manager'], true);
+    $canSeeLeads = in_array($role, ['superadmin', 'owner', 'admin', 'marketing_coordinator', 'marketing_manager', 'marketing_manager_2'], true);
     $leadsRows = $canSeeLeads
         ? $pdo->query('SELECT * FROM leads ORDER BY created_at DESC LIMIT 300')->fetchAll()
         : [];
@@ -875,7 +880,7 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
         ];
     }
 
-    $formatOrderRow = static function (array $o) use ($accountMap, $userMap, $itemsByOrder, $orderPaymentStats): array {
+    $formatOrderRow = static function (array $o) use ($accountMap, $userMap, $itemsByOrder, $orderPaymentStats, $mmUserIds, $canSeeMarketingManagerLocs): array {
         $oid = (string)$o['id'];
         $payStat = $orderPaymentStats['payments'][$oid] ?? null;
         $invNo = $orderPaymentStats['invoices'][$oid] ?? null;
@@ -883,8 +888,9 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
         $rep = $userMap[$o['sales_rep_id']] ?? null;
         $accLat = ($acc && $acc['latitude'] !== null) ? (float)$acc['latitude'] : null;
         $accLng = ($acc && $acc['longitude'] !== null) ? (float)$acc['longitude'] : null;
-        $chkLat = $o['checkin_lat'] !== null ? (float)$o['checkin_lat'] : null;
-        $chkLng = $o['checkin_lng'] !== null ? (float)$o['checkin_lng'] : null;
+        $hideMmLoc = !$canSeeMarketingManagerLocs && isset($mmUserIds[(string)$o['sales_rep_id']]);
+        $chkLat = (!$hideMmLoc && $o['checkin_lat'] !== null) ? (float)$o['checkin_lat'] : null;
+        $chkLng = (!$hideMmLoc && $o['checkin_lng'] !== null) ? (float)$o['checkin_lng'] : null;
         $remStr = trim((string)($o['remarks'] ?? ''));
         $isRemoteChannel = str_starts_with($remStr, '[Phone Call Order]') || str_starts_with($remStr, '[Digital / Office Order]');
         $geoDistanceMeters = null;
@@ -1016,8 +1022,9 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
         'createdAt' => iso_ist((string)$s['created_at']) ?? '',
     ], $surveysRows);
 
-    $formattedBeats = array_map(static function (array $b) use ($userMap): array {
+    $formattedBeats = array_map(static function (array $b) use ($userMap, $mmUserIds, $canSeeMarketingManagerLocs): array {
         $rep = $userMap[$b['sales_rep_id']] ?? null;
+        $hideMmLoc = !$canSeeMarketingManagerLocs && isset($mmUserIds[(string)$b['sales_rep_id']]);
         return [
             'id' => (int)$b['id'],
             'beatDate' => (string)$b['beat_date'],
@@ -1030,8 +1037,8 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
             'targetNewShops' => (int)$b['target_new_shops'],
             'targetRevenue' => isset($b['target_revenue']) ? (float)$b['target_revenue'] : 18450.0,
             'reportingCheckinAt' => iso_ist($b['reporting_checkin_at'] !== null ? (string)$b['reporting_checkin_at'] : null),
-            'reportingLat' => $b['reporting_lat'] !== null ? (float)$b['reporting_lat'] : null,
-            'reportingLng' => $b['reporting_lng'] !== null ? (float)$b['reporting_lng'] : null,
+            'reportingLat' => (!$hideMmLoc && $b['reporting_lat'] !== null) ? (float)$b['reporting_lat'] : null,
+            'reportingLng' => (!$hideMmLoc && $b['reporting_lng'] !== null) ? (float)$b['reporting_lng'] : null,
             'firstOutletCheckinAt' => iso_ist($b['first_outlet_checkin_at'] !== null ? (string)$b['first_outlet_checkin_at'] : null),
             'firstOutletPhotoUrl' => $b['first_outlet_photo_url'] !== null ? (string)$b['first_outlet_photo_url'] : null,
             'status' => (string)$b['status'],
@@ -1119,10 +1126,14 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
         );
         $locStmt->execute([':d' => $dateIST]);
         foreach ($locStmt->fetchAll() as $loc) {
-            $uRow = $userMap[(string)$loc['user_id']] ?? null;
+            $locUid = (string)$loc['user_id'];
+            if (!$canSeeMarketingManagerLocs && isset($mmUserIds[$locUid])) {
+                continue;
+            }
+            $uRow = $userMap[$locUid] ?? null;
             $formattedRepLocations[] = [
                 'id' => (int)$loc['id'],
-                'userId' => (string)$loc['user_id'],
+                'userId' => $locUid,
                 'repName' => $uRow ? (string)$uRow['full_name'] : 'Field Rep',
                 'pingDate' => (string)$loc['ping_date'],
                 'lat' => (float)$loc['lat'],
@@ -1498,28 +1509,38 @@ try {
         ]);
     }
 
-    // GET /api/tracking/live (Lightweight 60s Live Rep Map poll for Chairman/Admin/Coordinator/Sales Manager)
+    // GET /api/tracking/live (Lightweight 60s Live Rep Map poll)
     if ($method === 'GET' && $route === '/tracking/live') {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'owner', 'admin', 'marketing_coordinator', 'sales_manager']);
+        require_roles($user, ['superadmin', 'owner', 'admin', 'marketing_coordinator', 'marketing_manager', 'marketing_manager_2', 'sales_manager']);
 
         $reqDate = (string)($_GET['date'] ?? today_ist());
         $dateIST = preg_match(DATE_RE, $reqDate) ? $reqDate : today_ist();
+        $canSeeMmLocs = can_view_marketing_manager_locations((string)$user['role']);
 
-        $uRows = $pdo->query("SELECT id, full_name FROM users WHERE role = 'sales_rep'")->fetchAll();
+        $uRows = $pdo->query("SELECT id, full_name, role FROM users WHERE role IN ('sales_rep', 'marketing_manager', 'marketing_manager_2')")->fetchAll();
         $uMap = [];
+        $mmIds = [];
         foreach ($uRows as $ur) {
-            $uMap[(string)$ur['id']] = (string)$ur['full_name'];
+            $uid = (string)$ur['id'];
+            $uMap[$uid] = (string)$ur['full_name'];
+            if (is_marketing_manager_role((string)$ur['role'])) {
+                $mmIds[$uid] = true;
+            }
         }
 
         $locStmt = $pdo->prepare('SELECT * FROM rep_location_logs WHERE ping_date = :d ORDER BY created_at ASC, id ASC');
         $locStmt->execute([':d' => $dateIST]);
         $locs = [];
         foreach ($locStmt->fetchAll() as $loc) {
+            $lUid = (string)$loc['user_id'];
+            if (!$canSeeMmLocs && isset($mmIds[$lUid])) {
+                continue;
+            }
             $locs[] = [
                 'id' => (int)$loc['id'],
-                'userId' => (string)$loc['user_id'],
-                'repName' => $uMap[(string)$loc['user_id']] ?? 'Field Rep',
+                'userId' => $lUid,
+                'repName' => $uMap[$lUid] ?? 'Field Rep',
                 'pingDate' => (string)$loc['ping_date'],
                 'lat' => (float)$loc['lat'],
                 'lng' => (float)$loc['lng'],
@@ -1535,7 +1556,7 @@ try {
     // GET /api/accounts (Paginated server search across all shops)
     if ($method === 'GET' && $route === '/accounts') {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'owner', 'admin', 'marketing_coordinator', 'marketing_manager', 'sales_manager', 'sales_rep']);
+        require_roles($user, ['superadmin', 'owner', 'admin', 'marketing_coordinator', 'marketing_manager', 'marketing_manager_2', 'sales_manager', 'sales_rep']);
 
         $q = trim((string)($_GET['q'] ?? ''));
         $tier = trim((string)($_GET['tier'] ?? 'all'));
@@ -1585,7 +1606,7 @@ try {
     // POST /api/utils/resolve-map-coords (Parse lat/lng or Google Maps links incl. maps.app.goo.gl)
     if ($method === 'POST' && $route === '/utils/resolve-map-coords') {
         $user = require_auth($pdo);
-        require_roles($user, ['superadmin', 'owner', 'marketing_coordinator', 'marketing_manager', 'sales_manager']);
+        require_roles($user, ['superadmin', 'owner', 'marketing_coordinator', 'marketing_manager', 'marketing_manager_2', 'sales_manager']);
 
         $body = read_json_body();
         $rawInput = trim((string)($body['input'] ?? $body['url'] ?? ''));

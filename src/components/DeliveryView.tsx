@@ -239,6 +239,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
       'superadmin',
       'marketing_coordinator',
       'marketing_manager',
+      'marketing_manager_2',
       'sales_manager',
       'accountant',
       'owner',
@@ -1623,7 +1624,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                   const isPendingApproval =
                     o.approvalStatus === 'Pending Approval' && o.dispatchStatus !== 'Cancelled';
                   const roleCanAdjustOrder =
-                    activeRole !== 'marketing_manager' ||
+                    (activeRole !== 'marketing_manager' && activeRole !== 'marketing_manager_2') ||
                     o.accountType === 'wholesaler' ||
                     o.accountType === 'distributor';
                   const canAdjustThisOrder =

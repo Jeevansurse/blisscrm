@@ -5,7 +5,17 @@
  */
 declare(strict_types=1);
 
-const VALID_ROLES = ['superadmin', 'admin', 'owner', 'marketing_coordinator', 'marketing_manager', 'sales_manager', 'sales_rep', 'production', 'dispatch', 'delivery', 'accountant'];
+const VALID_ROLES = ['superadmin', 'admin', 'owner', 'marketing_coordinator', 'marketing_manager', 'marketing_manager_2', 'sales_manager', 'sales_rep', 'production', 'dispatch', 'delivery', 'accountant'];
+
+function is_marketing_manager_role(?string $role): bool
+{
+    return in_array((string)$role, ['marketing_manager', 'marketing_manager_2'], true);
+}
+
+function can_view_marketing_manager_locations(?string $role): bool
+{
+    return in_array((string)$role, ['superadmin', 'owner', 'admin', 'marketing_coordinator'], true);
+}
 const VALID_DOC_TYPES = ['TAX_INVOICE', 'ESTIMATE', 'CHALLAN', 'CREDIT_NOTE'];
 const VALID_TAX_MODES = ['CGST_SGST_INCLUSIVE', 'IGST_INCLUSIVE', 'CGST_SGST', 'IGST', 'NONE'];
 const VALID_PAYMENT_ENTRY_TYPES = ['PAYMENT', 'CREDIT_NOTE', 'OPENING_DUE'];

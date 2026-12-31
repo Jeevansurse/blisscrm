@@ -89,6 +89,14 @@ assert_eq('Normal Shop', sanitize_csv_cell('Normal Shop'), 'Normal CSV value pre
 
 // 8. RBAC & Doc constants
 assert_true(in_array('marketing_manager', VALID_ROLES, true), 'marketing_manager role active');
+assert_true(in_array('marketing_manager_2', VALID_ROLES, true), 'marketing_manager_2 role active');
+assert_true(is_marketing_manager_role('marketing_manager'), 'marketing_manager helper true');
+assert_true(is_marketing_manager_role('marketing_manager_2'), 'marketing_manager_2 helper true');
+assert_true(can_view_marketing_manager_locations('owner'), 'Owner/Chairman can view MM locations');
+assert_true(can_view_marketing_manager_locations('superadmin'), 'Superadmin can view MM locations');
+assert_true(!can_view_marketing_manager_locations('sales_manager'), 'Sales manager cannot view MM locations');
+assert_true(!can_view_marketing_manager_locations('marketing_manager'), 'Marketing manager cannot view own/MM map route');
+assert_true(!can_view_marketing_manager_locations('marketing_manager_2'), 'Marketing manager 2 cannot view own/MM map route');
 assert_true(in_array('CREDIT_NOTE', VALID_DOC_TYPES, true), 'CREDIT_NOTE doc type active');
 assert_true(in_array('IGST_INCLUSIVE', VALID_TAX_MODES, true), 'IGST_INCLUSIVE tax mode active');
 

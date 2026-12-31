@@ -38,6 +38,7 @@ import {
   calculateSankrantiOffer,
   classifyGpsQuality,
   evaluateWholesalerMoq,
+  isMarketingManagerRole,
   isSankrantiOfferActive,
   isSinglePieceSampleProduct,
   resolveOrderSankrantiEnabled,
@@ -81,11 +82,11 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
 }) => {
   const isOnline = useOnlineStatus();
   const isRepLocked = actualRole === 'sales_rep' || activeRole === 'sales_rep';
-  const isMarketingManager = activeRole === 'marketing_manager';
+  const isMarketingManager = isMarketingManagerRole(activeRole);
   const canRemotePunch =
     activeRole === 'marketing_coordinator' ||
     activeRole === 'superadmin' ||
-    activeRole === 'marketing_manager';
+    isMarketingManager;
   const isReadOnlyFieldView =
     activeRole === 'owner' ||
     activeRole === 'admin' ||
@@ -102,7 +103,7 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
     if (
       activeRole === 'marketing_coordinator' ||
       activeRole === 'superadmin' ||
-      activeRole === 'marketing_manager'
+      isMarketingManagerRole(activeRole)
     ) {
       return data.currentUser.id;
     }
@@ -137,7 +138,7 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
     () =>
       activeRole === 'marketing_coordinator' ||
       activeRole === 'superadmin' ||
-      activeRole === 'marketing_manager'
+      isMarketingManagerRole(activeRole)
         ? 'Digital / Office'
         : 'Field Visit'
   );
@@ -597,20 +598,51 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
       return;
     }
 
+    const mmSelfBeat = isMarketingManager
+      ? data.dailyBeats.find((b) => b.salesRepId === data.currentUser.id && b.beatDate === data.dateIST)
+      : null;
+    const mmAttendanceOk =
+      !isMarketingManagerRole(actualRole) ||
+      Boolean(
+        mmSelfBeat?.reportingCheckinAt &&
+          mmSelfBeat?.firstOutletCheckinAt &&
+          mmSelfBeat?.firstOutletPhotoUrl
+      );
+    if (!mmAttendanceOk) {
+      setFeedback({
+        type: 'error',
+        message:
+          'Morning Reporting Check-In and 1st Outlet Storefront Photo are compulsory before logging shop visits or orders.',
+      });
+      return;
+    }
+
     setSubmitting(true);
     setFeedback(null);
     try {
       const skipGpsForRemote =
-        isMarketingManager ||
-        (canRemotePunch && (orderChannel === 'Digital / Office' || orderChannel === 'Phone Call'));
+        !isMarketingManager &&
+        canRemotePunch &&
+        (orderChannel === 'Digital / Office' || orderChannel === 'Phone Call');
       let submitLat: number | null = null;
       let submitLng: number | null = null;
       let submitAcc: number | null = null;
       if (!skipGpsForRemote) {
-        const fresh = await acquireFreshGPS();
-        submitLat = fresh.lat;
-        submitLng = fresh.lng;
-        submitAcc = fresh.accuracyMeters;
+        if (isMarketingManager) {
+          try {
+            const fresh = await acquireFreshGPS();
+            submitLat = fresh.lat;
+            submitLng = fresh.lng;
+            submitAcc = fresh.accuracyMeters;
+          } catch {
+            // Optional fallback if B2B office desktop browser blocks GPS
+          }
+        } else {
+          const fresh = await acquireFreshGPS();
+          submitLat = fresh.lat;
+          submitLng = fresh.lng;
+          submitAcc = fresh.accuracyMeters;
+        }
       }
 
       await onSubmitOrder({
@@ -689,7 +721,8 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
   };
 
   const handleReportingCheckin = async () => {
-    if (!selectedRepId || checkinBusy || isReadOnlyFieldView) return;
+    const checkinTargetId = isMarketingManager ? data.currentUser.id : selectedRepId;
+    if (!checkinTargetId || checkinBusy || isReadOnlyFieldView) return;
     if (!isOnline) {
       setFeedback({
         type: 'error',
@@ -701,18 +734,21 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
     setFeedback(null);
     try {
       const fresh = await acquireFreshGPS();
-      const rep = salesReps.find((r) => r.id === selectedRepId);
+      const rep = salesReps.find((r) => r.id === checkinTargetId);
+      const targetBeat = data.dailyBeats.find(
+        (b) => b.salesRepId === checkinTargetId && b.beatDate === data.dateIST
+      );
       await onBeatCheckin({
         beatDate: data.dateIST,
-        salesRepId: selectedRepId,
-        zoneName: repBeatToday?.zoneName || rep?.assignedZone || '',
+        salesRepId: checkinTargetId,
+        zoneName: targetBeat?.zoneName || rep?.assignedZone || data.currentUser.assignedZone || 'B2B Market',
         checkinType: 'reporting',
         lat: fresh.lat,
         lng: fresh.lng,
       });
       setFeedback({
         type: 'success',
-        message: '7:45 AM Office Reporting Point check-in recorded (Connaught Place).',
+        message: 'Morning Reporting Check-In & live GPS location recorded.',
       });
     } catch (err: any) {
       setFeedback({ type: 'error', message: err?.message || 'Could not record check-in.' });
@@ -722,7 +758,8 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
   };
 
   const handleFirstOutletCheckin = async () => {
-    if (!selectedRepId || !firstOutletPhoto || checkinBusy || isReadOnlyFieldView) return;
+    const checkinTargetId = isMarketingManager ? data.currentUser.id : selectedRepId;
+    if (!checkinTargetId || !firstOutletPhoto || checkinBusy || isReadOnlyFieldView) return;
     if (!isOnline) {
       setFeedback({
         type: 'error',
@@ -734,11 +771,14 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
     setFeedback(null);
     try {
       const fresh = await acquireFreshGPS();
-      const rep = salesReps.find((r) => r.id === selectedRepId);
+      const rep = salesReps.find((r) => r.id === checkinTargetId);
+      const targetBeat = data.dailyBeats.find(
+        (b) => b.salesRepId === checkinTargetId && b.beatDate === data.dateIST
+      );
       await onBeatCheckin({
         beatDate: data.dateIST,
-        salesRepId: selectedRepId,
-        zoneName: repBeatToday?.zoneName || rep?.assignedZone || '',
+        salesRepId: checkinTargetId,
+        zoneName: targetBeat?.zoneName || rep?.assignedZone || data.currentUser.assignedZone || 'B2B Market',
         checkinType: 'first_outlet',
         lat: fresh.lat,
         lng: fresh.lng,
@@ -874,6 +914,22 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
 
   const handleSubmitShopSample = async () => {
     if (!activeAccount || !selectedRepId || sampleSubmitting || isReadOnlyFieldView) return;
+    const mmSelfBeat = isMarketingManager
+      ? data.dailyBeats.find((b) => b.salesRepId === data.currentUser.id && b.beatDate === data.dateIST)
+      : null;
+    if (
+      isMarketingManagerRole(actualRole) &&
+      (!mmSelfBeat?.reportingCheckinAt ||
+        !mmSelfBeat?.firstOutletCheckinAt ||
+        !mmSelfBeat?.firstOutletPhotoUrl)
+    ) {
+      setFeedback({
+        type: 'error',
+        message:
+          'Morning Reporting Check-In and 1st Outlet Storefront Photo are compulsory before logging samples.',
+      });
+      return;
+    }
     if (!isOnline) {
       setFeedback({
         type: 'error',
@@ -1111,66 +1167,100 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
               Read-Only Field Monitoring Mode ({activeRole === 'owner' ? 'Chairman / Owner' : 'Admin'}) — Field check-ins and order booking are disabled for this role.
             </span>
           </div>
-        ) : canRemotePunch && selectedRepId === data.currentUser.id ? (
+        ) : canRemotePunch && !isMarketingManager && selectedRepId === data.currentUser.id ? (
           <div className="mt-5 pt-4 border-t border-zinc-100 rounded-xl bg-indigo-50/70 border border-indigo-200 px-4 py-3 flex items-center justify-between gap-3 text-xs text-indigo-950">
             <span className="inline-flex items-center gap-2 font-medium">
               <ShieldAlert className="w-4 h-4 text-indigo-700 shrink-0" />
               Office / Digital Desk ({data.currentUser.fullName}) selected — Orders will be logged as Office / Digital Desk. Select a Field Rep above to record 7:45 AM / 9:30 AM field attendance.
             </span>
           </div>
-        ) : (
-          <div className="mt-5 pt-4 border-t border-zinc-100 grid grid-cols-1 md:grid-cols-2 gap-3">
-            <div className="flex items-center justify-between gap-3 rounded-xl bg-zinc-50 border border-zinc-200/80 px-4 py-3">
-              <div className="min-w-0">
-                <p className="text-xs font-semibold text-zinc-900">
-                  7:45 AM Office Reporting Point
-                </p>
-                <p className="text-xs text-zinc-500 truncate">
-                  {repBeatToday?.reportingCheckinAt
-                    ? `Checked in at ${formatTimeIST(repBeatToday.reportingCheckinAt)} · Connaught Place`
-                    : 'Connaught Place morning briefing attendance'}
-                </p>
-              </div>
-              <button
-                type="button"
-                disabled={checkinBusy || !selectedRepId || Boolean(repBeatToday?.reportingCheckinAt)}
-                onClick={handleReportingCheckin}
-                className={`px-3.5 py-2 min-h-[40px] rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                  repBeatToday?.reportingCheckinAt
-                    ? 'bg-emerald-50 text-emerald-800 border border-emerald-200 cursor-default'
-                    : 'bg-zinc-900 text-white hover:bg-zinc-800 disabled:opacity-50'
-                }`}
-              >
-                {repBeatToday?.reportingCheckinAt ? 'Checked In' : 'Check In Now'}
-              </button>
-            </div>
+        ) : (() => {
+          const checkinBeat = isMarketingManager
+            ? data.dailyBeats.find(
+                (b) => b.salesRepId === data.currentUser.id && b.beatDate === data.dateIST
+              )
+            : repBeatToday;
+          return (
+            <div className="mt-5 pt-4 border-t border-zinc-100 space-y-3">
+              {isMarketingManager &&
+                (!checkinBeat?.reportingCheckinAt ||
+                  !checkinBeat?.firstOutletCheckinAt ||
+                  !checkinBeat?.firstOutletPhotoUrl) && (
+                  <div className="rounded-xl bg-amber-50 border border-amber-300 px-3.5 py-2.5 text-xs text-amber-950 font-medium">
+                    <strong>Compulsory Daily Attendance:</strong> Complete both{' '}
+                    <strong>Morning Check-In</strong> and{' '}
+                    <strong>1st Outlet Storefront Photo</strong> below to mark Present and unlock
+                    shop visits/orders.
+                  </div>
+                )}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="flex items-center justify-between gap-3 rounded-xl bg-zinc-50 border border-zinc-200/80 px-4 py-3">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-zinc-900">
+                      {isMarketingManager
+                        ? 'Morning Check-In (Attendance + GPS)'
+                        : '7:45 AM Office Reporting Point'}
+                    </p>
+                    <p className="text-xs text-zinc-500 truncate">
+                      {checkinBeat?.reportingCheckinAt
+                        ? `Checked in at ${formatTimeIST(checkinBeat.reportingCheckinAt)}`
+                        : isMarketingManager
+                        ? 'Mandatory start-of-day GPS check-in'
+                        : 'Connaught Place morning briefing attendance'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={
+                      checkinBusy ||
+                      (!isMarketingManager && !selectedRepId) ||
+                      Boolean(checkinBeat?.reportingCheckinAt)
+                    }
+                    onClick={handleReportingCheckin}
+                    className={`px-3.5 py-2 min-h-[40px] rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                      checkinBeat?.reportingCheckinAt
+                        ? 'bg-emerald-50 text-emerald-800 border border-emerald-200 cursor-default'
+                        : 'bg-zinc-900 text-white hover:bg-zinc-800 disabled:opacity-50'
+                    }`}
+                  >
+                    {checkinBeat?.reportingCheckinAt ? 'Checked In' : 'Check In Now'}
+                  </button>
+                </div>
 
-            <div className="flex items-center justify-between gap-3 rounded-xl bg-zinc-50 border border-zinc-200/80 px-4 py-3">
-              <div className="min-w-0">
-                <p className="text-xs font-semibold text-zinc-900">
-                  9:30 AM First Outlet + Storefront Photo
-                </p>
-                <p className="text-xs text-zinc-500 truncate">
-                  {repBeatToday?.firstOutletCheckinAt
-                    ? `Verified at ${formatTimeIST(repBeatToday.firstOutletCheckinAt)} · Photo logged`
-                    : 'Mandatory storefront photo (auto-compressed ~100KB)'}
-                </p>
+                <div className="flex items-center justify-between gap-3 rounded-xl bg-zinc-50 border border-zinc-200/80 px-4 py-3">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-zinc-900">
+                      {isMarketingManager
+                        ? 'First Outlet + Storefront Photo'
+                        : '9:30 AM First Outlet + Storefront Photo'}
+                    </p>
+                    <p className="text-xs text-zinc-500 truncate">
+                      {checkinBeat?.firstOutletCheckinAt
+                        ? `Verified at ${formatTimeIST(checkinBeat.firstOutletCheckinAt)} · Photo logged`
+                        : 'Mandatory storefront photo (auto-compressed ~100KB)'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={
+                      checkinBusy ||
+                      (!isMarketingManager && !selectedRepId) ||
+                      Boolean(checkinBeat?.firstOutletCheckinAt)
+                    }
+                    onClick={() => setFirstOutletModal(true)}
+                    className={`px-3.5 py-2 min-h-[40px] rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                      checkinBeat?.firstOutletCheckinAt
+                        ? 'bg-emerald-50 text-emerald-800 border border-emerald-200 cursor-default'
+                        : 'bg-amber-800 text-white hover:bg-amber-900 disabled:opacity-50'
+                    }`}
+                  >
+                    {checkinBeat?.firstOutletCheckinAt ? 'Verified' : 'Capture Check-In'}
+                  </button>
+                </div>
               </div>
-              <button
-                type="button"
-                disabled={checkinBusy || !selectedRepId || Boolean(repBeatToday?.firstOutletCheckinAt)}
-                onClick={() => setFirstOutletModal(true)}
-                className={`px-3.5 py-2 min-h-[40px] rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                  repBeatToday?.firstOutletCheckinAt
-                    ? 'bg-emerald-50 text-emerald-800 border border-emerald-200 cursor-default'
-                    : 'bg-amber-800 text-white hover:bg-amber-900 disabled:opacity-50'
-                }`}
-              >
-                {repBeatToday?.firstOutletCheckinAt ? 'Verified' : 'Capture Check-In'}
-              </button>
             </div>
-          </div>
-        )}
+          );
+        })()}
       </section>
 
       {feedback && (

@@ -496,6 +496,19 @@ export function resolveOrderSankrantiEnabled(
   return Boolean(orderOverride);
 }
 
+export function isMarketingManagerRole(role?: string | null): boolean {
+  return role === 'marketing_manager' || role === 'marketing_manager_2';
+}
+
+export function canViewMarketingManagerLocations(role?: string | null): boolean {
+  return (
+    role === 'superadmin' ||
+    role === 'owner' ||
+    role === 'admin' ||
+    role === 'marketing_coordinator'
+  );
+}
+
 export function calculateZipper115gFreeLatkan(outers: number): number {
   const q = Math.max(0, Math.floor(Number(outers) || 0));
   if (q <= 0) return 0;

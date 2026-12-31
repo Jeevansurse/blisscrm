@@ -27,6 +27,7 @@ import {
 import { getTodayIST } from './utils/istDate';
 import { SignInScreen } from './components/SignInScreen';
 import { OfflineBanner, PWAInstallButton } from './components/PWAControls';
+import { isMarketingManagerRole } from './utils/crmLogic';
 
 const FieldSalesView = lazy(() =>
   import('./components/FieldSalesView').then((m) => ({ default: m.FieldSalesView }))
@@ -80,6 +81,7 @@ const ROLE_LABELS: Record<UserRole, string> = {
   owner: 'Chairman (Owner)',
   marketing_coordinator: 'Marketing Coordinator',
   marketing_manager: 'Marketing Manager',
+  marketing_manager_2: 'Area / Field Marketing Manager',
   sales_manager: 'Sales Manager',
   sales_rep: 'Field Sales Representative',
   production: 'Factory Supervisor',
@@ -100,35 +102,35 @@ const NAV_ITEMS: {
     label: 'Executive Vitals',
     shortLabel: 'Vitals',
     icon: BarChart3,
-    roles: ['superadmin', 'admin', 'owner', 'marketing_coordinator', 'marketing_manager', 'sales_manager'],
+    roles: ['superadmin', 'admin', 'owner', 'marketing_coordinator', 'marketing_manager', 'marketing_manager_2', 'sales_manager'],
   },
   {
     id: 'field',
     label: 'Field Sales & Orders',
     shortLabel: 'Field',
     icon: ClipboardList,
-    roles: ['superadmin', 'admin', 'marketing_coordinator', 'marketing_manager', 'sales_rep', 'owner'],
+    roles: ['superadmin', 'admin', 'marketing_coordinator', 'marketing_manager', 'marketing_manager_2', 'sales_rep', 'owner'],
   },
   {
     id: 'leads',
     label: 'B2B Leads & Surveys',
     shortLabel: 'Leads',
     icon: Briefcase,
-    roles: ['superadmin', 'admin', 'owner', 'marketing_coordinator', 'marketing_manager'],
+    roles: ['superadmin', 'admin', 'owner', 'marketing_coordinator', 'marketing_manager', 'marketing_manager_2'],
   },
   {
     id: 'inventory',
     label: 'Inventory & Dispatch',
     shortLabel: 'Stock',
     icon: Package,
-    roles: ['superadmin', 'admin', 'owner', 'marketing_coordinator', 'marketing_manager', 'sales_manager', 'production'],
+    roles: ['superadmin', 'admin', 'owner', 'marketing_coordinator', 'marketing_manager', 'marketing_manager_2', 'sales_manager', 'production'],
   },
   {
     id: 'delivery',
     label: 'Delivery & Route Sheet',
     shortLabel: 'Delivery',
     icon: Truck,
-    roles: ['delivery', 'dispatch', 'accountant', 'superadmin', 'admin', 'owner', 'marketing_coordinator', 'marketing_manager', 'sales_manager'],
+    roles: ['delivery', 'dispatch', 'accountant', 'superadmin', 'admin', 'owner', 'marketing_coordinator', 'marketing_manager', 'marketing_manager_2', 'sales_manager'],
   },
   {
     id: 'accounting',
@@ -151,7 +153,7 @@ function getDefaultTabForRole(role: UserRole): ModuleTab {
   if (role === 'accountant') return 'accounting';
   if (role === 'delivery' || role === 'dispatch') return 'delivery';
   if (role === 'production') return 'inventory';
-  if (role === 'marketing_manager') return 'field';
+  if (isMarketingManagerRole(role)) return 'field';
   return 'field';
 }
 
@@ -249,9 +251,9 @@ export default function App() {
     data?.currentUser?.role || currentUser?.role || 'sales_rep';
   const effectiveRole: UserRole = viewAsRole || actualRole;
 
-  // Lightweight background GPS heartbeat while sales_rep has the CRM open
+  // Lightweight background GPS heartbeat while sales_rep or marketing_manager(1/2) has CRM open
   useEffect(() => {
-    if (!currentUser || actualRole !== 'sales_rep') return;
+    if (!currentUser || (actualRole !== 'sales_rep' && !isMarketingManagerRole(actualRole))) return;
     if (typeof navigator === 'undefined' || !navigator.geolocation) return;
 
     let cancelled = false;

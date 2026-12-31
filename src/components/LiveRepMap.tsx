@@ -2,11 +2,13 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { Compass, MapPin, Navigation, RefreshCw, Route } from 'lucide-react';
-import { BootstrapPayload } from '../types';
+import { BootstrapPayload, UserRole } from '../types';
+import { canViewMarketingManagerLocations, isMarketingManagerRole } from '../utils/crmLogic';
 import { formatINR, formatTimeIST } from '../utils/istDate';
 
 interface LiveRepMapProps {
   data: BootstrapPayload;
+  viewerRole?: UserRole;
   onRefresh?: () => void;
   refreshing?: boolean;
 }
@@ -154,7 +156,12 @@ async function fetchOsrmRoadPath(waypoints: TrailPoint[]): Promise<{ path: [numb
   return fullPath.length >= 2 ? { path: fullPath, roadKm: totalMeters / 1000 } : null;
 }
 
-export const LiveRepMap: React.FC<LiveRepMapProps> = ({ data, onRefresh, refreshing }) => {
+export const LiveRepMap: React.FC<LiveRepMapProps> = ({
+  data,
+  viewerRole = 'owner',
+  onRefresh,
+  refreshing,
+}) => {
   const mapHostRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const layerGroupRef = useRef<L.LayerGroup | null>(null);
@@ -164,9 +171,15 @@ export const LiveRepMap: React.FC<LiveRepMapProps> = ({ data, onRefresh, refresh
   const [selectedRepId, setSelectedRepId] = useState<string>('ALL');
   const [showRouteLines, setShowRouteLines] = useState<boolean>(true);
 
+  const showMmOnMap = canViewMarketingManagerLocations(viewerRole);
   const salesReps = useMemo(
-    () => data.users.filter((u) => u.role === 'sales_rep' && u.isActive),
-    [data.users]
+    () =>
+      data.users.filter(
+        (u) =>
+          u.isActive &&
+          (u.role === 'sales_rep' || (showMmOnMap && isMarketingManagerRole(u.role)))
+      ),
+    [data.users, showMmOnMap]
   );
 
   const repTrails = useMemo(() => {
@@ -669,6 +682,11 @@ export const LiveRepMap: React.FC<LiveRepMapProps> = ({ data, onRefresh, refresh
                     <div className="min-w-0">
                       <p className="text-xs font-semibold text-zinc-900 truncate">
                         {t.rep.fullName}
+                        {isMarketingManagerRole(t.rep.role) && (
+                          <span className="ml-1.5 px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[9px] font-bold">
+                            {t.rep.role === 'marketing_manager_2' ? 'Area Mktg Mgr' : 'Mktg Mgr'}
+                          </span>
+                        )}
                       </p>
                       <p className="text-[11px] text-zinc-500 truncate">{t.zone}</p>
                     </div>

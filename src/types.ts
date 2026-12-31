@@ -4,6 +4,7 @@ export type UserRole =
   | 'owner'
   | 'marketing_coordinator'
   | 'marketing_manager'
+  | 'marketing_manager_2'
   | 'sales_manager'
   | 'sales_rep'
   | 'production'
