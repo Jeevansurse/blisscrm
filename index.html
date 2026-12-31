@@ -17,6 +17,20 @@
     <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <script>
+      window.__blissDeferredPrompt = null;
+      window.__blissInstalled = false;
+      window.addEventListener('beforeinstallprompt', function (e) {
+        e.preventDefault();
+        window.__blissDeferredPrompt = e;
+        window.dispatchEvent(new CustomEvent('bliss-install-ready'));
+      });
+      window.addEventListener('appinstalled', function () {
+        window.__blissDeferredPrompt = null;
+        window.__blissInstalled = true;
+        window.dispatchEvent(new CustomEvent('bliss-app-installed'));
+      });
+    </script>
   </head>
   <body class="bg-[#F8F7F4] text-zinc-900 antialiased">
     <div id="root"></div>

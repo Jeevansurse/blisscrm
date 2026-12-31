@@ -6,7 +6,7 @@ import { PWAInstallButton } from './PWAControls';
 
 export const SignInScreen: React.FC = () => {
   const { signIn, loginBusy, authError, clearAuthError } = useAuth();
-  const { isInstalled } = usePWAInstall();
+  const { isInstalled, isInstallable } = usePWAInstall();
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -110,7 +110,7 @@ export const SignInScreen: React.FC = () => {
             <ArrowRight className="w-4 h-4" />
           </button>
 
-          {!isInstalled && (
+          {!isInstalled && isInstallable && (
             <div className="pt-2 border-t border-zinc-100 space-y-2">
               <p className="text-[11px] text-zinc-500 text-center">
                 Install Bliss CRM app on your phone home screen for faster field access:
