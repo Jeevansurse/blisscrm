@@ -552,6 +552,132 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
         json_response(200, $sel->fetch() ?: []);
     }
 
+    // POST /api/beats/shop-list (Super Admin ONLY — upload individual Excel/CSV target shop list for a Rep)
+    if ($method === 'POST' && $route === '/beats/shop-list') {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin']);
+        ensure_rep_beat_shops_table($pdo);
+
+        $body = read_json_body();
+        $salesRepId = (string)($body['salesRepId'] ?? '');
+        $rawDate = $body['beatDate'] ?? null;
+        $beatDate = (is_string($rawDate) && preg_match(DATE_RE, $rawDate)) ? $rawDate : today_ist();
+        $rows = is_array($body['shops'] ?? null) ? $body['shops'] : [];
+        $mode = ($body['mode'] ?? 'replace') === 'append' ? 'append' : 'replace';
+
+        if (!preg_match(UUID_RE, $salesRepId)) {
+            json_response(400, ['error' => 'Valid sales representative is required.']);
+        }
+        $repStmt = $pdo->prepare('SELECT id, full_name FROM users WHERE id = :id AND is_active = 1 LIMIT 1');
+        $repStmt->execute([':id' => $salesRepId]);
+        if (!$repStmt->fetch()) {
+            json_response(404, ['error' => 'Selected rep was not found or is inactive.']);
+        }
+        if (count($rows) === 0 || count($rows) > 300) {
+            json_response(400, ['error' => 'Upload between 1 and 300 shop rows per sheet.']);
+        }
+
+        $allAccs = $pdo->query('SELECT id, business_name, phone FROM accounts WHERE is_active = 1')->fetchAll();
+        $accByPhone = [];
+        $accByName = [];
+        foreach ($allAccs as $a) {
+            $np = normalize_indian_phone((string)($a['phone'] ?? ''));
+            if (strlen($np) === 10 && $np !== '0000000000') {
+                $accByPhone[$np] = (string)$a['id'];
+            }
+            $nm = strtolower((string)preg_replace('/\s+/', ' ', trim((string)$a['business_name'])));
+            if ($nm !== '') {
+                $accByName[$nm] = (string)$a['id'];
+            }
+        }
+
+        $pdo->beginTransaction();
+        try {
+            $startOrder = 1;
+            if ($mode === 'replace') {
+                $pdo->prepare('DELETE FROM rep_beat_shops WHERE beat_date = :d AND sales_rep_id = :r')
+                    ->execute([':d' => $beatDate, ':r' => $salesRepId]);
+            } else {
+                $maxStmt = $pdo->prepare('SELECT COALESCE(MAX(sort_order), 0) FROM rep_beat_shops WHERE beat_date = :d AND sales_rep_id = :r');
+                $maxStmt->execute([':d' => $beatDate, ':r' => $salesRepId]);
+                $startOrder = ((int)$maxStmt->fetchColumn()) + 1;
+            }
+
+            $ins = $pdo->prepare(
+                'INSERT INTO rep_beat_shops
+                 (beat_date, sales_rep_id, sort_order, shop_name, phone, zone_name, account_tier, notes, matched_account_id, assigned_by)
+                 VALUES (:d, :rep, :ord, :name, :phone, :zone, :tier, :notes, :aid, :uid)'
+            );
+            $inserted = 0;
+            foreach ($rows as $row) {
+                if (!is_array($row)) {
+                    continue;
+                }
+                $shopName = trim((string)($row['shopName'] ?? ''));
+                if ($shopName === '') {
+                    continue;
+                }
+                $rawPhone = trim((string)($row['phone'] ?? ''));
+                $normPhone = normalize_indian_phone($rawPhone);
+                $zoneName = trim((string)($row['zoneName'] ?? '')) ?: null;
+                $tierRaw = strtolower(trim((string)($row['accountTier'] ?? '')));
+                $tier = in_array($tierRaw, VALID_TIERS, true) ? $tierRaw : null;
+                $notes = trim((string)($row['notes'] ?? '')) ?: null;
+
+                $matchedId = null;
+                if (strlen($normPhone) === 10 && isset($accByPhone[$normPhone])) {
+                    $matchedId = $accByPhone[$normPhone];
+                } else {
+                    $nmKey = strtolower((string)preg_replace('/\s+/', ' ', $shopName));
+                    if (isset($accByName[$nmKey])) {
+                        $matchedId = $accByName[$nmKey];
+                    }
+                }
+
+                $ins->execute([
+                    ':d' => $beatDate,
+                    ':rep' => $salesRepId,
+                    ':ord' => $startOrder + $inserted,
+                    ':name' => substr($shopName, 0, 191),
+                    ':phone' => $rawPhone !== '' ? substr($rawPhone, 0, 64) : null,
+                    ':zone' => $zoneName !== null ? substr($zoneName, 0, 120) : null,
+                    ':tier' => $tier,
+                    ':notes' => $notes !== null ? substr($notes, 0, 255) : null,
+                    ':aid' => $matchedId,
+                    ':uid' => $user['id'],
+                ]);
+                $inserted++;
+            }
+            if ($inserted === 0) {
+                $pdo->rollBack();
+                json_response(400, ['error' => 'No valid shop names found in uploaded Excel sheet.']);
+            }
+            $pdo->commit();
+        } catch (Throwable $e) {
+            $pdo->rollBack();
+            throw $e;
+        }
+
+        json_response(201, ['ok' => true, 'insertedCount' => $inserted, 'beatDate' => $beatDate, 'salesRepId' => $salesRepId]);
+    }
+
+    // DELETE /api/beats/shop-list (Super Admin ONLY — clear assigned Excel shop list for rep & date)
+    if ($method === 'DELETE' && $route === '/beats/shop-list') {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin']);
+        ensure_rep_beat_shops_table($pdo);
+
+        $salesRepId = (string)($_GET['salesRepId'] ?? '');
+        $rawDate = (string)($_GET['beatDate'] ?? '');
+        $beatDate = preg_match(DATE_RE, $rawDate) ? $rawDate : today_ist();
+        if (!preg_match(UUID_RE, $salesRepId)) {
+            json_response(400, ['error' => 'Valid salesRepId is required.']);
+        }
+        $del = $pdo->prepare('DELETE FROM rep_beat_shops WHERE beat_date = :d AND sales_rep_id = :r');
+        $del->execute([':d' => $beatDate, ':r' => $salesRepId]);
+        json_response(200, ['ok' => true, 'deletedCount' => $del->rowCount()]);
+    }
+
     // POST /api/beats/checkin
     if ($method === 'POST' && $route === '/beats/checkin') {
         $user = require_auth($pdo);
@@ -647,6 +773,132 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
         $sel = $pdo->prepare('SELECT * FROM daily_beats WHERE id = :id');
         $sel->execute([':id' => $beatId]);
         json_response(200, $sel->fetch() ?: []);
+    }
+
+    // POST /api/beats/shop-list (Super Admin ONLY — upload individual Excel/CSV target shop list for a Rep)
+    if ($method === 'POST' && $route === '/beats/shop-list') {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin']);
+        ensure_rep_beat_shops_table($pdo);
+
+        $body = read_json_body();
+        $salesRepId = (string)($body['salesRepId'] ?? '');
+        $rawDate = $body['beatDate'] ?? null;
+        $beatDate = (is_string($rawDate) && preg_match(DATE_RE, $rawDate)) ? $rawDate : today_ist();
+        $rows = is_array($body['shops'] ?? null) ? $body['shops'] : [];
+        $mode = ($body['mode'] ?? 'replace') === 'append' ? 'append' : 'replace';
+
+        if (!preg_match(UUID_RE, $salesRepId)) {
+            json_response(400, ['error' => 'Valid sales representative is required.']);
+        }
+        $repStmt = $pdo->prepare('SELECT id, full_name FROM users WHERE id = :id AND is_active = 1 LIMIT 1');
+        $repStmt->execute([':id' => $salesRepId]);
+        if (!$repStmt->fetch()) {
+            json_response(404, ['error' => 'Selected rep was not found or is inactive.']);
+        }
+        if (count($rows) === 0 || count($rows) > 300) {
+            json_response(400, ['error' => 'Upload between 1 and 300 shop rows per sheet.']);
+        }
+
+        $allAccs = $pdo->query('SELECT id, business_name, phone FROM accounts WHERE is_active = 1')->fetchAll();
+        $accByPhone = [];
+        $accByName = [];
+        foreach ($allAccs as $a) {
+            $np = normalize_indian_phone((string)($a['phone'] ?? ''));
+            if (strlen($np) === 10 && $np !== '0000000000') {
+                $accByPhone[$np] = (string)$a['id'];
+            }
+            $nm = strtolower((string)preg_replace('/\s+/', ' ', trim((string)$a['business_name'])));
+            if ($nm !== '') {
+                $accByName[$nm] = (string)$a['id'];
+            }
+        }
+
+        $pdo->beginTransaction();
+        try {
+            $startOrder = 1;
+            if ($mode === 'replace') {
+                $pdo->prepare('DELETE FROM rep_beat_shops WHERE beat_date = :d AND sales_rep_id = :r')
+                    ->execute([':d' => $beatDate, ':r' => $salesRepId]);
+            } else {
+                $maxStmt = $pdo->prepare('SELECT COALESCE(MAX(sort_order), 0) FROM rep_beat_shops WHERE beat_date = :d AND sales_rep_id = :r');
+                $maxStmt->execute([':d' => $beatDate, ':r' => $salesRepId]);
+                $startOrder = ((int)$maxStmt->fetchColumn()) + 1;
+            }
+
+            $ins = $pdo->prepare(
+                'INSERT INTO rep_beat_shops
+                 (beat_date, sales_rep_id, sort_order, shop_name, phone, zone_name, account_tier, notes, matched_account_id, assigned_by)
+                 VALUES (:d, :rep, :ord, :name, :phone, :zone, :tier, :notes, :aid, :uid)'
+            );
+            $inserted = 0;
+            foreach ($rows as $row) {
+                if (!is_array($row)) {
+                    continue;
+                }
+                $shopName = trim((string)($row['shopName'] ?? ''));
+                if ($shopName === '') {
+                    continue;
+                }
+                $rawPhone = trim((string)($row['phone'] ?? ''));
+                $normPhone = normalize_indian_phone($rawPhone);
+                $zoneName = trim((string)($row['zoneName'] ?? '')) ?: null;
+                $tierRaw = strtolower(trim((string)($row['accountTier'] ?? '')));
+                $tier = in_array($tierRaw, VALID_TIERS, true) ? $tierRaw : null;
+                $notes = trim((string)($row['notes'] ?? '')) ?: null;
+
+                $matchedId = null;
+                if (strlen($normPhone) === 10 && isset($accByPhone[$normPhone])) {
+                    $matchedId = $accByPhone[$normPhone];
+                } else {
+                    $nmKey = strtolower((string)preg_replace('/\s+/', ' ', $shopName));
+                    if (isset($accByName[$nmKey])) {
+                        $matchedId = $accByName[$nmKey];
+                    }
+                }
+
+                $ins->execute([
+                    ':d' => $beatDate,
+                    ':rep' => $salesRepId,
+                    ':ord' => $startOrder + $inserted,
+                    ':name' => substr($shopName, 0, 191),
+                    ':phone' => $rawPhone !== '' ? substr($rawPhone, 0, 64) : null,
+                    ':zone' => $zoneName !== null ? substr($zoneName, 0, 120) : null,
+                    ':tier' => $tier,
+                    ':notes' => $notes !== null ? substr($notes, 0, 255) : null,
+                    ':aid' => $matchedId,
+                    ':uid' => $user['id'],
+                ]);
+                $inserted++;
+            }
+            if ($inserted === 0) {
+                $pdo->rollBack();
+                json_response(400, ['error' => 'No valid shop names found in uploaded Excel sheet.']);
+            }
+            $pdo->commit();
+        } catch (Throwable $e) {
+            $pdo->rollBack();
+            throw $e;
+        }
+
+        json_response(201, ['ok' => true, 'insertedCount' => $inserted, 'beatDate' => $beatDate, 'salesRepId' => $salesRepId]);
+    }
+
+    // DELETE /api/beats/shop-list (Super Admin ONLY — clear assigned Excel shop list for rep & date)
+    if ($method === 'DELETE' && $route === '/beats/shop-list') {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin']);
+        ensure_rep_beat_shops_table($pdo);
+
+        $salesRepId = (string)($_GET['salesRepId'] ?? '');
+        $rawDate = (string)($_GET['beatDate'] ?? '');
+        $beatDate = preg_match(DATE_RE, $rawDate) ? $rawDate : today_ist();
+        if (!preg_match(UUID_RE, $salesRepId)) {
+            json_response(400, ['error' => 'Valid salesRepId is required.']);
+        }
+        $del = $pdo->prepare('DELETE FROM rep_beat_shops WHERE beat_date = :d AND sales_rep_id = :r');
+        $del->execute([':d' => $beatDate, ':r' => $salesRepId]);
+        json_response(200, ['ok' => true, 'deletedCount' => $del->rowCount()]);
     }
 
     // POST /api/tracking/ping (Lightweight rep & marketing manager live GPS breadcrumb)
@@ -2071,6 +2323,126 @@ function handle_field_routes(PDO $pdo, string $method, string $route): bool
             'zoneSummary' => $zoneSummary,
             'orderRows' => $orderRows,
         ]);
+    }
+
+    // POST /api/field-feedbacks (Sales Rep, Marketing Mgr 1 & 2 submit private daily market feedback to Chairman & Super Admin)
+    if ($method === 'POST' && $route === '/field-feedbacks') {
+        $user = require_auth($pdo);
+        require_roles($user, ['sales_rep', 'marketing_manager', 'marketing_manager_2', 'superadmin', 'marketing_coordinator']);
+        ensure_field_feedbacks_table($pdo);
+
+        $body = read_json_body();
+        $allowedCategories = [
+            'Packing Related',
+            'Product Related',
+            'Competitor Related',
+            'Dispatch Related',
+            'Delivery Related',
+            'Scheme Related',
+            'Pricing / Margin / Counter Rate',
+            'Payment / Credit / Udhar',
+            'Stock Shortage / Fast-Moving SKU',
+            'Fragrance / Quality Complaint',
+            'Other',
+        ];
+        $category = trim((string)($body['category'] ?? ''));
+        if (!in_array($category, $allowedCategories, true)) {
+            json_response(400, ['error' => 'Please select a valid feedback category.']);
+        }
+        $otherSpecify = trim((string)($body['otherSpecify'] ?? ''));
+        if ($category === 'Other' && strlen($otherSpecify) < 3) {
+            json_response(400, ['error' => 'Please specify the "Other" topic in remarks/details.']);
+        }
+        $reviewText = trim((string)($body['reviewText'] ?? ''));
+        if (strlen($reviewText) < 5) {
+            json_response(400, ['error' => 'Please write a brief feedback review (at least 5 characters).']);
+        }
+
+        $rawDate = $body['feedbackDate'] ?? null;
+        $feedbackDate = (is_string($rawDate) && preg_match(DATE_RE, $rawDate)) ? $rawDate : today_ist();
+        $accountId = isset($body['accountId']) && is_string($body['accountId']) && preg_match(UUID_RE, $body['accountId'])
+            ? $body['accountId']
+            : null;
+        $zoneName = isset($body['zoneName']) && is_string($body['zoneName']) ? trim($body['zoneName']) : null;
+
+        $rawPhotos = is_array($body['photos'] ?? null) ? $body['photos'] : [];
+        if (count($rawPhotos) > 5) {
+            json_response(400, ['error' => 'Maximum 5 photos can be attached per market feedback.']);
+        }
+        $savedPhotos = [];
+        foreach ($rawPhotos as $pData) {
+            if (!is_string($pData) || trim($pData) === '') {
+                continue;
+            }
+            $saved = validate_photo_url($pData, 'feedback');
+            if ($saved !== null) {
+                $savedPhotos[] = $saved;
+            }
+        }
+
+        $fid = uuidv4();
+        $ins = $pdo->prepare(
+            'INSERT INTO field_feedbacks
+             (id, feedback_date, submitted_by, account_id, zone_name, category, other_specify, review_text, photo_urls)
+             VALUES (:id, :fdate, :uid, :aid, :zone, :cat, :other, :rev, :photos)'
+        );
+        $ins->execute([
+            ':id' => $fid,
+            ':fdate' => $feedbackDate,
+            ':uid' => $user['id'],
+            ':aid' => $accountId,
+            ':zone' => ($zoneName !== null && $zoneName !== '') ? substr($zoneName, 0, 120) : null,
+            ':cat' => $category,
+            ':other' => ($category === 'Other' && $otherSpecify !== '') ? substr($otherSpecify, 0, 191) : null,
+            ':rev' => substr($reviewText, 0, 2000),
+            ':photos' => count($savedPhotos) > 0 ? json_encode($savedPhotos, JSON_UNESCAPED_SLASHES) : null,
+        ]);
+
+        json_response(201, [
+            'ok' => true,
+            'id' => $fid,
+            'feedbackDate' => $feedbackDate,
+            'category' => $category,
+            'photoCount' => count($savedPhotos),
+        ]);
+    }
+
+    // GET /api/field-feedbacks (Strictly Super Admin & Owner/Chairman ONLY — hidden from Sales Manager)
+    if ($method === 'GET' && $route === '/field-feedbacks') {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin', 'owner']);
+        ensure_field_feedbacks_table($pdo);
+
+        $rows = $pdo->query(
+            'SELECT ff.*, u.full_name AS author_name, u.role AS author_role, u.avatar_url AS author_avatar, a.business_name AS account_name
+             FROM field_feedbacks ff
+             INNER JOIN users u ON u.id = ff.submitted_by
+             LEFT JOIN accounts a ON a.id = ff.account_id
+             ORDER BY ff.created_at DESC
+             LIMIT 200'
+        )->fetchAll();
+
+        $formatted = array_map(static function (array $r): array {
+            $photos = json_decode((string)($r['photo_urls'] ?? '[]'), true);
+            return [
+                'id' => (string)$r['id'],
+                'feedbackDate' => (string)$r['feedback_date'],
+                'submittedBy' => (string)$r['submitted_by'],
+                'submittedByName' => (string)$r['author_name'],
+                'submittedByRole' => (string)$r['author_role'],
+                'submittedByAvatarUrl' => !empty($r['author_avatar']) ? (string)$r['author_avatar'] : null,
+                'accountId' => !empty($r['account_id']) ? (string)$r['account_id'] : null,
+                'accountName' => !empty($r['account_name']) ? (string)$r['account_name'] : null,
+                'zoneName' => !empty($r['zone_name']) ? (string)$r['zone_name'] : null,
+                'category' => (string)$r['category'],
+                'otherSpecify' => !empty($r['other_specify']) ? (string)$r['other_specify'] : null,
+                'reviewText' => (string)$r['review_text'],
+                'photoUrls' => is_array($photos) ? array_values($photos) : [],
+                'createdAt' => iso_ist((string)$r['created_at']) ?? '',
+            ];
+        }, $rows);
+
+        json_response(200, ['fieldFeedbacks' => $formatted]);
     }
 
     return false;

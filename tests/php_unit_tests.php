@@ -76,13 +76,13 @@ $estInv = calculate_invoice_totals([
 assert_same(0.0, $estInv['igstAmount'], 'non-gst tax 0');
 assert_same(380.0, $estInv['grandTotal'], 'non-gst total');
 
-// 9. Uniform 11.5% Wholesaler / 15.35% Distributor decimal margins
+// 9. Uniform 11.5% Wholesaler / 16% Distributor decimal margins
 $margins840 = calculate_uniform_margin_rates(840.0);
 assert_same(743.4, $margins840['wholesaler'], 'zipper 115g wholesaler 11.5%');
-assert_same(711.1, $margins840['distributor'], 'zipper 115g distributor 15.35%');
+assert_same(705.6, $margins840['distributor'], 'zipper 115g distributor 16%');
 $margins180 = calculate_uniform_margin_rates(180.0);
 assert_same(159.3, $margins180['wholesaler'], 'latkan 20g wholesaler 11.5%');
-assert_same(152.4, $margins180['distributor'], 'latkan 20g distributor 15.35%');
+assert_same(151.2, $margins180['distributor'], 'latkan 20g distributor 16%');
 
 // 10. Wholesaler MOQ (Trial Rs.5,000 / Regular Rs.20,000 -> fallback to retailer)
 $moqTrialFail = evaluate_wholesaler_moq('wholesaler', 0, 4900.0);
@@ -135,7 +135,7 @@ assert_same(true, $km > 2.0 && $km < 3.0, 'route km filters <30m jitter and sums
 
 // 13. Order rep label formatting for Office/Digital Desk vs Field Sales Rep
 assert_same('Mr. Nagori Saiffuddin', format_order_rep_label(['full_name' => 'Mr. Nagori Saiffuddin', 'role' => 'sales_rep']), 'sales_rep shows plain name');
-assert_same('Office / Digital Desk (Super Admin)', format_order_rep_label(['full_name' => 'Super Admin', 'role' => 'superadmin']), 'superadmin shows Office / Digital Desk label');
+assert_same('Office / Digital Desk (Marketing Coordinator)', format_order_rep_label(['full_name' => 'Super Admin', 'role' => 'superadmin']), 'superadmin shows Office / Digital Desk label masked as Marketing Coordinator');
 assert_same('Office / Digital Desk (Coordinator)', format_order_rep_label(['full_name' => 'Coordinator', 'role' => 'marketing_coordinator']), 'marketing_coordinator shows Office / Digital Desk label');
 assert_same('Unknown Rep', format_order_rep_label(null), 'null user falls back safely');
 

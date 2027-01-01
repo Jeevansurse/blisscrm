@@ -33,6 +33,7 @@ export interface UserProfile {
   phone: string;
   role: UserRole;
   assignedZone: string | null;
+  avatarUrl?: string | null;
   isActive: boolean;
 }
 
@@ -358,6 +359,38 @@ export interface DeliveryTrip {
   createdAt: string;
 }
 
+export interface FieldFeedback {
+  id: string;
+  feedbackDate: string;
+  submittedBy: string;
+  submittedByName: string;
+  submittedByRole: UserRole | string;
+  submittedByAvatarUrl?: string | null;
+  accountId: string | null;
+  accountName: string | null;
+  zoneName: string | null;
+  category: string;
+  otherSpecify: string | null;
+  reviewText: string;
+  photoUrls: string[];
+  createdAt: string;
+}
+
+export interface RepBeatShop {
+  id: number;
+  beatDate: string;
+  salesRepId: string;
+  repName: string;
+  sortOrder: number;
+  shopName: string;
+  phone: string | null;
+  zoneName: string | null;
+  accountTier: string | null;
+  notes: string | null;
+  matchedAccountId: string | null;
+  createdAt: string;
+}
+
 export interface BootstrapPayload {
   currentUser: UserProfile;
   dateIST: string;
@@ -370,6 +403,8 @@ export interface BootstrapPayload {
   accounts: Account[];
   b2bApplications?: B2BAccountApplication[];
   deliveryTrips?: DeliveryTrip[];
+  fieldFeedbacks?: FieldFeedback[];
+  repBeatShops?: RepBeatShop[];
   orders: OrderRecord[];
   pendingDispatchOrders: OrderRecord[];
   deliveryOrders: OrderRecord[];

@@ -8,8 +8,12 @@ import {
   Download,
   Edit3,
   FileSpreadsheet,
+  Lock,
   MapPin,
+  MessageSquare,
   Send,
+  Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import type { Row, Sheet } from 'write-excel-file/browser';
@@ -26,6 +30,7 @@ import { DateRangeBar } from './DateRangeBar';
 import { NumInput } from './NumInput';
 import { PaginationBar } from './PaginationBar';
 import { EditableOrderTarget, OrderRateApprovalModal } from './OrderRateApprovalModal';
+import { UserAvatar } from './UserAvatar';
 import { isMarketingManagerRole, maskSuperadminDisplay, sanitizeCsvCell } from '../utils/crmLogic';
 const LiveRepMap = lazy(() =>
   import('./LiveRepMap').then((m) => ({ default: m.LiveRepMap }))
@@ -39,6 +44,19 @@ interface OwnerVitalsViewProps {
   activeRole: UserRole;
   actualRole: UserRole;
   onSaveBeat: (payload: any) => Promise<void>;
+  onUploadRepBeatShops?: (payload: {
+    salesRepId: string;
+    beatDate: string;
+    mode: 'replace' | 'append';
+    shops: Array<{
+      shopName: string;
+      phone?: string;
+      zoneName?: string;
+      accountTier?: string;
+      notes?: string;
+    }>;
+  }) => Promise<any>;
+  onClearRepBeatShops?: (salesRepId: string, beatDate: string) => Promise<any>;
   onApproveOrder?: (orderId: string) => Promise<void>;
   onEditOrder?: (orderId: string, payload: any) => Promise<void>;
   onReviewB2BApplication?: (
@@ -55,6 +73,8 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
   activeRole,
   actualRole,
   onSaveBeat,
+  onUploadRepBeatShops,
+  onClearRepBeatShops,
   onApproveOrder,
   onEditOrder,
   onReviewB2BApplication,
@@ -86,6 +106,15 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
   const [attendanceRepFilter, setAttendanceRepFilter] = useState<string>('ALL');
   const [attendancePage, setAttendancePage] = useState(1);
   const [beatError, setBeatError] = useState<string | null>(null);
+  const [excelBeatMode, setExcelBeatMode] = useState<'replace' | 'append'>('replace');
+  const [parsedBeatShops, setParsedBeatShops] = useState<
+    Array<{ shopName: string; phone: string; zoneName: string; accountTier: string; notes: string }>
+  >([]);
+  const [parsedFileName, setParsedFileName] = useState<string>('');
+  const [uploadingBeatExcel, setUploadingBeatExcel] = useState(false);
+  const [fbCategoryFilter, setFbCategoryFilter] = useState<string>('ALL');
+  const [fbAuthorFilter, setFbAuthorFilter] = useState<string>('ALL');
+  const [fbPage, setFbPage] = useState(1);
   const [reviewingAppId, setReviewingAppId] = useState<string | null>(null);
   const [b2bReviewNotes, setB2bReviewNotes] = useState<Record<string, string>>({});
   const [b2bNotice, setB2bNotice] = useState<string | null>(null);
@@ -1009,6 +1038,138 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
     (activeRole === 'superadmin' ||
       activeRole === 'marketing_coordinator' ||
       activeRole === 'sales_manager');
+  const canUploadBeatExcel =
+    actualRole === 'superadmin' && activeRole === 'superadmin' && Boolean(onUploadRepBeatShops);
+  const canViewPrivateFeedback =
+    (activeRole === 'owner' || activeRole === 'superadmin') &&
+    !['sales_manager', 'marketing_manager', 'marketing_manager_2', 'admin'].includes(actualRole);
+
+  const handleDownloadSampleBeatExcel = async () => {
+    const headerStyle = { fontWeight: 'bold' as const, backgroundColor: '#f4f4f5', textColor: '#18181b' };
+    const headers: Row = [
+      { value: 'Shop Name', type: String, ...headerStyle },
+      { value: 'Phone', type: String, ...headerStyle },
+      { value: 'Zone / Area', type: String, ...headerStyle },
+      { value: 'Tier', type: String, ...headerStyle },
+      { value: 'Notes', type: String, ...headerStyle },
+    ];
+    const sampleRows: Row[] = [
+      [
+        { value: 'Mahalaxmi Kirana', type: String },
+        { value: '9822000001', type: String },
+        { value: beatForm.zoneName || 'Badnapur', type: String },
+        { value: 'retailer', type: String },
+        { value: 'Pitch Mixed 20gm Latkan offer', type: String },
+      ],
+      [
+        { value: 'Balaji Super Mart', type: String },
+        { value: '9822000002', type: String },
+        { value: beatForm.zoneName || 'Badnapur', type: String },
+        { value: 'retailer', type: String },
+        { value: 'Collect pending bill / repeat 115g Zipper', type: String },
+      ],
+    ];
+    const sheets: Sheet<File>[] = [
+      {
+        sheet: 'Rep Beat Shops',
+        data: [headers, ...sampleRows],
+        columns: [{ width: 28 }, { width: 15 }, { width: 20 }, { width: 13 }, { width: 36 }],
+      },
+    ];
+    const { default: writeXlsxFile } = await import('write-excel-file/browser');
+    await writeXlsxFile(sheets).toFile('bliss-rep-beat-shops-template.xlsx');
+  };
+
+  const handleParseBeatExcelFile = async (file: File) => {
+    setBeatError(null);
+    setBeatNotice(null);
+    try {
+      let matrix: Array<Array<string | number | boolean | Date | null | undefined>> = [];
+      if (file.name.toLowerCase().endsWith('.csv')) {
+        const text = await file.text();
+        matrix = text
+          .split(/\r?\n/)
+          .filter((ln) => ln.trim() !== '')
+          .map((ln) => {
+            const out: string[] = [];
+            let cur = '';
+            let inQuotes = false;
+            for (let i = 0; i < ln.length; i++) {
+              const ch = ln[i];
+              if (ch === '"') {
+                inQuotes = !inQuotes;
+              } else if (ch === ',' && !inQuotes) {
+                out.push(cur.trim());
+                cur = '';
+              } else {
+                cur += ch;
+              }
+            }
+            out.push(cur.trim());
+            return out;
+          });
+      } else {
+        const { readSheet } = await import('read-excel-file/browser');
+        matrix = await readSheet(file);
+      }
+
+      if (!matrix || matrix.length === 0) {
+        setBeatError('Uploaded sheet appears empty.');
+        return;
+      }
+
+      const firstRowNorm = matrix[0].map((c) => String(c ?? '').trim().toLowerCase());
+      const hasHeader = firstRowNorm.some(
+        (h) =>
+          h.includes('shop') ||
+          h.includes('outlet') ||
+          h.includes('party') ||
+          h.includes('name') ||
+          h.includes('phone')
+      );
+      const colIdx = (needles: string[], fallback: number) => {
+        if (!hasHeader) return fallback;
+        const found = firstRowNorm.findIndex((h) => needles.some((n) => h.includes(n)));
+        return found >= 0 ? found : fallback;
+      };
+      const shopCol = colIdx(['shop', 'outlet', 'party', 'business', 'name'], 0);
+      const phoneCol = colIdx(['phone', 'mobile', 'whatsapp', 'contact'], 1);
+      const zoneCol = colIdx(['zone', 'area', 'market', 'beat'], 2);
+      const tierCol = colIdx(['tier', 'type', 'segment'], 3);
+      const notesCol = colIdx(['note', 'remark', 'instruction'], 4);
+
+      const dataStart = hasHeader ? 1 : 0;
+      const parsed: Array<{
+        shopName: string;
+        phone: string;
+        zoneName: string;
+        accountTier: string;
+        notes: string;
+      }> = [];
+      for (let r = dataStart; r < matrix.length; r++) {
+        const row = matrix[r];
+        if (!row) continue;
+        const shopName = String(row[shopCol] ?? '').trim();
+        if (!shopName) continue;
+        parsed.push({
+          shopName,
+          phone: String(row[phoneCol] ?? '').trim(),
+          zoneName: String(row[zoneCol] ?? '').trim() || beatForm.zoneName.trim(),
+          accountTier: String(row[tierCol] ?? '').trim().toLowerCase(),
+          notes: String(row[notesCol] ?? '').trim(),
+        });
+      }
+      if (parsed.length === 0) {
+        setBeatError('Could not find valid shop names in the uploaded Excel/CSV file.');
+        return;
+      }
+      setParsedBeatShops(parsed.slice(0, 300));
+      setParsedFileName(file.name);
+      setBeatNotice(`Parsed ${Math.min(300, parsed.length)} shop rows from "${file.name}". Review & click Upload to assign.`);
+    } catch (err: any) {
+      setBeatError(err?.message || 'Could not parse Excel file. Please use the sample .xlsx template.');
+    }
+  };
   const canViewLiveMap =
     activeRole === 'superadmin' ||
     activeRole === 'owner' ||
@@ -1603,6 +1764,143 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
           </form>
         )}
 
+        {canUploadBeatExcel && onUploadRepBeatShops && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50/40 p-4 space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h4 className="font-semibold text-amber-950 flex items-center gap-1.5">
+                  <FileSpreadsheet className="w-4 h-4 text-amber-800" />
+                  Super Admin: Upload Individual Rep Excel Shop List ({beatForm.beatDate})
+                </h4>
+                <p className="text-[11px] text-zinc-600">
+                  Assign a custom Excel (.xlsx) or CSV shop list directly to the selected Sales Rep above. Shops auto-match CRM accounts by phone or name.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleDownloadSampleBeatExcel}
+                className="px-3 py-1.5 rounded-lg border border-amber-300 bg-white hover:bg-amber-100 text-amber-950 text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Sample Excel (.xlsx)
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <label className="min-h-[38px] px-3.5 py-2 rounded-xl border border-dashed border-amber-400 bg-white hover:bg-amber-50 text-xs font-semibold text-amber-950 inline-flex items-center gap-2 cursor-pointer">
+                <Upload className="w-3.5 h-3.5 text-amber-800" />
+                {parsedFileName ? `Selected: ${parsedFileName}` : 'Choose Excel (.xlsx) / CSV File'}
+                <input
+                  type="file"
+                  accept=".xlsx,.csv"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = '';
+                    if (f) handleParseBeatExcelFile(f);
+                  }}
+                />
+              </label>
+
+              <select
+                value={excelBeatMode}
+                onChange={(e) => setExcelBeatMode(e.target.value as 'replace' | 'append')}
+                className="min-h-[38px] border border-zinc-200 rounded-lg px-2.5 text-xs bg-white"
+              >
+                <option value="replace">Replace Rep List for Date</option>
+                <option value="append">Append to Existing List</option>
+              </select>
+
+              {parsedBeatShops.length > 0 && (
+                <button
+                  type="button"
+                  disabled={uploadingBeatExcel || !beatForm.salesRepId}
+                  onClick={async () => {
+                    if (!beatForm.salesRepId) return;
+                    setUploadingBeatExcel(true);
+                    setBeatError(null);
+                    setBeatNotice(null);
+                    try {
+                      const res = await onUploadRepBeatShops({
+                        salesRepId: beatForm.salesRepId,
+                        beatDate: beatForm.beatDate || data.dateIST,
+                        mode: excelBeatMode,
+                        shops: parsedBeatShops,
+                      });
+                      const repName =
+                        data.users.find((u) => u.id === beatForm.salesRepId)?.fullName || 'Rep';
+                      setBeatNotice(
+                        `Assigned ${res?.insertedCount ?? parsedBeatShops.length} shops from "${parsedFileName}" to ${repName} (${beatForm.beatDate}).`
+                      );
+                      setParsedBeatShops([]);
+                      setParsedFileName('');
+                    } catch (err: any) {
+                      setBeatError(err?.message || 'Could not upload Excel beat list.');
+                    } finally {
+                      setUploadingBeatExcel(false);
+                    }
+                  }}
+                  className="min-h-[38px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+                >
+                  {uploadingBeatExcel
+                    ? 'Uploading...'
+                    : `Assign ${parsedBeatShops.length} Shops to ${
+                        data.users.find((u) => u.id === beatForm.salesRepId)?.fullName || 'Rep'
+                      }`}
+                </button>
+              )}
+
+              {onClearRepBeatShops &&
+                beatForm.salesRepId &&
+                (data.repBeatShops || []).some((s) => s.salesRepId === beatForm.salesRepId) && (
+                  <button
+                    type="button"
+                    disabled={uploadingBeatExcel}
+                    onClick={async () => {
+                      setUploadingBeatExcel(true);
+                      setBeatError(null);
+                      try {
+                        await onClearRepBeatShops(beatForm.salesRepId, data.dateIST);
+                        setBeatNotice('Cleared uploaded Excel shop list for selected rep.');
+                      } catch (err: any) {
+                        setBeatError(err?.message || 'Could not clear beat shop list.');
+                      } finally {
+                        setUploadingBeatExcel(false);
+                      }
+                    }}
+                    className="min-h-[38px] px-3 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-800 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Clear Assigned List
+                  </button>
+                )}
+            </div>
+
+            {parsedBeatShops.length > 0 && (
+              <div className="rounded-lg border border-zinc-200 bg-white p-2.5 max-h-36 overflow-y-auto">
+                <p className="text-[11px] font-semibold text-zinc-700 mb-1">
+                  Preview ({parsedBeatShops.length} shops ready):
+                </p>
+                <div className="divide-y divide-zinc-100 text-[11px]">
+                  {parsedBeatShops.slice(0, 8).map((s, idx) => (
+                    <div key={idx} className="py-1 flex items-center justify-between gap-2">
+                      <span className="font-medium text-zinc-900">
+                        {idx + 1}. {s.shopName}
+                      </span>
+                      <span className="text-zinc-500">
+                        {s.zoneName || '—'} {s.phone ? `· ${s.phone}` : ''}
+                      </span>
+                    </div>
+                  ))}
+                  {parsedBeatShops.length > 8 && (
+                    <p className="pt-1 text-zinc-400">...and {parsedBeatShops.length - 8} more rows</p>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
@@ -1627,7 +1925,22 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
                 const repPct = repTargetRev > 0 ? Math.round((repAchievedRev / repTargetRev) * 100) : 0;
                 return (
                   <tr key={rep.id} className="hover:bg-zinc-50/70">
-                    <td className="py-3 pr-4 font-semibold text-zinc-900">{rep.fullName}</td>
+                    <td className="py-3 pr-4">
+                      <div className="flex items-center gap-2">
+                        <UserAvatar name={rep.fullName} avatarUrl={rep.avatarUrl} size="xs" />
+                        <div>
+                          <span className="font-semibold text-zinc-900">{rep.fullName}</span>
+                          {(() => {
+                            const repList = (data.repBeatShops || []).filter((bs) => bs.salesRepId === rep.id);
+                            return repList.length > 0 ? (
+                              <span className="block text-[10px] font-medium text-amber-800">
+                                {repList.length} Excel beat shops assigned
+                              </span>
+                            ) : null;
+                          })()}
+                        </div>
+                      </div>
+                    </td>
                     <td className="py-3 pr-4 text-zinc-700">
                       {beat ? (
                         <span className="font-medium text-zinc-900">{beat.zoneName}</span>
@@ -2473,6 +2786,149 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
           </div>
         )}
       </section>
+
+      {canViewPrivateFeedback && (() => {
+        const allFeedbacks = data.fieldFeedbacks || [];
+        const authors = Array.from(
+          new Map(allFeedbacks.map((f) => [f.submittedBy, f.submittedByName])).entries()
+        );
+        const categories = Array.from(new Set(allFeedbacks.map((f) => f.category)));
+        const filteredFeedbacks = allFeedbacks.filter((f) => {
+          if (fbCategoryFilter !== 'ALL' && f.category !== fbCategoryFilter) return false;
+          if (fbAuthorFilter !== 'ALL' && f.submittedBy !== fbAuthorFilter) return false;
+          return true;
+        });
+        const paginatedFeedbacks = filteredFeedbacks.slice((fbPage - 1) * 10, fbPage * 10);
+        return (
+          <section className="bg-white border border-indigo-200 rounded-2xl p-5 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <MessageSquare className="w-4 h-4 text-indigo-700" />
+                  <h3 className="font-display text-base font-semibold text-zinc-900">
+                    Private Daily Market Visit Feedbacks ({filteredFeedbacks.length})
+                  </h3>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-900 text-[10px] font-bold">
+                    <Lock className="w-2.5 h-2.5" />
+                    Chairman &amp; Super Admin Eyes Only
+                  </span>
+                </div>
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  Direct field reports from Sales Reps and Marketing Managers (completely hidden from Sales Manager).
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <select
+                  value={fbCategoryFilter}
+                  onChange={(e) => {
+                    setFbCategoryFilter(e.target.value);
+                    setFbPage(1);
+                  }}
+                  className="min-h-[34px] border border-zinc-200 rounded-xl px-2.5 bg-zinc-50"
+                >
+                  <option value="ALL">All Categories</option>
+                  {categories.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={fbAuthorFilter}
+                  onChange={(e) => {
+                    setFbAuthorFilter(e.target.value);
+                    setFbPage(1);
+                  }}
+                  className="min-h-[34px] border border-zinc-200 rounded-xl px-2.5 bg-zinc-50"
+                >
+                  <option value="ALL">All Field Staff</option>
+                  {authors.map(([id, nm]) => (
+                    <option key={id} value={id}>
+                      {nm}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {filteredFeedbacks.length === 0 ? (
+              <div className="py-8 text-center text-xs text-zinc-500 border border-dashed border-zinc-200 rounded-xl">
+                No private field visit feedbacks submitted yet for the selected filter.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {paginatedFeedbacks.map((fb) => (
+                  <div
+                    key={fb.id}
+                    className="rounded-xl border border-zinc-200 bg-zinc-50/50 p-4 space-y-2.5 text-xs"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="flex items-center gap-2.5">
+                        <UserAvatar
+                          name={fb.submittedByName}
+                          avatarUrl={fb.submittedByAvatarUrl}
+                          size="sm"
+                        />
+                        <div>
+                          <p className="font-semibold text-zinc-900">
+                            {maskSuperadminDisplay(fb.submittedByName, activeRole)}
+                            <span className="ml-2 px-1.5 py-0.5 rounded bg-zinc-200/80 text-zinc-700 text-[10px] font-medium capitalize">
+                              {String(fb.submittedByRole).replace(/_/g, ' ')}
+                            </span>
+                          </p>
+                          <p className="text-[11px] text-zinc-500 font-mono-num">
+                            {fb.feedbackDate} · {formatTimeIST(fb.createdAt)}
+                            {fb.zoneName ? ` · Zone: ${fb.zoneName}` : ''}
+                            {fb.accountName ? ` · Shop: ${fb.accountName}` : ''}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-900 font-semibold text-[11px]">
+                          {fb.category}
+                        </span>
+                        {fb.otherSpecify && (
+                          <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-950 font-semibold text-[11px]">
+                            {fb.otherSpecify}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <p className="text-zinc-800 leading-relaxed bg-white border border-zinc-200/80 rounded-lg p-3">
+                      {fb.reviewText}
+                    </p>
+
+                    {fb.photoUrls && fb.photoUrls.length > 0 && (
+                      <div className="flex flex-wrap gap-2 pt-0.5">
+                        {fb.photoUrls.map((url, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => setInspectPhoto(url)}
+                            className="w-16 h-16 rounded-lg border border-zinc-200 overflow-hidden bg-white hover:border-amber-700 cursor-pointer"
+                            title="Inspect photo"
+                          >
+                            <img src={url} alt={`Market evidence ${idx + 1}`} className="w-full h-full object-cover" />
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <PaginationBar
+              page={fbPage}
+              pageSize={10}
+              totalItems={filteredFeedbacks.length}
+              onPageChange={setFbPage}
+              label="feedbacks"
+            />
+          </section>
+        );
+      })()}
 
       {canViewGovernance && (
         <section className="bg-white border border-zinc-200 rounded-2xl p-5 space-y-4">

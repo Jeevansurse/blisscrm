@@ -6,8 +6,10 @@ import {
   ChevronUp,
   Copy,
   Eye,
+  FileSpreadsheet,
   Lock,
   MapPin,
+  MessageSquarePlus,
   Minus,
   Phone,
   Plus,
@@ -56,6 +58,7 @@ interface FieldSalesViewProps {
   ) => Promise<Account | { pendingApproval: true; application: B2BAccountApplication }>;
   onBeatCheckin: (payload: any) => Promise<void>;
   onLogShopSample: (payload: any) => Promise<void>;
+  onSubmitFieldFeedback?: (payload: any) => Promise<any>;
   onToggleSankrantiOffer?: (enabled: boolean) => Promise<void>;
   onSearchAccounts?: (q: string) => Promise<Account[]>;
   onResolveMapCoords?: (input: string) => Promise<{ latitude: number; longitude: number; source: string }>;
@@ -68,6 +71,20 @@ const OUTCOMES: VisitOutcome[] = [
   'Follow-up Needed',
 ];
 
+const FEEDBACK_CATEGORIES = [
+  'Packing Related',
+  'Product Related',
+  'Competitor Related',
+  'Dispatch Related',
+  'Delivery Related',
+  'Scheme Related',
+  'Pricing / Margin / Counter Rate',
+  'Payment / Credit / Udhar',
+  'Stock Shortage / Fast-Moving SKU',
+  'Fragrance / Quality Complaint',
+  'Other',
+] as const;
+
 export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
   data,
   activeRole,
@@ -76,6 +93,7 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
   onCreateAccount,
   onBeatCheckin,
   onLogShopSample,
+  onSubmitFieldFeedback,
   onToggleSankrantiOffer,
   onSearchAccounts,
   onResolveMapCoords,
@@ -257,6 +275,29 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
   const [skipRemoteShopGps, setSkipRemoteShopGps] = useState(true);
   const [resolvingMapPin, setResolvingMapPin] = useState(false);
   const [resolvedMapPin, setResolvedMapPin] = useState<{ lat: number; lng: number; source: string } | null>(null);
+
+  // Private daily market visit feedback (visible strictly to Chairman & Super Admin)
+  const canSubmitFieldFeedback =
+    !isReadOnlyFieldView &&
+    Boolean(onSubmitFieldFeedback) &&
+    ['sales_rep', 'marketing_manager', 'marketing_manager_2', 'superadmin', 'marketing_coordinator'].includes(
+      activeRole
+    );
+  const [fbCategory, setFbCategory] = useState<string>('Product Related');
+  const [fbOtherSpecify, setFbOtherSpecify] = useState<string>('');
+  const [fbReviewText, setFbReviewText] = useState<string>('');
+  const [fbAccountId, setFbAccountId] = useState<string>('');
+  const [fbZone, setFbZone] = useState<string>('');
+  const [fbPhotos, setFbPhotos] = useState<Array<{ dataUrl: string; compressedKB: number }>>([]);
+  const [fbCompressing, setFbCompressing] = useState<boolean>(false);
+  const [fbSubmitting, setFbSubmitting] = useState<boolean>(false);
+  const [fbBanner, setFbBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [fbSubmittedCountToday, setFbSubmittedCountToday] = useState<number>(0);
+
+  const assignedBeatShopsToday = useMemo(() => {
+    const targetRep = isRepLocked ? data.currentUser.id : selectedRepId;
+    return (data.repBeatShops || []).filter((s) => s.salesRepId === targetRep);
+  }, [data.repBeatShops, isRepLocked, data.currentUser.id, selectedRepId]);
 
   useEffect(() => {
     if (data.currentUser.role === 'sales_rep') {
@@ -1262,6 +1303,128 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
           );
         })()}
       </section>
+
+      {assignedBeatShopsToday.length > 0 && (
+        <section className="bg-white border border-amber-200 rounded-2xl p-4 sm:p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="font-display text-sm sm:text-base font-semibold text-zinc-900 flex items-center gap-2">
+                <FileSpreadsheet className="w-4 h-4 text-amber-800" />
+                Assigned Excel Beat Shop List ({assignedBeatShopsToday.length} Shops · {data.dateIST})
+              </h3>
+              <p className="text-xs text-zinc-500">
+                Target route sheet assigned by Super Admin. Tap any shop to select or onboard &amp; punch visit.
+              </p>
+            </div>
+            <span className="px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-semibold font-mono-num">
+              {assignedBeatShopsToday.filter((bs) => {
+                const nm = bs.shopName.trim().toLowerCase();
+                return data.orders.some(
+                  (o) =>
+                    (bs.matchedAccountId && o.accountId === bs.matchedAccountId) ||
+                    o.accountName.trim().toLowerCase() === nm
+                );
+              }).length}{' '}
+              / {assignedBeatShopsToday.length} Covered
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-72 overflow-y-auto pr-1">
+            {assignedBeatShopsToday.map((bs, idx) => {
+              const nmLower = bs.shopName.trim().toLowerCase();
+              const matchedOrder = data.orders.find(
+                (o) =>
+                  (bs.matchedAccountId && o.accountId === bs.matchedAccountId) ||
+                  o.accountName.trim().toLowerCase() === nmLower
+              );
+              const existingAcc =
+                (bs.matchedAccountId && allKnownAccounts.find((a) => a.id === bs.matchedAccountId)) ||
+                allKnownAccounts.find((a) => a.businessName.trim().toLowerCase() === nmLower);
+
+              return (
+                <div
+                  key={bs.id}
+                  className={`rounded-xl border p-3 text-xs flex flex-col justify-between gap-2 ${
+                    matchedOrder
+                      ? matchedOrder.visitOutcome === 'Order Booked'
+                        ? 'border-emerald-200 bg-emerald-50/50'
+                        : 'border-blue-200 bg-blue-50/40'
+                      : 'border-zinc-200 bg-zinc-50/50'
+                  }`}
+                >
+                  <div className="space-y-1">
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="font-semibold text-zinc-900">
+                        <span className="font-mono-num text-zinc-400 mr-1">#{idx + 1}</span>
+                        {bs.shopName}
+                      </p>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                          matchedOrder
+                            ? matchedOrder.visitOutcome === 'Order Booked'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-blue-100 text-blue-800'
+                            : 'bg-amber-100 text-amber-900'
+                        }`}
+                      >
+                        {matchedOrder ? matchedOrder.visitOutcome : 'Pending'}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-zinc-500">
+                      {bs.zoneName || 'Beat Zone'}
+                      {bs.phone ? ` · ${bs.phone}` : ''}
+                      {bs.accountTier ? ` · ${bs.accountTier.toUpperCase()}` : ''}
+                    </p>
+                    {bs.notes && <p className="text-[11px] text-amber-900">{bs.notes}</p>}
+                  </div>
+                  {!isReadOnlyFieldView && (
+                    <div className="pt-1 flex justify-end">
+                      {existingAcc ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setZoneFilter('All');
+                            setAccountSearch('');
+                            setSelectedAccountId(existingAcc.id);
+                            window.scrollTo({ top: 380, behavior: 'smooth' });
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-[11px] font-semibold cursor-pointer"
+                        >
+                          Select for Visit / Order
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setNewShop({
+                              businessName: bs.shopName,
+                              contactPerson: '',
+                              phone: bs.phone || '',
+                              accountType: (bs.accountTier === 'wholesaler' || bs.accountTier === 'distributor'
+                                ? bs.accountTier
+                                : 'retailer') as CustomerTier,
+                              zone: bs.zoneName || repBeatToday?.zoneName || '',
+                              address: '',
+                              gstin: '',
+                              potentialTier: 'High',
+                              remarks: bs.notes || '',
+                              mapInput: '',
+                            });
+                            setShowAddShop(true);
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-amber-800 hover:bg-amber-900 text-white text-[11px] font-semibold cursor-pointer"
+                        >
+                          Add Shop &amp; Punch
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {feedback && (
         <div
@@ -2560,6 +2723,252 @@ export const FieldSalesView: React.FC<FieldSalesViewProps> = ({
           );
         })()}
       </section>
+
+      {/* Private Daily Market Visit Feedback (Confidential to Chairman & Super Admin ONLY — hidden from Sales Manager) */}
+      {canSubmitFieldFeedback && onSubmitFieldFeedback && (
+        <section className="bg-white border border-indigo-200 rounded-2xl p-5 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <MessageSquarePlus className="w-4 h-4 text-indigo-700" />
+                <h3 className="font-display text-base font-semibold text-zinc-900">
+                  Daily Market Visit Feedback to Chairman
+                </h3>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-900 text-[10px] font-bold">
+                  <Lock className="w-2.5 h-2.5" />
+                  Chairman &amp; Super Admin Only (Sales Manager Cannot View)
+                </span>
+              </div>
+              <p className="text-xs text-zinc-500 mt-0.5">
+                Report packing, product quality, competitor moves, dispatch/delivery issues, or scheme feedback directly to leadership.
+              </p>
+            </div>
+            {fbSubmittedCountToday > 0 && (
+              <span className="px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-semibold">
+                {fbSubmittedCountToday} sent privately this session
+              </span>
+            )}
+          </div>
+
+          {fbBanner && (
+            <div
+              className={`rounded-xl border px-3.5 py-2.5 text-xs font-medium ${
+                fbBanner.type === 'success'
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                  : 'border-red-200 bg-red-50 text-red-800'
+              }`}
+            >
+              {fbBanner.text}
+            </div>
+          )}
+
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (fbSubmitting) return;
+              setFbBanner(null);
+              if (fbCategory === 'Other' && fbOtherSpecify.trim().length < 3) {
+                setFbBanner({ type: 'error', text: 'Please specify the topic in "Other" remarks.' });
+                return;
+              }
+              if (fbReviewText.trim().length < 5) {
+                setFbBanner({ type: 'error', text: 'Please write a brief feedback description (at least 5 characters).' });
+                return;
+              }
+              setFbSubmitting(true);
+              try {
+                await onSubmitFieldFeedback({
+                  feedbackDate: data.dateIST,
+                  category: fbCategory,
+                  otherSpecify: fbCategory === 'Other' ? fbOtherSpecify.trim() : undefined,
+                  reviewText: fbReviewText.trim(),
+                  accountId: fbAccountId || undefined,
+                  zoneName: fbZone.trim() || activeAccount?.zone || undefined,
+                  photos: fbPhotos.map((p) => p.dataUrl),
+                });
+                setFbReviewText('');
+                setFbOtherSpecify('');
+                setFbPhotos([]);
+                setFbSubmittedCountToday((c) => c + 1);
+                setFbBanner({
+                  type: 'success',
+                  text: `Feedback (${fbCategory}) uploaded privately to Chairman & Super Admin.`,
+                });
+              } catch (err: any) {
+                setFbBanner({
+                  type: 'error',
+                  text: err?.message || 'Could not upload market feedback.',
+                });
+              } finally {
+                setFbSubmitting(false);
+              }
+            }}
+            className="space-y-4"
+          >
+            <div>
+              <label className="block text-xs font-medium text-zinc-700 mb-1.5">
+                Feedback Category *
+              </label>
+              <div className="flex flex-wrap gap-1.5">
+                {FEEDBACK_CATEGORIES.map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setFbCategory(cat)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                      fbCategory === cat
+                        ? 'bg-indigo-700 text-white border-indigo-700'
+                        : 'bg-zinc-50 border-zinc-200 text-zinc-700 hover:bg-zinc-100'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {fbCategory === 'Other' && (
+              <div>
+                <label className="block text-xs font-medium text-zinc-700 mb-1">
+                  Specify "Other" Topic in Remarks *
+                </label>
+                <input
+                  required
+                  value={fbOtherSpecify}
+                  onChange={(e) => setFbOtherSpecify(e.target.value)}
+                  placeholder="Enter exact feedback topic (e.g. Retailer poster stand request / Transporter delay)"
+                  className="w-full min-h-[40px] border border-indigo-300 rounded-xl px-3.5 text-xs bg-white focus:outline-none focus:border-indigo-700"
+                />
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-zinc-700 mb-1">
+                  Related Shop / Outlet (Optional)
+                </label>
+                <select
+                  value={fbAccountId}
+                  onChange={(e) => {
+                    const aid = e.target.value;
+                    setFbAccountId(aid);
+                    const acc = allKnownAccounts.find((a) => a.id === aid);
+                    if (acc?.zone) setFbZone(acc.zone);
+                  }}
+                  className="w-full min-h-[40px] border border-zinc-200 rounded-xl px-3 text-xs bg-white"
+                >
+                  <option value="">General Market Feedback (No specific shop)</option>
+                  {allKnownAccounts.slice(0, 200).map((a) => (
+                    <option key={`fb-acc-${a.id}`} value={a.id}>
+                      {a.businessName} ({a.zone})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-zinc-700 mb-1">
+                  Market Zone / Area (Optional)
+                </label>
+                <input
+                  value={fbZone}
+                  onChange={(e) => setFbZone(e.target.value)}
+                  placeholder={activeAccount?.zone ? `e.g. ${activeAccount.zone}` : 'e.g. Sillod / Phulambri'}
+                  className="w-full min-h-[40px] border border-zinc-200 rounded-xl px-3.5 text-xs bg-white"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-zinc-700 mb-1">
+                Brief Review / Ground Observation *
+              </label>
+              <textarea
+                required
+                rows={3}
+                value={fbReviewText}
+                onChange={(e) => setFbReviewText(e.target.value)}
+                placeholder={`Write brief ${fbCategory.toLowerCase()} feedback for Chairman & Super Admin...`}
+                className="w-full border border-zinc-200 rounded-xl p-3 text-xs bg-white focus:outline-none focus:border-indigo-700"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-xs font-medium text-zinc-700">
+                  Attach Photos (Optional · up to 5 photos)
+                </label>
+                <span className="text-[11px] text-zinc-500 font-mono-num">
+                  {fbPhotos.length} / 5 selected
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                {fbPhotos.map((ph, idx) => (
+                  <div key={idx} className="relative w-16 h-16 rounded-xl border border-zinc-200 overflow-hidden bg-zinc-50">
+                    <img src={ph.dataUrl} alt={`Feedback ${idx + 1}`} className="w-full h-full object-cover" />
+                    <button
+                      type="button"
+                      onClick={() => setFbPhotos((prev) => prev.filter((_, i) => i !== idx))}
+                      className="absolute top-0.5 right-0.5 p-0.5 rounded-full bg-black/70 text-white cursor-pointer"
+                      aria-label="Remove photo"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                ))}
+                {fbPhotos.length < 5 && (
+                  <label className="min-h-[42px] px-3.5 py-2 rounded-xl border border-dashed border-indigo-300 bg-indigo-50/40 hover:bg-indigo-50 text-xs font-semibold text-indigo-900 inline-flex items-center gap-2 cursor-pointer">
+                    <Camera className="w-4 h-4 text-indigo-700" />
+                    {fbCompressing ? 'Compressing...' : 'Add Photo(s)'}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      disabled={fbCompressing}
+                      className="hidden"
+                      onChange={async (e) => {
+                        const files = Array.from(e.target.files || []);
+                        e.target.value = '';
+                        if (files.length === 0) return;
+                        const remaining = 5 - fbPhotos.length;
+                        const slice = files.slice(0, remaining);
+                        setFbCompressing(true);
+                        setFbBanner(null);
+                        try {
+                          const compressedList: Array<{ dataUrl: string; compressedKB: number }> = [];
+                          for (const f of slice) {
+                            const c = await compressStorefrontPhoto(f);
+                            compressedList.push({ dataUrl: c.dataUrl, compressedKB: c.compressedKB });
+                          }
+                          setFbPhotos((prev) => [...prev, ...compressedList].slice(0, 5));
+                        } catch (err: any) {
+                          setFbBanner({
+                            type: 'error',
+                            text: err?.message || 'Could not process selected photo(s).',
+                          });
+                        } finally {
+                          setFbCompressing(false);
+                        }
+                      }}
+                    />
+                  </label>
+                )}
+              </div>
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={fbSubmitting || fbCompressing}
+                className="min-h-[42px] px-5 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
+              >
+                <Lock className="w-3.5 h-3.5" />
+                {fbSubmitting ? 'Uploading Privately...' : 'Upload Feedback to Chairman'}
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
 
       {inspectPhoto && (
         <div

@@ -9,6 +9,7 @@ import {
   Edit3,
   ExternalLink,
   FileSpreadsheet,
+  Languages,
   LayoutList,
   Lock,
   MapPin,
@@ -32,6 +33,12 @@ import {
 } from '../utils/crmLogic';
 import { acquireAccurateGps } from '../utils/gps';
 import { compressStorefrontPhoto } from '../utils/imageCompress';
+import {
+  toMarathiText,
+  translateDeliveryStatusMr,
+  translateModeMr,
+  translateTierMr,
+} from '../utils/deliveryMarathi';
 import { DateRangePreset, formatINR, formatTimeIST, resolveDateRange } from '../utils/istDate';
 import upiQrUrl from '../assets/upi-qr.jpg';
 import { isValidNumericDraft } from './NumInput';
@@ -153,6 +160,24 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
   const [creatingTrip, setCreatingTrip] = useState(false);
   const [handoverDrafts, setHandoverDrafts] = useState<Record<string, { cash: string; notes: string }>>({});
   const [orderPage, setOrderPage] = useState(1);
+  const [marathiMode, setMarathiMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('bliss_delivery_lang') === 'mr';
+    } catch {
+      return false;
+    }
+  });
+  const toggleMarathiMode = (next: boolean) => {
+    setMarathiMode(next);
+    try {
+      localStorage.setItem('bliss_delivery_lang', next ? 'mr' : 'en');
+    } catch {
+      // Ignore storage errors
+    }
+  };
+  const mr = marathiMode;
+  const mt = (en: string, mrText: string) => (mr ? mrText : en);
+  const mDyn = (txt: string | null | undefined) => toMarathiText(txt, mr);
 
   useEffect(() => {
     setRangePreset('today');
@@ -1031,40 +1056,73 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
 
   return (
     <div className="space-y-6">
+      {/* Language Selector Banner (English / मराठी) */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/70 px-4 py-2.5">
+        <div className="flex items-center gap-2 text-xs text-amber-950">
+          <Languages className="w-4 h-4 text-amber-800 shrink-0" />
+          <span className="font-semibold">
+            {mt('Delivery Sheet Language / डिलिव्हरी पेज भाषा:', 'डिलिव्हरी पेज भाषा (मराठी मोड चालू):')}
+          </span>
+          <span className="hidden sm:inline text-amber-800">
+            {mt('Switch to Marathi for shop names & all buttons', 'सर्व दुकानांची नावे, पत्ता व बटणे मराठीत दिसत आहेत')}
+          </span>
+        </div>
+        <div className="inline-flex rounded-xl bg-white border border-amber-200 p-0.5 text-xs">
+          <button
+            type="button"
+            onClick={() => toggleMarathiMode(false)}
+            className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer ${
+              !mr ? 'bg-zinc-900 text-white' : 'text-zinc-700 hover:bg-zinc-100'
+            }`}
+          >
+            English
+          </button>
+          <button
+            type="button"
+            onClick={() => toggleMarathiMode(true)}
+            className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer ${
+              mr ? 'bg-amber-800 text-white' : 'text-zinc-700 hover:bg-amber-50'
+            }`}
+          >
+            मराठी
+          </button>
+        </div>
+      </div>
+
       {/* Top Delivery Summary Cards */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white border border-zinc-200 rounded-2xl p-5">
-          <p className="text-xs font-medium text-zinc-500">Orders in Route List</p>
+          <p className="text-xs font-medium text-zinc-500">{mt('Orders in Route List', 'यादीतील एकूण ऑर्डर्स')}</p>
           <p className="mt-2 font-mono-num text-2xl font-bold text-zinc-900">
             {filteredOrders.length}
           </p>
           <p className="mt-1 text-xs text-zinc-500">
-            {totalOuters} total outers
+            {totalOuters} {mt('total outers', 'एकूण आउटर')}
           </p>
         </div>
 
         <div className="bg-white border border-zinc-200 rounded-2xl p-5">
-          <p className="text-xs font-medium text-zinc-500">Pending / Out for Delivery</p>
+          <p className="text-xs font-medium text-zinc-500">{mt('Pending / Out for Delivery', 'डिलिव्हरी बाकी / रवाना')}</p>
           <p className="mt-2 font-mono-num text-2xl font-bold text-amber-800">
             {readyCount}
           </p>
-          <p className="mt-1 text-xs text-zinc-500">Awaiting delivery completion</p>
+          <p className="mt-1 text-xs text-zinc-500">{mt('Awaiting delivery completion', 'डिलिव्हरी पूर्ण होणे बाकी')}</p>
         </div>
 
         <div className="bg-white border border-zinc-200 rounded-2xl p-5">
-          <p className="text-xs font-medium text-zinc-500">Delivered</p>
+          <p className="text-xs font-medium text-zinc-500">{mt('Delivered', 'डिलिव्हर झाल्या')}</p>
           <p className="mt-2 font-mono-num text-2xl font-bold text-emerald-700">
             {deliveredCount}
           </p>
-          <p className="mt-1 text-xs text-zinc-500">Completed shop drops</p>
+          <p className="mt-1 text-xs text-zinc-500">{mt('Completed shop drops', 'दुकानात माल पोहोचला')}</p>
         </div>
 
         <div className="bg-white border border-zinc-200 rounded-2xl p-5">
-          <p className="text-xs font-medium text-zinc-500">Total Order Value</p>
+          <p className="text-xs font-medium text-zinc-500">{mt('Total Order Value', 'एकूण ऑर्डर रक्कम')}</p>
           <p className="mt-2 font-mono-num text-2xl font-bold text-zinc-900">
             {formatINR(totalAmount)}
           </p>
-          <p className="mt-1 text-xs text-zinc-500">Excludes Cancelled orders</p>
+          <p className="mt-1 text-xs text-zinc-500">{mt('Excludes Cancelled orders', 'रद्द ऑर्डर्स वगळून')}</p>
         </div>
       </section>
 
@@ -1072,19 +1130,19 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
       <section className="rounded-2xl border border-emerald-200 bg-emerald-50/40 px-4 py-3 text-xs flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="font-bold text-emerald-950">
-            Delivery Cash &amp; Collection Tally ({activeRangeLabel})
+            {mt('Delivery Cash & Collection Tally', 'डिलिव्हरी कॅश व वसुली हिशोब')} ({activeRangeLabel})
           </p>
           <p className="text-[11px] text-zinc-600">
-            Uses finalized Manager rates; Cancelled &amp; Rescheduled orders are excluded from cash expected.
+            {mt('Uses finalized Manager rates; Cancelled & Rescheduled orders are excluded from cash expected.', 'अंतिम मंजूर रेटनुसार; रद्द व पुढच्या तारखेच्या ऑर्डर्स हिशोबातून वगळल्या आहेत.')}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-4 font-mono-num">
           <div>
-            <span className="text-[10px] uppercase text-zinc-500 block">Delivered Value</span>
+            <span className="text-[10px] uppercase text-zinc-500 block">{mt('Delivered Value', 'डिलिव्हर रक्कम')}</span>
             <strong className="text-zinc-900">{formatINR(cashTally.deliveredValue)}</strong>
           </div>
           <div>
-            <span className="text-[10px] uppercase text-zinc-500 block">Cash</span>
+            <span className="text-[10px] uppercase text-zinc-500 block">{mt('Cash', 'रोख (Cash)')}</span>
             <strong className="text-emerald-800">{formatINR(cashTally.cashCollected)}</strong>
           </div>
           <div>
@@ -1093,23 +1151,23 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
           </div>
           {cashTally.chequeCollected > 0 && (
             <div>
-              <span className="text-[10px] uppercase text-zinc-500 block">Cheque</span>
+              <span className="text-[10px] uppercase text-zinc-500 block">{mt('Cheque', 'चेक')}</span>
               <strong className="text-zinc-800">{formatINR(cashTally.chequeCollected)}</strong>
             </div>
           )}
           <div>
-            <span className="text-[10px] uppercase text-zinc-500 block">Credit / Udhar</span>
+            <span className="text-[10px] uppercase text-zinc-500 block">{mt('Credit / Udhar', 'उधार / बाकी')}</span>
             <strong className="text-amber-800">{formatINR(cashTally.creditOrPending)}</strong>
           </div>
           {cashTally.cancelledValue > 0 && (
             <div>
-              <span className="text-[10px] uppercase text-zinc-500 block">Cancelled (-)</span>
+              <span className="text-[10px] uppercase text-zinc-500 block">{mt('Cancelled (-)', 'रद्द (-)')}</span>
               <strong className="text-red-700">-{formatINR(cashTally.cancelledValue)}</strong>
             </div>
           )}
           {cashTally.rescheduledValue > 0 && (
             <div>
-              <span className="text-[10px] uppercase text-zinc-500 block">Rescheduled</span>
+              <span className="text-[10px] uppercase text-zinc-500 block">{mt('Rescheduled', 'पुढची तारीख')}</span>
               <strong className="text-purple-800">{formatINR(cashTally.rescheduledValue)}</strong>
             </div>
           )}
@@ -1155,10 +1213,10 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
             <div>
               <h3 className="text-xs font-bold uppercase tracking-wide text-red-900 flex items-center gap-1.5">
                 <XCircle className="w-4 h-4 text-red-700" />
-                Cancelled &amp; Rescheduled Orders ({cancelledOrRescheduledOrders.length}) — Cash &amp; Stock Reconciliation
+                {mt('Cancelled & Rescheduled Orders', 'रद्द व पुढच्या तारखेच्या ऑर्डर्स')} ({cancelledOrRescheduledOrders.length}) — {mt('Cash & Stock Reconciliation', 'रोख व स्टॉक हिशोब')}
               </h3>
               <p className="text-[11px] text-zinc-500">
-                Shows every cancelled or rescheduled order with its mandatory reason for cash tallying.
+                {mt('Shows every cancelled or rescheduled order with its mandatory reason for cash tallying.', 'कॅश हिशोबासाठी सर्व रद्द आणि पुढील तारखेच्या ऑर्डर्स कारणासह दाखवल्या आहेत.')}
               </p>
             </div>
           </div>
@@ -1175,11 +1233,11 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <p className="font-semibold text-zinc-900">
-                      {co.accountName}{' '}
-                      <span className="font-normal text-zinc-500">({co.accountZone})</span>
+                      {mDyn(co.accountName)}{' '}
+                      <span className="font-normal text-zinc-500">({mDyn(co.accountZone)})</span>
                     </p>
                     <p className="text-[11px] text-zinc-500">
-                      Booked {co.orderDate} · Rep: {co.repName}
+                      {mt('Booked', 'बुक तारीख')} {co.orderDate} · {mt('Rep:', 'प्रतिनिधी:')} {mDyn(co.repName)}
                     </p>
                   </div>
                   <div className="text-right shrink-0">
@@ -1191,8 +1249,8 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                       }`}
                     >
                       {co.dispatchStatus === 'Rescheduled'
-                        ? `Rescheduled${co.rescheduledDate ? ` → ${co.rescheduledDate}` : ''}`
-                        : 'Cancelled'}
+                        ? `${mt('Rescheduled', 'पुढची तारीख')}${co.rescheduledDate ? ` → ${co.rescheduledDate}` : ''}`
+                        : mt('Cancelled', 'रद्द')}
                     </span>
                     <p className="font-mono-num font-bold text-zinc-800 mt-0.5">
                       {formatINR(co.totalAmount)}
@@ -1200,7 +1258,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                   </div>
                 </div>
                 <p className="text-[11px] text-zinc-700 bg-white/80 rounded-lg px-2.5 py-1.5 border border-zinc-200/70">
-                  <strong>Reason:</strong> {co.dispatchReason || 'Reason recorded in audit log'}
+                  <strong>{mt('Reason:', 'कारण:')}</strong> {mDyn(co.dispatchReason || mt('Reason recorded in audit log', 'कारण लॉगमध्ये नोंदवले आहे'))}
                 </p>
                 {co.dispatchStatus === 'Cancelled' && canReopenCancelledToReschedule && (
                   <div className="pt-1 flex justify-end">
@@ -1226,10 +1284,10 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="font-display text-base font-semibold text-zinc-900">
-              Shop-Wise &amp; Address-Wise Delivery Orders
+              {mt('Shop-Wise & Address-Wise Delivery Orders', 'दुकान-निहाय व पत्ता-निहाय डिलिव्हरी ऑर्डर्स')}
             </h2>
             <p className="text-xs text-zinc-500">
-              Showing bookings for <strong>{activeRangeLabel}</strong> · Includes full address, phone, GPS &amp; SKU totals
+              {mt('Showing bookings for', 'ऑर्डर तारीख:')} <strong>{activeRangeLabel}</strong> · {mt('Includes full address, phone, GPS & SKU totals', 'पूर्ण पत्ता, फोन, मॅप लोकेशन आणि एकूण माल')}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -1245,7 +1303,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
               className="min-h-[40px] px-3.5 py-2 rounded-xl bg-amber-800 hover:bg-amber-900 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
               <Package className="w-4 h-4" />
-              Excel (Total Items)
+              {mt('Excel (Total Items)', 'एक्सेल (एकूण माल)')}
             </button>
             <button
               type="button"
@@ -1255,7 +1313,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
               className="min-h-[40px] px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
               <FileSpreadsheet className="w-4 h-4" />
-              Excel (Shop-Wise)
+              {mt('Excel (Shop-Wise)', 'एक्सेल (दुकान-निहाय)')}
             </button>
             <button
               type="button"
@@ -1265,7 +1323,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
               className="min-h-[40px] px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
               <FileSpreadsheet className="w-4 h-4" />
-              Excel (Address-Wise)
+              {mt('Excel (Address-Wise)', 'एक्सेल (पत्ता-निहाय)')}
             </button>
           </div>
         </div>
@@ -1384,14 +1442,14 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
               <div>
                 <h3 className="text-xs font-bold uppercase tracking-wide text-amber-950 flex items-center gap-1.5">
                   <Package className="w-4 h-4 text-amber-800" />
-                  Total Items to Be Dispatched ({packingTotals.totalOuters} Outers · {packingSummary.length} Variants
+                  {mt('Total Items to Be Dispatched', 'डिस्पॅचसाठी एकूण माल')} ({packingTotals.totalOuters} {mt('Outers', 'आउटर')} · {packingSummary.length} {mt('Variants', 'प्रकार')}
                   {packingTotals.totalFreeLatkanPcs > 0
-                    ? ` · +${packingTotals.totalFreeLatkanPcs} FREE Latkan Pcs`
+                    ? ` · +${packingTotals.totalFreeLatkanPcs} ${mt('FREE Latkan Pcs', 'मोफत लटकन पीस')}`
                     : ''}
                   )
                 </h3>
                 <p className="text-[11px] text-amber-900/80">
-                  Combined product-wise totals across filtered shops so Dispatch can pull exact stock at once.
+                  {mt('Combined product-wise totals across filtered shops so Dispatch can pull exact stock at once.', 'सर्व दुकानांचा एकत्रित माल हिशोब — गोदामातून एकाच वेळी काढण्यासाठी.')}
                 </p>
               </div>
               <button
@@ -1401,7 +1459,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                 className="px-3 py-1.5 rounded-lg bg-white border border-amber-300 hover:bg-amber-100 text-amber-950 text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <FileSpreadsheet className="w-3.5 h-3.5" />
-                Download Items Excel
+                {mt('Download Items Excel', 'माल एक्सेल डाउनलोड')}
               </button>
             </div>
 
@@ -1409,19 +1467,19 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="border-b border-zinc-200 text-zinc-500">
-                    <th className="py-2 pr-3 font-medium">Product / SKU</th>
-                    <th className="py-2 pr-3 font-medium">Fragrance</th>
-                    <th className="py-2 pr-3 font-medium text-right">Pending to Load</th>
-                    <th className="py-2 pr-3 font-medium text-right">Dispatched</th>
-                    <th className="py-2 pr-3 font-medium text-right">Delivered</th>
-                    <th className="py-2 font-medium text-right">Total Outers</th>
+                    <th className="py-2 pr-3 font-medium">{mt('Product / SKU', 'प्रॉडक्ट / प्रकार')}</th>
+                    <th className="py-2 pr-3 font-medium">{mt('Fragrance', 'सुगंध')}</th>
+                    <th className="py-2 pr-3 font-medium text-right">{mt('Pending to Load', 'लोडिंग बाकी')}</th>
+                    <th className="py-2 pr-3 font-medium text-right">{mt('Dispatched', 'डिस्पॅच झाले')}</th>
+                    <th className="py-2 pr-3 font-medium text-right">{mt('Delivered', 'डिलिव्हर झाले')}</th>
+                    <th className="py-2 font-medium text-right">{mt('Total Outers', 'एकूण आउटर')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-zinc-100">
                   {packingSummary.map((p) => (
                     <tr key={`${p.skuName}-${p.fragrance}`} className="hover:bg-zinc-50/60">
-                      <td className="py-2 pr-3 font-semibold text-zinc-900">{p.skuName}</td>
-                      <td className="py-2 pr-3 text-zinc-700">{p.fragrance}</td>
+                      <td className="py-2 pr-3 font-semibold text-zinc-900">{mDyn(p.skuName)}</td>
+                      <td className="py-2 pr-3 text-zinc-700">{mDyn(p.fragrance)}</td>
                       <td className="py-2 pr-3 text-right font-mono-num font-bold text-amber-800">
                         {p.pendingOuters}
                       </td>
@@ -1432,7 +1490,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                         {p.deliveredOuters}
                       </td>
                       <td className="py-2 text-right font-mono-num font-bold text-zinc-900">
-                        {p.totalOuters} outers
+                        {p.totalOuters} {mt('outers', 'आउटर')}
                       </td>
                     </tr>
                   ))}
@@ -1441,16 +1499,16 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                   {packingTotals.totalFreeLatkanPcs > 0 && (
                     <tr className="border-t border-emerald-200 bg-emerald-50 font-semibold text-emerald-900">
                       <td colSpan={5} className="py-2 pr-3">
-                        Makar Sankranti Offer Bonus (20g Latkan Pieces — pack extra for retailers)
+                        {mt('Makar Sankranti Offer Bonus (20g Latkan Pieces — pack extra for retailers)', 'मकर संक्रांती ऑफर बोनस (२० ग्रॅम लटकन पीस — रिटेलरसाठी वेगळे पॅक करा)')}
                       </td>
                       <td className="py-2 text-right font-mono-num font-bold text-emerald-800">
-                        +{packingTotals.totalFreeLatkanPcs} Pcs FREE
+                        +{packingTotals.totalFreeLatkanPcs} {mt('Pcs FREE', 'पीस मोफत')}
                       </td>
                     </tr>
                   )}
                   <tr className="border-t border-zinc-200 bg-zinc-50 font-bold text-zinc-900">
                     <td colSpan={2} className="py-2 pr-3">
-                      Grand Total ({packingSummary.length} Items)
+                      {mt('Grand Total', 'एकूण')} ({packingSummary.length} {mt('Items', 'प्रकार')})
                     </td>
                     <td className="py-2 pr-3 text-right font-mono-num text-amber-900">
                       {packingTotals.pending}
@@ -1462,7 +1520,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                       {packingTotals.delivered}
                     </td>
                     <td className="py-2 text-right font-mono-num">
-                      {packingTotals.totalOuters} outers
+                      {packingTotals.totalOuters} {mt('outers', 'आउटर')}
                     </td>
                   </tr>
                 </tfoot>
@@ -1478,7 +1536,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search shop, zone, phone, SKU..."
+              placeholder={mt('Search shop, zone, phone, SKU...', 'दुकान, परिसर, फोन किंवा माल शोधा...')}
               className="w-full min-h-[40px] pl-9 pr-3 border border-zinc-200 rounded-xl text-xs bg-zinc-50 focus:bg-white focus:outline-none focus:border-amber-700"
             />
           </div>
@@ -1510,10 +1568,10 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
             className="lg:col-span-2 min-h-[40px] border border-zinc-200 rounded-xl px-3 text-xs bg-white"
             aria-label="Filter by sales rep"
           >
-            <option value="All">All Sales Reps</option>
+            <option value="All">{mt('All Sales Reps', 'सर्व सेल्स प्रतिनिधी')}</option>
             {repsInOrders.map(([id, name]) => (
               <option key={id} value={id}>
-                {name}
+                {mDyn(name)}
               </option>
             ))}
           </select>
@@ -1524,10 +1582,10 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
             className="lg:col-span-2 min-h-[40px] border border-zinc-200 rounded-xl px-3 text-xs bg-white"
             aria-label="Sort orders"
           >
-            <option value="shop">Sort: Shop Name (A-Z)</option>
-            <option value="address">Sort: Zone &amp; Address</option>
-            <option value="date_desc">Sort: Order Date (Latest)</option>
-            <option value="recent">Sort: Newest First</option>
+            <option value="shop">{mt('Sort: Shop Name (A-Z)', 'क्रम: दुकानाचे नाव')}</option>
+            <option value="address">{mt('Sort: Zone & Address', 'क्रम: परिसर व पत्ता')}</option>
+            <option value="date_desc">{mt('Sort: Order Date (Latest)', 'क्रम: नवीन तारीख')}</option>
+            <option value="recent">{mt('Sort: Newest First', 'क्रम: ताजी ऑर्डर आधी')}</option>
           </select>
 
           <div className="lg:col-span-2 inline-flex p-1 bg-zinc-100 rounded-xl">
@@ -1539,7 +1597,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
               }`}
             >
               <Table2 className="w-3.5 h-3.5" />
-              Table
+              {mt('Table', 'तक्ता')}
             </button>
             <button
               type="button"
@@ -1549,7 +1607,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
               }`}
             >
               <LayoutList className="w-3.5 h-3.5" />
-              Cards
+              {mt('Cards', 'कार्ड्स')}
             </button>
           </div>
         </div>
@@ -1557,7 +1615,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
         {/* Zone & Status Filter Pills */}
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-zinc-100">
           <div className="flex items-center gap-1.5 overflow-x-auto">
-            <span className="text-[11px] font-medium text-zinc-500 mr-1">Zone:</span>
+            <span className="text-[11px] font-medium text-zinc-500 mr-1">{mt('Zone:', 'परिसर:')}</span>
             {zones.map((z) => (
               <button
                 key={z}
@@ -1569,7 +1627,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                     : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200'
                 }`}
               >
-                {z}
+                {z === 'All' ? mt('All', 'सर्व') : mDyn(z)}
               </button>
             ))}
           </div>
@@ -1586,7 +1644,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                     : 'bg-zinc-50 border border-zinc-200 text-zinc-600 hover:text-zinc-900'
                 }`}
               >
-                {st}
+                {translateDeliveryStatusMr(st, mr)}
               </button>
             ))}
           </div>
@@ -1595,19 +1653,19 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
         {/* Orders List: Table or Cards */}
         {filteredOrders.length === 0 ? (
           <div className="py-12 text-center text-xs text-zinc-500 border border-dashed border-zinc-200 rounded-xl">
-            No booked orders match your filters.
+            {mt('No booked orders match your filters.', 'निवडलेल्या फिल्टरनुसार कोणतीही ऑर्डर सापडली नाही.')}
           </div>
         ) : viewMode === 'table' ? (
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-zinc-200 text-zinc-500">
-                  <th className="py-2.5 pr-4 font-medium">Shop &amp; Contact</th>
-                  <th className="py-2.5 pr-4 font-medium">Zone &amp; Full Address</th>
-                  <th className="py-2.5 pr-4 font-medium">Items &amp; Rep</th>
-                  <th className="py-2.5 pr-4 font-medium text-right">Amount</th>
-                  <th className="py-2.5 pr-4 font-medium">Status</th>
-                  {showActionColumn && <th className="py-2.5 font-medium text-right">Action</th>}
+                  <th className="py-2.5 pr-4 font-medium">{mt('Shop & Contact', 'दुकान व संपर्क')}</th>
+                  <th className="py-2.5 pr-4 font-medium">{mt('Zone & Full Address', 'परिसर व पूर्ण पत्ता')}</th>
+                  <th className="py-2.5 pr-4 font-medium">{mt('Items & Rep', 'माल व सेल्स प्रतिनिधी')}</th>
+                  <th className="py-2.5 pr-4 font-medium text-right">{mt('Amount', 'रक्कम')}</th>
+                  <th className="py-2.5 pr-4 font-medium">{mt('Status', 'स्थिती')}</th>
+                  {showActionColumn && <th className="py-2.5 font-medium text-right">{mt('Action', 'कृती')}</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-100">
@@ -1638,10 +1696,10 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                     <React.Fragment key={o.id}>
                       <tr className="hover:bg-zinc-50/70 align-top">
                         <td className="py-3 pr-4">
-                          <p className="font-semibold text-zinc-900">{o.accountName}</p>
+                          <p className="font-semibold text-zinc-900">{mDyn(o.accountName)}</p>
                           <p className="text-zinc-500 capitalize">
-                            {o.accountType}
-                            {o.accountContactPerson ? ` · ${o.accountContactPerson}` : ''}
+                            {translateTierMr(o.accountType, mr)}
+                            {o.accountContactPerson ? ` · ${mDyn(o.accountContactPerson)}` : ''}
                           </p>
                           {o.accountPhone && o.accountPhone !== '0000000000' && (
                             <a
@@ -1654,9 +1712,9 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                           )}
                         </td>
                         <td className="py-3 pr-4 max-w-[280px]">
-                          <p className="font-medium text-zinc-800">{o.accountZone}</p>
+                          <p className="font-medium text-zinc-800">{mDyn(o.accountZone)}</p>
                           <p className="text-zinc-600 leading-relaxed">
-                            {o.accountAddress || 'Address not entered'}
+                            {o.accountAddress ? mDyn(o.accountAddress) : mt('Address not entered', 'पत्ता नोंदवलेला नाही')}
                           </p>
                           {mapUrl && (
                             <a
@@ -1666,7 +1724,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                               className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-800 hover:underline mt-0.5"
                             >
                               <MapPin className="w-3 h-3" />
-                              Navigate to Shop
+                              {mt('Navigate to Shop', 'दुकानाचा रस्ता पहा (Map)')}
                               <ExternalLink className="w-2.5 h-2.5" />
                             </a>
                           )}
@@ -1679,7 +1737,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                                 rel="noreferrer"
                                 className="block text-[10px] font-medium text-blue-700 hover:underline mt-0.5"
                               >
-                                Alt: Rep Order Pin ({alt.distMeters}m from shop pin)
+                                {mt('Alt: Rep Order Pin', 'पर्यायी: ऑर्डर लोकेशन')} ({alt.distMeters}m)
                               </a>
                             ) : null;
                           })()}
@@ -1687,7 +1745,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                         <td className="py-3 pr-4">
                           <div className="flex items-center gap-2">
                             <span className="font-mono-num font-semibold text-zinc-800">
-                              {outers} outers ({o.items.length} SKU{o.items.length === 1 ? '' : 's'})
+                              {outers} {mt('outers', 'आउटर')} ({o.items.length} {mt(`SKU${o.items.length === 1 ? '' : 's'}`, 'प्रकार')})
                             </span>
                             <button
                               type="button"
@@ -1696,17 +1754,17 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                             >
                               {isExpanded ? (
                                 <>
-                                  Hide <ChevronUp className="w-3 h-3" />
+                                  {mt('Hide', 'लपवा')} <ChevronUp className="w-3 h-3" />
                                 </>
                               ) : (
                                 <>
-                                  Items <ChevronDown className="w-3 h-3" />
+                                  {mt('Items', 'माल पहा')} <ChevronDown className="w-3 h-3" />
                                 </>
                               )}
                             </button>
                           </div>
                           <p className="text-zinc-500 mt-0.5">
-                            Rep: {o.repName} · {o.orderDate} ({formatTimeIST(o.createdAt)})
+                            {mt('Rep:', 'प्रतिनिधी:')} {mDyn(o.repName)} · {o.orderDate} ({formatTimeIST(o.createdAt)})
                             {o.invoiceNumber && (
                               <span className="ml-1.5 inline-block px-1.5 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200 font-mono-num text-[10px] font-semibold">
                                 {o.invoiceNumber}
@@ -1722,13 +1780,13 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                             );
                             return sk.totalFreeLatkanPcs > 0 ? (
                               <span className="mt-1 inline-block px-2 py-0.5 rounded bg-emerald-100 border border-emerald-300 text-emerald-900 text-[10px] font-bold">
-                                +{sk.totalFreeLatkanPcs} FREE Latkan Pcs (Sankranti Offer)
+                                +{sk.totalFreeLatkanPcs} {mt('FREE Latkan Pcs (Sankranti Offer)', 'मोफत लटकन पीस (संक्रांती ऑफर)')}
                               </span>
                             ) : null;
                           })()}
                           {o.remarks && (
                             <p className="mt-1 px-2 py-1 rounded bg-amber-50 border border-amber-200 text-amber-950 text-[11px]">
-                              <strong>Remarks:</strong> {o.remarks}
+                              <strong>{mt('Remarks:', 'सूचना:')}</strong> {mDyn(o.remarks)}
                             </p>
                           )}
                         </td>
@@ -1742,8 +1800,8 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                           {o.dispatchStatus === 'Delivered' && (
                             <p className="text-[10px] font-semibold mt-0.5 text-emerald-700">
                               {Number(o.collectedAmount || 0) > 0
-                                ? `${o.collectedMode || 'Paid'} ${formatINR(o.collectedAmount || 0)}`
-                                : 'Credit / Udhar'}
+                                ? `${translateModeMr(o.collectedMode || 'Paid', mr)} ${formatINR(o.collectedAmount || 0)}`
+                                : mt('Credit / Udhar', 'उधार / बाकी')}
                             </p>
                           )}
                         </td>
@@ -1762,13 +1820,13 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                             }`}
                           >
                             {o.dispatchStatus === 'Rescheduled' && o.rescheduledDate
-                              ? `Rescheduled → ${o.rescheduledDate}`
-                              : o.dispatchStatus}
+                              ? `${translateDeliveryStatusMr('Rescheduled', mr)} → ${o.rescheduledDate}`
+                              : translateDeliveryStatusMr(o.dispatchStatus, mr)}
                           </span>
                           {o.dispatchReason &&
                             (o.dispatchStatus === 'Cancelled' || o.dispatchStatus === 'Rescheduled') && (
                               <p className="text-[11px] text-red-800 max-w-[200px] whitespace-normal">
-                                {o.dispatchReason}
+                                {mDyn(o.dispatchReason)}
                               </p>
                             )}
                           {o.dispatchStatus !== 'Cancelled' && (
@@ -1783,12 +1841,12 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                                 {isPendingApproval ? (
                                   <>
                                     <Lock className="w-2.5 h-2.5" />
-                                    Approval Pending by Sales Manager
+                                    {mt('Approval Pending by Sales Manager', 'सेल्स मॅनेजर मंजुरी बाकी')}
                                   </>
                                 ) : (
                                   <>
                                     <CheckCircle2 className="w-3 h-3 text-emerald-700" />
-                                    Approved
+                                    {mt('Approved', 'मंजूर')}
                                   </>
                                 )}
                               </span>
@@ -1831,10 +1889,10 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                                 >
                                   <Edit3 className="w-3 h-3" />
                                   {o.dispatchStatus === 'Delivered'
-                                    ? 'Override Qty / Cash'
+                                    ? mt('Override Qty / Cash', 'संख्या / कॅश दुरुस्त करा')
                                     : isPendingApproval
-                                    ? 'Rates / Approve'
-                                    : 'Edit Rates'}
+                                    ? mt('Rates / Approve', 'दर / मंजूर करा')
+                                    : mt('Edit Rates', 'दर बदला')}
                                 </button>
                               )}
                               {isPendingApproval && canAdjustThisOrder && onApproveOrder && (
@@ -1853,7 +1911,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                                   }}
                                   className="px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white font-semibold cursor-pointer"
                                 >
-                                  Approve
+                                  {mt('Approve', 'मंजूर करा')}
                                 </button>
                               )}
                               {canMarkDispatched &&
@@ -1873,12 +1931,12 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                                   {isPendingApproval ? (
                                     <>
                                       <Lock className="w-3 h-3" />
-                                      Approval Pending
+                                      {mt('Approval Pending', 'मंजुरी बाकी')}
                                     </>
                                   ) : o.dispatchStatus === 'Rescheduled' ? (
-                                    'Re-Dispatch'
+                                    mt('Re-Dispatch', 'पुन्हा डिस्पॅच')
                                   ) : (
-                                    'Dispatch'
+                                    mt('Dispatch', 'डिस्पॅच करा')
                                   )}
                                 </button>
                               )}
@@ -1887,7 +1945,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                                   o.dispatchStatus === 'Rescheduled') &&
                                 !canMarkDispatched && (
                                   <span className="px-2 py-1 rounded-md bg-zinc-100 text-zinc-500 text-[11px] font-medium">
-                                    Wait Dispatch
+                                    {mt('Wait Dispatch', 'डिस्पॅच बाकी')}
                                   </span>
                                 )}
                               {canMarkDelivered && o.dispatchStatus === 'Dispatched' && (
@@ -1905,12 +1963,12 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                                   {isPendingApproval ? (
                                     <>
                                       <Lock className="w-3.5 h-3.5" />
-                                      Approval Pending
+                                      {mt('Approval Pending', 'मंजुरी बाकी')}
                                     </>
                                   ) : (
                                     <>
                                       <CheckCircle2 className="w-3.5 h-3.5" />
-                                      Delivered
+                                      {mt('Delivered', 'डिलिव्हर करा')}
                                     </>
                                   )}
                                 </button>
@@ -1932,7 +1990,9 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                                     }
                                   >
                                     <CalendarClock className="w-3 h-3" />
-                                    {o.dispatchStatus === 'Cancelled' ? 'Re-open & Reschedule' : 'Reschedule'}
+                                    {o.dispatchStatus === 'Cancelled'
+                                      ? mt('Re-open & Reschedule', 'पुन्हा उघडा / रिशेड्यूल')
+                                      : mt('Reschedule', 'पुढची तारीख')}
                                   </button>
                                 )}
                               {canCancelOrReschedule &&
@@ -1946,7 +2006,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                                     title="Cancel order with reason"
                                   >
                                     <XCircle className="w-3 h-3" />
-                                    Cancel
+                                    {mt('Cancel', 'रद्द करा')}
                                   </button>
                                 )}
                               {canReverseDelivered && o.dispatchStatus === 'Delivered' && (
@@ -1957,7 +2017,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                                   className="px-2 py-1.5 rounded-lg border border-red-300 bg-red-50 hover:bg-red-100 text-red-900 font-semibold inline-flex items-center gap-1 cursor-pointer"
                                   title="Super Admin: Reverse accidental Delivered mark"
                                 >
-                                  Reverse
+                                  {mt('Reverse', 'मागे घ्या')}
                                 </button>
                               )}
                             </div>
@@ -1973,11 +2033,11 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                                 className="flex items-center justify-between gap-2 text-zinc-700"
                               >
                                 <span>
-                                  {it.productName} ({it.fragrance}) ·{' '}
+                                  {mDyn(it.productName)} ({mDyn(it.fragrance)}) ·{' '}
                                   <span className="font-mono-num">
-                                    {it.qtyOuters} outers × {formatINR(it.appliedRate)}
+                                    {it.qtyOuters} {mt('outers', 'आउटर')} × {formatINR(it.appliedRate)}
                                   </span>{' '}
-                                  [{it.schemeApplied || 'Standard'}]
+                                  [{mDyn(it.schemeApplied || 'Standard')}]
                                 </span>
                                 <span className="font-mono-num font-semibold text-zinc-900">
                                   {formatINR(it.lineTotal)}
@@ -1986,7 +2046,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                             ))}
                             {o.remarks && (
                               <p className="text-zinc-600 pt-1 border-t border-zinc-200/60">
-                                <strong>Remarks:</strong> {o.remarks}
+                                <strong>{mt('Remarks:', 'सूचना:')}</strong> {mDyn(o.remarks)}
                               </p>
                             )}
                           </td>
@@ -2010,10 +2070,10 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="text-sm font-bold text-zinc-900 truncate">{o.accountName}</p>
+                      <p className="text-sm font-bold text-zinc-900 truncate">{mDyn(o.accountName)}</p>
                       <p className="text-zinc-500 capitalize">
-                        {o.accountZone} · {o.accountType}
-                        {o.accountContactPerson ? ` · ${o.accountContactPerson}` : ''}
+                        {mDyn(o.accountZone)} · {translateTierMr(o.accountType, mr)}
+                        {o.accountContactPerson ? ` · ${mDyn(o.accountContactPerson)}` : ''}
                       </p>
                     </div>
                     <div className="flex flex-col items-end gap-1 shrink-0">
@@ -2031,8 +2091,8 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                         }`}
                       >
                         {o.dispatchStatus === 'Rescheduled' && o.rescheduledDate
-                          ? `Rescheduled → ${o.rescheduledDate}`
-                          : o.dispatchStatus}
+                          ? `${translateDeliveryStatusMr('Rescheduled', mr)} → ${o.rescheduledDate}`
+                          : translateDeliveryStatusMr(o.dispatchStatus, mr)}
                       </span>
                       {o.dispatchStatus !== 'Cancelled' && (
                         <span
@@ -2045,12 +2105,12 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                           {o.approvalStatus === 'Pending Approval' ? (
                             <>
                               <Lock className="w-2.5 h-2.5" />
-                              Approval Pending by Sales Manager
+                              {mt('Approval Pending by Sales Manager', 'सेल्स मॅनेजर मंजुरी बाकी')}
                             </>
                           ) : (
                             <>
                               <CheckCircle2 className="w-3 h-3 text-emerald-700" />
-                              Approved
+                              {mt('Approved', 'मंजूर')}
                             </>
                           )}
                         </span>
@@ -2061,7 +2121,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                   <div className="p-2.5 rounded-lg bg-white border border-zinc-200/80 space-y-1">
                     <p className="text-zinc-800 font-medium flex items-start gap-1.5">
                       <MapPin className="w-3.5 h-3.5 text-amber-800 shrink-0 mt-0.5" />
-                      <span>{o.accountAddress || 'Address not entered'}</span>
+                      <span>{o.accountAddress ? mDyn(o.accountAddress) : mt('Address not entered', 'पत्ता नोंदवलेला नाही')}</span>
                     </p>
                     <div className="flex flex-wrap items-center gap-3 pt-1">
                       {o.accountPhone && o.accountPhone !== '0000000000' && (
@@ -2080,7 +2140,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                           rel="noreferrer"
                           className="inline-flex items-center gap-1 text-amber-800 hover:underline"
                         >
-                          Navigate to Shop
+                          {mt('Navigate to Shop', 'दुकानाचा रस्ता पहा (Map)')}
                           <ExternalLink className="w-3 h-3" />
                         </a>
                       )}
@@ -2093,7 +2153,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                             rel="noreferrer"
                             className="inline-flex items-center gap-1 text-blue-700 hover:underline"
                           >
-                            Rep Order Pin ({alt.distMeters}m)
+                            {mt('Rep Order Pin', 'ऑर्डर लोकेशन')} ({alt.distMeters}m)
                             <ExternalLink className="w-3 h-3" />
                           </a>
                         ) : null;
@@ -2104,12 +2164,12 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                   <div className="space-y-1">
                     <p className="font-semibold text-zinc-700 flex items-center gap-1">
                       <Package className="w-3.5 h-3.5 text-zinc-500" />
-                      {outers} Outers · Booked by {o.repName} ({o.orderDate})
+                      {outers} {mt('Outers', 'आउटर')} · {mt('Booked by', 'ऑर्डर:')} {mDyn(o.repName)} ({o.orderDate})
                     </p>
                     {o.items.map((it) => (
                       <div key={it.id} className="flex justify-between text-zinc-600 pl-4">
                         <span>
-                          {it.productName} ({it.fragrance}) × {it.qtyOuters}
+                          {mDyn(it.productName)} ({mDyn(it.fragrance)}) × {it.qtyOuters}
                         </span>
                         <span className="font-mono-num font-semibold text-zinc-900">
                           {formatINR(it.lineTotal)}
@@ -2125,19 +2185,19 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                       );
                       return sk.totalFreeLatkanPcs > 0 ? (
                         <p className="text-emerald-900 bg-emerald-50 border border-emerald-300 rounded-lg px-2.5 py-1.5 font-semibold">
-                          {sk.summaryLabel}
+                          {mDyn(sk.summaryLabel)}
                         </p>
                       ) : null;
                     })()}
                     {o.remarks && (
                       <p className="text-amber-950 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 mt-1">
-                        <strong>Remarks:</strong> {o.remarks}
+                        <strong>{mt('Remarks:', 'सूचना:')}</strong> {mDyn(o.remarks)}
                       </p>
                     )}
                     {o.dispatchReason &&
                       (o.dispatchStatus === 'Cancelled' || o.dispatchStatus === 'Rescheduled') && (
                         <p className="text-red-800 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5 mt-1">
-                          <strong>{o.dispatchStatus} Reason:</strong> {o.dispatchReason}
+                          <strong>{translateDeliveryStatusMr(o.dispatchStatus, mr)} {mt('Reason:', 'कारण:')}</strong> {mDyn(o.dispatchReason)}
                         </p>
                       )}
                   </div>
@@ -2185,7 +2245,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                               className="px-2.5 py-1.5 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-950 font-semibold inline-flex items-center gap-1 cursor-pointer"
                             >
                               <Edit3 className="w-3.5 h-3.5" />
-                              {o.dispatchStatus === 'Delivered' ? 'Override Qty / Cash' : 'Rates'}
+                              {o.dispatchStatus === 'Delivered' ? mt('Override Qty / Cash', 'संख्या / कॅश दुरुस्त करा') : mt('Rates', 'दर बदला')}
                             </button>
                           )}
                         {canMarkDispatched &&
@@ -2205,12 +2265,12 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                             {o.approvalStatus === 'Pending Approval' ? (
                               <>
                                 <Lock className="w-3.5 h-3.5" />
-                                Approval Pending
+                                {mt('Approval Pending', 'मंजुरी बाकी')}
                               </>
                             ) : (
                               <>
                                 <Truck className="w-3.5 h-3.5" />
-                                {o.dispatchStatus === 'Rescheduled' ? 'Re-Dispatch' : 'Dispatch'}
+                                {o.dispatchStatus === 'Rescheduled' ? mt('Re-Dispatch', 'पुन्हा डिस्पॅच') : mt('Dispatch', 'डिस्पॅच करा')}
                               </>
                             )}
                           </button>
@@ -2220,7 +2280,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                             o.dispatchStatus === 'Rescheduled') &&
                           !canMarkDispatched && (
                             <span className="px-2.5 py-1 rounded-lg bg-zinc-100 text-zinc-500 text-[11px] font-medium">
-                              Wait Dispatch
+                              {mt('Wait Dispatch', 'डिस्पॅच बाकी')}
                             </span>
                           )}
                         {canMarkDelivered && o.dispatchStatus === 'Dispatched' && (
@@ -2233,12 +2293,12 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                             {o.approvalStatus === 'Pending Approval' ? (
                               <>
                                 <Lock className="w-3.5 h-3.5" />
-                                Approval Pending
+                                {mt('Approval Pending', 'मंजुरी बाकी')}
                               </>
                             ) : (
                               <>
                                 <CheckCircle2 className="w-3.5 h-3.5" />
-                                Mark Delivered
+                                {mt('Mark Delivered', 'डिलिव्हर मार्क करा')}
                               </>
                             )}
                           </button>
@@ -2255,7 +2315,9 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                               className="px-2.5 py-1.5 rounded-lg border border-purple-200 bg-purple-50 text-purple-900 font-semibold inline-flex items-center gap-1 cursor-pointer"
                             >
                               <CalendarClock className="w-3.5 h-3.5" />
-                              {o.dispatchStatus === 'Cancelled' ? 'Re-open & Reschedule' : 'Reschedule'}
+                              {o.dispatchStatus === 'Cancelled'
+                                ? mt('Re-open & Reschedule', 'पुन्हा उघडा / रिशेड्यूल')
+                                : mt('Reschedule', 'पुढची तारीख')}
                             </button>
                           )}
                         {canCancelOrReschedule &&
@@ -2268,7 +2330,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                               className="px-2.5 py-1.5 rounded-lg border border-red-200 bg-red-50 text-red-800 font-semibold inline-flex items-center gap-1 cursor-pointer"
                             >
                               <XCircle className="w-3.5 h-3.5" />
-                              Cancel
+                              {mt('Cancel', 'रद्द करा')}
                             </button>
                           )}
                         {canReverseDelivered && o.dispatchStatus === 'Delivered' && (
@@ -2278,7 +2340,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                             onClick={() => openCancelOrReschedule(o, 'Cancelled')}
                             className="px-2.5 py-1.5 rounded-lg border border-red-300 bg-red-50 text-red-900 font-semibold cursor-pointer"
                           >
-                            Reverse
+                            {mt('Reverse', 'मागे घ्या')}
                           </button>
                         )}
                       </div>
@@ -2320,10 +2382,10 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h3 className="font-display text-base font-bold text-zinc-900">
-                  Dispatch Packing Check — {dispatchModalOrder.accountName}
+                  {mt('Dispatch Packing Check', 'डिस्पॅच पॅकिंग तपासणी')} — {mDyn(dispatchModalOrder.accountName)}
                 </h3>
                 <p className="text-xs text-zinc-500 mt-0.5">
-                  {dispatchModalOrder.accountZone} · Rep: {dispatchModalOrder.repName}
+                  {mDyn(dispatchModalOrder.accountZone)} · {mt('Rep:', 'प्रतिनिधी:')} {mDyn(dispatchModalOrder.repName)}
                 </p>
               </div>
               <button
@@ -2338,28 +2400,28 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
 
             <div className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 space-y-1.5 text-xs">
               <p className="font-bold text-amber-950 uppercase tracking-wide text-[11px]">
-                Order Remarks &amp; Custom Requirements
+                {mt('Order Remarks & Custom Requirements', 'ऑर्डर सूचना व खास पॅकिंग माहिती')}
               </p>
               <p className="text-zinc-900 leading-relaxed">
                 {dispatchModalOrder.remarks
-                  ? dispatchModalOrder.remarks
-                  : 'No special remarks added by sales rep — check standard items & fragrances below.'}
+                  ? mDyn(dispatchModalOrder.remarks)
+                  : mt('No special remarks added by sales rep — check standard items & fragrances below.', 'कोणत्याही विशेष सूचना नाहीत — खालील माल व सुगंध तपासा.')}
               </p>
               {dispatchModalOrder.rateChangeReason && (
                 <p className="text-[11px] text-amber-900 pt-1 border-t border-amber-200">
-                  <strong>Rate Note:</strong> {dispatchModalOrder.rateChangeReason}
+                  <strong>{mt('Rate Note:', 'दर टीप:')}</strong> {mDyn(dispatchModalOrder.rateChangeReason)}
                 </p>
               )}
             </div>
 
             <div className="rounded-xl bg-zinc-50 border border-zinc-200 p-3 space-y-1.5 text-xs">
-              <p className="font-semibold text-zinc-800">Items to Pack:</p>
+              <p className="font-semibold text-zinc-800">{mt('Items to Pack:', 'पॅक करण्याचा माल:')}</p>
               {dispatchModalOrder.items.map((it) => (
                 <div key={it.id} className="flex justify-between text-zinc-700 font-mono-num">
                   <span>
-                    {it.productName} ({it.fragrance})
+                    {mDyn(it.productName)} ({mDyn(it.fragrance)})
                   </span>
-                  <span className="font-bold">{it.qtyOuters} Outers</span>
+                  <span className="font-bold">{it.qtyOuters} {mt('Outers', 'आउटर')}</span>
                 </div>
               ))}
               {(() => {
@@ -2374,7 +2436,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                 );
                 return sk.totalFreeLatkanPcs > 0 ? (
                   <div className="mt-1.5 pt-1.5 border-t border-emerald-200 bg-emerald-50 rounded-lg px-2.5 py-1.5 text-emerald-900 font-semibold">
-                    Pack Extra Free Bonus: +{sk.totalFreeLatkanPcs} Latkan 20g Pieces ({sk.summaryLabel})
+                    {mt('Pack Extra Free Bonus:', 'जादा मोफत बोनस पॅक करा:')} +{sk.totalFreeLatkanPcs} {mt('Latkan 20g Pieces', 'लटकन २० ग्रॅम पीस')} ({mDyn(sk.summaryLabel)})
                   </div>
                 ) : null;
               })()}
@@ -2384,7 +2446,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
               type="text"
               value={dispatchNote}
               onChange={(e) => setDispatchNote(e.target.value)}
-              placeholder="Optional packing / vehicle note (e.g. Loaded on Tempo #2)"
+              placeholder={mt('Optional packing / vehicle note (e.g. Loaded on Tempo #2)', 'पॅकिंग किंवा गाडी नंबर (ऐच्छिक, उदा. टेम्पो #2)')}
               className="w-full min-h-[38px] border border-zinc-200 rounded-xl px-3 text-xs bg-white"
             />
 
@@ -2396,7 +2458,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                 className="mt-0.5 h-4 w-4 accent-emerald-700"
               />
               <span className="text-zinc-800 font-medium">
-                I have checked the remarks, custom requirements, fragrances, and packing outers before dispatching.
+                {mt('I have checked the remarks, custom requirements, fragrances, and packing outers before dispatching.', 'डिस्पॅच करण्यापूर्वी मी सर्व सूचना, सुगंध आणि एकूण आउटर तपासले आहेत.')}
               </span>
             </label>
 
@@ -2412,7 +2474,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                 onClick={() => setDispatchModalOrder(null)}
                 className="flex-1 min-h-[42px] rounded-xl border border-zinc-200 text-xs font-semibold text-zinc-700 cursor-pointer"
               >
-                Cancel
+                {mt('Cancel', 'बंद करा')}
               </button>
               <button
                 type="submit"
@@ -2420,7 +2482,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                 className="flex-1 min-h-[42px] rounded-xl bg-zinc-900 hover:bg-zinc-800 disabled:opacity-40 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <Truck className="w-4 h-4" />
-                {busyId === dispatchModalOrder.id ? 'Dispatching...' : 'Confirm Dispatched'}
+                {busyId === dispatchModalOrder.id ? mt('Dispatching...', 'सेव्ह होत आहे...') : mt('Confirm Dispatched', 'डिस्पॅच पक्के करा')}
               </button>
             </div>
           </form>
@@ -2455,12 +2517,12 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
               <div>
                 <h3 className="font-display text-base font-bold text-zinc-900">
                   {cancelReschedTarget.mode === 'Rescheduled'
-                    ? 'Reschedule Order'
-                    : 'Cancel Order'}{' '}
-                  — {cancelReschedTarget.order.accountName}
+                    ? mt('Reschedule Order', 'ऑर्डर पुढच्या तारखेवर ढकला')
+                    : mt('Cancel Order', 'ऑर्डर रद्द करा')}{' '}
+                  — {mDyn(cancelReschedTarget.order.accountName)}
                 </h3>
                 <p className="text-xs text-zinc-500 mt-0.5">
-                  Order Value: <strong className="font-mono-num">{formatINR(cancelReschedTarget.order.totalAmount)}</strong>
+                  {mt('Order Value:', 'ऑर्डर रक्कम:')} <strong className="font-mono-num">{formatINR(cancelReschedTarget.order.totalAmount)}</strong>
                 </p>
               </div>
               <button
@@ -2476,7 +2538,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
             {cancelReschedTarget.mode === 'Rescheduled' && (
               <div>
                 <label className="block text-xs font-medium text-zinc-700 mb-1">
-                  Reschedule To Date
+                  {mt('Reschedule To Date', 'पुढची डिलिव्हरी तारीख')}
                 </label>
                 <input
                   type="date"
@@ -2490,7 +2552,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
 
             <div>
               <label className="block text-xs font-medium text-zinc-700 mb-1">
-                Reason (Mandatory)
+                {mt('Reason (Mandatory)', 'कारण लिहा (आवश्यक)')}
               </label>
               <textarea
                 rows={3}
@@ -2498,8 +2560,8 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                 onChange={(e) => setActionReason(e.target.value)}
                 placeholder={
                   cancelReschedTarget.mode === 'Rescheduled'
-                    ? 'e.g. Shop closed / owner asked to deliver tomorrow morning'
-                    : 'e.g. Customer refused stock / duplicate order / wrong rate'
+                    ? mt('e.g. Shop closed / owner asked to deliver tomorrow morning', 'उदा. दुकान बंद होते / मालकाने उद्या डिलिव्हरी मागितली')
+                    : mt('e.g. Customer refused stock / duplicate order / wrong rate', 'उदा. ग्राहकाने माल नाकारला / चुकीचा दर')
                 }
                 className="w-full border border-zinc-200 rounded-xl p-3 text-xs bg-white focus:outline-none focus:border-amber-700"
                 required
@@ -2537,7 +2599,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                 onClick={() => setCancelReschedTarget(null)}
                 className="flex-1 min-h-[42px] rounded-xl border border-zinc-200 text-xs font-semibold text-zinc-700 cursor-pointer"
               >
-                Back
+                {mt('Back', 'मागे जा')}
               </button>
               <button
                 type="submit"
@@ -2549,10 +2611,10 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                 }`}
               >
                 {busyId === cancelReschedTarget.order.id
-                  ? 'Saving...'
+                  ? mt('Saving...', 'सेव्ह होत आहे...')
                   : cancelReschedTarget.mode === 'Rescheduled'
-                  ? 'Confirm Reschedule'
-                  : 'Confirm Cancel'}
+                  ? mt('Confirm Reschedule', 'पुढची तारीख पक्की करा')
+                  : mt('Confirm Cancel', 'रद्द करणे पक्के करा')}
               </button>
             </div>
           </form>
@@ -2632,10 +2694,10 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h3 className="font-display text-base font-bold text-zinc-900">
-                  Confirm Delivery — {deliverModalOrder.accountName}
+                  {mt('Confirm Delivery', 'डिलिव्हरी पूर्ण करा')} — {mDyn(deliverModalOrder.accountName)}
                 </h3>
                 <p className="text-xs text-zinc-500 mt-0.5">
-                  Order Total: <strong className="font-mono-num">{formatINR(deliverModalOrder.totalAmount)}</strong>
+                  {mt('Order Total:', 'एकूण बिल रक्कम:')} <strong className="font-mono-num">{formatINR(deliverModalOrder.totalAmount)}</strong>
                 </p>
               </div>
               <button
@@ -2654,7 +2716,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
             {deliverModalOrder.items.length > 0 && (
               <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-3 space-y-2 text-xs">
                 <p className="font-semibold text-zinc-800">
-                  Doorstep Partial Return (Optional — Auto-restocks Warehouse)
+                  {mt('Doorstep Partial Return (Optional — Auto-restocks Warehouse)', 'माल परत आला का? (ऐच्छिक — परत आलेले आउटर लिहा)')}
                 </p>
                 <div className="space-y-1.5 max-h-32 overflow-y-auto">
                   {deliverModalOrder.items.map((it) => {
@@ -2663,11 +2725,11 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                     return (
                       <div key={key} className="flex items-center justify-between gap-2 bg-white border border-zinc-200 rounded-lg px-2.5 py-1.5">
                         <div className="min-w-0">
-                          <p className="font-medium text-zinc-900 truncate">{it.productName || `SKU #${it.productId}`}</p>
-                          <p className="text-[10px] text-zinc-500">{it.fragrance} · Ordered: {it.qtyOuters}</p>
+                          <p className="font-medium text-zinc-900 truncate">{mDyn(it.productName || `SKU #${it.productId}`)}</p>
+                          <p className="text-[10px] text-zinc-500">{mDyn(it.fragrance)} · {mt('Ordered:', 'ऑर्डर:')} {it.qtyOuters}</p>
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
-                          <span className="text-[10px] text-zinc-500">Ret Qty:</span>
+                          <span className="text-[10px] text-zinc-500">{mt('Ret Qty:', 'परत:')}</span>
                           <input
                             type="number"
                             min={0}
@@ -2695,7 +2757,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                   <input
                     value={returnReason}
                     onChange={(e) => setReturnReason(e.target.value)}
-                    placeholder="Reason for partial return (e.g. Shop short on cash / 1 outer damaged) *"
+                    placeholder={mt('Reason for partial return (e.g. Shop short on cash / 1 outer damaged) *', 'माल परत येण्याचे कारण लिहा (आवश्यक) *')}
                     className="w-full min-h-[34px] border border-amber-300 bg-white rounded-lg px-2.5 text-xs"
                   />
                 )}
@@ -2712,7 +2774,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                     : 'bg-zinc-50 text-zinc-700 border-zinc-200'
                 }`}
               >
-                Payment Collected
+                {mt('Payment Collected', 'पैसे मिळाले (Paid)')}
               </button>
               <button
                 type="button"
@@ -2723,23 +2785,23 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                     : 'bg-zinc-50 text-zinc-700 border-zinc-200'
                 }`}
               >
-                Credit / Udhar (₹0)
+                {mt('Credit / Udhar (₹0)', 'उधार / बाकी (₹0)')}
               </button>
             </div>
 
             {collectionChoice === 'credit' ? (
               <div className="rounded-xl bg-amber-50 border border-amber-200 p-3.5 text-xs text-amber-950">
-                Order will be marked <strong>Delivered on Credit / Udhar</strong> with ₹0 collected now. Ensure Accountant converts this order into a Bill so Party Udhar updates.
+                {mt('Order will be marked Delivered on Credit / Udhar with ₹0 collected now. Ensure Accountant converts this order into a Bill so Party Udhar updates.', 'ही ऑर्डर उधार (₹० जमा) म्हणून नोंदवली जाईल.')}
               </div>
             ) : (
             <div className="rounded-xl bg-zinc-50 border border-zinc-200 p-3.5 space-y-3 text-xs">
               <p className="font-semibold text-zinc-800">
-                Enter Payment Collected at Shop
+                {mt('Enter Payment Collected at Shop', 'दुकानात मिळालेली रक्कम टाका')}
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
                   <label className="block text-[11px] text-zinc-600 mb-1">
-                    Amount Collected (₹)
+                    {mt('Amount Collected (₹)', 'मिळालेली रक्कम (₹)')}
                   </label>
                   <input
                     type="text"
@@ -2750,29 +2812,29 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                         setCollectedAmount(e.target.value);
                       }
                     }}
-                    placeholder="Enter amount (e.g. 540)"
+                    placeholder={mt('Enter amount (e.g. 540)', 'रक्कम टाका (उदा. 540)')}
                     className="w-full min-h-[40px] border border-zinc-200 rounded-lg px-3 bg-white font-mono-num text-xs"
                   />
                 </div>
                 <div>
                   <label className="block text-[11px] text-zinc-600 mb-1">
-                    Collection Mode
+                    {mt('Collection Mode', 'पैसे कसे मिळाले?')}
                   </label>
                   <select
                     value={collectedMode}
                     onChange={(e) => setCollectedMode(e.target.value as 'Cash' | 'UPI' | 'Cheque')}
                     className="w-full min-h-[40px] border border-zinc-200 rounded-lg px-2.5 bg-white text-xs"
                   >
-                    <option value="Cash">Cash</option>
-                    <option value="UPI">UPI (Screenshot Mandatory)</option>
-                    <option value="Cheque">Cheque</option>
+                    <option value="Cash">{mt('Cash', 'रोख (Cash)')}</option>
+                    <option value="UPI">{mt('UPI (Screenshot Mandatory)', 'UPI (स्क्रीनशॉट आवश्यक)')}</option>
+                    <option value="Cheque">{mt('Cheque', 'चेक')}</option>
                   </select>
                 </div>
               </div>
               <input
                 value={collectionNote}
                 onChange={(e) => setCollectionNote(e.target.value)}
-                placeholder="Receipt / UPI ref / note (optional)"
+                placeholder={mt('Receipt / UPI ref / note (optional)', 'पावती / UPI नंबर / टीप (ऐच्छिक)')}
                 className="w-full min-h-[38px] border border-zinc-200 rounded-lg px-3 bg-white text-xs"
               />
               {collectedMode === 'UPI' && (
@@ -2783,7 +2845,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                     className="w-full min-h-[38px] px-3 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-xs font-semibold text-amber-950 flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <QrCode className="w-4 h-4 text-amber-800" />
-                    {showUpiQr ? 'Hide Payment QR Code' : 'View A I Enterprises UPI QR Code'}
+                    {showUpiQr ? mt('Hide Payment QR Code', 'QR कोड लपवा') : mt('View A I Enterprises UPI QR Code', 'पेमेंटसाठी QR कोड पहा')}
                   </button>
                   {showUpiQr && (
                     <div className="rounded-xl border border-zinc-200 bg-white p-3 text-center space-y-1.5">
@@ -2796,7 +2858,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                         className="w-44 h-44 mx-auto object-contain rounded-lg border border-zinc-100"
                       />
                       <p className="text-[11px] text-zinc-600 font-mono-num">
-                        Collect: <strong>{formatINR(deliverModalOrder.totalAmount)}</strong> · Ask shopkeeper to scan &amp; pay
+                        {mt('Collect:', 'रक्कम घ्या:')} <strong>{formatINR(deliverModalOrder.totalAmount)}</strong> · {mt('Ask shopkeeper to scan & pay', 'दुकानदाराला हा QR स्कॅन करायला सांगा')}
                       </p>
                     </div>
                   )}
@@ -2808,10 +2870,10 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                     <Camera className="w-4 h-4 text-amber-800" />
                     <span>
                       {compressingProof
-                        ? 'Compressing UPI screenshot...'
+                        ? mt('Compressing UPI screenshot...', 'फोटो सेव्ह होत आहे...')
                         : upiProof
-                        ? `UPI Screenshot Attached (${upiProof.compressedKB} KB)`
-                        : 'Upload UPI Payment Screenshot (Mandatory)'}
+                        ? `${mt('UPI Screenshot Attached', 'UPI स्क्रीनशॉट जोडला')} (${upiProof.compressedKB} KB)`
+                        : mt('Upload UPI Payment Screenshot (Mandatory)', 'UPI पेमेंट स्क्रीनशॉट अपलोड करा (आवश्यक)')}
                     </span>
                     <input
                       type="file"
@@ -2841,14 +2903,14 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                         className="h-12 w-12 object-cover rounded border border-zinc-200"
                       />
                       <span className="text-[11px] text-emerald-800 font-medium flex-1">
-                        Ready to send to Accountant
+                        {mt('Ready to send to Accountant', 'अकाउंटंटकडे पाठवण्यासाठी तयार')}
                       </span>
                       <button
                         type="button"
                         onClick={() => setUpiProof(null)}
                         className="text-[11px] text-red-700 underline cursor-pointer"
                       >
-                        Remove
+                        {mt('Remove', 'काढून टाका')}
                       </button>
                     </div>
                   )}
@@ -2866,16 +2928,16 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                   className="mt-0.5 h-4 w-4 accent-emerald-700"
                 />
                 <span>
-                  Shop map pin was wrong — save my current GPS location as the accurate shop pin for future deliveries.
+                  {mt('Shop map pin was wrong — save my current GPS location as the accurate shop pin for future deliveries.', 'दुकानाचा मॅप पिन चुकीचा असल्यास माझे सध्याचे अचूक GPS लोकेशन सेव्ह करा.')}
                 </span>
               </label>
             )}
 
             <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 space-y-3 text-xs">
-              <p className="font-semibold text-amber-950">GST Bill Check (Mandatory)</p>
+              <p className="font-semibold text-amber-950">{mt('GST Bill Check (Mandatory)', 'GST बिल तपासणी (आवश्यक)')}</p>
               <div className="space-y-1.5">
                 <p className="text-[11px] font-medium text-zinc-800">
-                  1. Did customer ask for GST Bill?
+                  {mt('1. Did customer ask for GST Bill?', '१. ग्राहकाने GST बिल मागितले का?')}
                 </p>
                 <div className="grid grid-cols-2 gap-2">
                   <button
@@ -2887,7 +2949,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                         : 'bg-white text-zinc-700 border-zinc-200'
                     }`}
                   >
-                    Yes
+                    {mt('Yes', 'होय')}
                   </button>
                   <button
                     type="button"
@@ -2898,13 +2960,13 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                         : 'bg-white text-zinc-700 border-zinc-200'
                     }`}
                   >
-                    No
+                    {mt('No', 'नाही')}
                   </button>
                 </div>
               </div>
               <div className="space-y-1.5">
                 <p className="text-[11px] font-medium text-zinc-800">
-                  2. Is Bill given to customer?
+                  {mt('2. Is Bill given to customer?', '२. ग्राहकाला बिल दिले का?')}
                 </p>
                 <div className="grid grid-cols-2 gap-2">
                   <button
@@ -2916,7 +2978,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                         : 'bg-white text-zinc-700 border-zinc-200'
                     }`}
                   >
-                    Yes
+                    {mt('Yes', 'होय')}
                   </button>
                   <button
                     type="button"
@@ -2927,7 +2989,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                         : 'bg-white text-zinc-700 border-zinc-200'
                     }`}
                   >
-                    No
+                    {mt('No', 'नाही')}
                   </button>
                 </div>
               </div>
@@ -2948,7 +3010,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                 }}
                 className="flex-1 min-h-[42px] rounded-xl border border-zinc-200 text-xs font-semibold text-zinc-700 cursor-pointer"
               >
-                Cancel
+                {mt('Cancel', 'रद्द करा')}
               </button>
               <button
                 type="submit"
@@ -2963,7 +3025,7 @@ export const DeliveryView: React.FC<DeliveryViewProps> = ({
                 className="flex-1 min-h-[42px] rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-40 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <CheckCircle2 className="w-4 h-4" />
-                {busyId === deliverModalOrder.id ? 'Saving...' : 'Confirm Delivered'}
+                {busyId === deliverModalOrder.id ? mt('Saving...', 'सेव्ह होत आहे...') : mt('Confirm Delivered', 'डिलिव्हरी पक्की करा')}
               </button>
             </div>
           </form>

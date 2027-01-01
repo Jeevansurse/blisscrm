@@ -27,6 +27,7 @@ import {
 import { getTodayIST } from './utils/istDate';
 import { SignInScreen } from './components/SignInScreen';
 import { OfflineBanner, PWAInstallButton } from './components/PWAControls';
+import { UserAvatar } from './components/UserAvatar';
 import { isMarketingManagerRole } from './utils/crmLogic';
 
 const FieldSalesView = lazy(() =>
@@ -585,13 +586,20 @@ export default function App() {
           )}
 
           <div className="flex items-center justify-between gap-2 pt-1">
-            <div className="min-w-0">
-              <p className="text-xs font-semibold text-zinc-900 truncate">
-                {data?.currentUser?.fullName || currentUser.fullName}
-              </p>
-              <p className="text-[11px] text-zinc-500 truncate">
-                {ROLE_LABELS[actualRole]}
-              </p>
+            <div className="flex items-center gap-2.5 min-w-0">
+              <UserAvatar
+                name={data?.currentUser?.fullName || currentUser.fullName}
+                avatarUrl={data?.currentUser?.avatarUrl}
+                size="sm"
+              />
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-zinc-900 truncate">
+                  {data?.currentUser?.fullName || currentUser.fullName}
+                </p>
+                <p className="text-[11px] text-zinc-500 truncate">
+                  {ROLE_LABELS[actualRole]}
+                </p>
+              </div>
             </div>
             <div className="flex items-center gap-1 shrink-0">
               <button
@@ -628,10 +636,11 @@ export default function App() {
         <header className="sticky top-0 z-20 bg-white/95 backdrop-blur-sm border-b border-zinc-200 print:hidden">
           <div className="h-14 lg:h-16 px-4 lg:px-8 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
-              <img
-                src="/pwa-192x192.png"
-                alt="AI Enterprises"
-                className="w-8 h-8 rounded-lg border border-zinc-200 bg-white object-contain p-0.5 lg:hidden shrink-0"
+              <UserAvatar
+                name={data?.currentUser?.fullName || currentUser.fullName}
+                avatarUrl={data?.currentUser?.avatarUrl}
+                size="sm"
+                className="lg:hidden"
               />
               <div className="min-w-0">
                 <h1 className="font-display text-sm sm:text-base font-bold text-zinc-900 truncate">
@@ -774,6 +783,7 @@ export default function App() {
                   onCreateAccount={(payload) => authedCall('/api/accounts', 'POST', payload)}
                   onBeatCheckin={(payload) => authedCall('/api/beats/checkin', 'POST', payload)}
                   onLogShopSample={(payload) => authedCall('/api/shop-samples', 'POST', payload)}
+                  onSubmitFieldFeedback={(payload) => authedCall('/api/field-feedbacks', 'POST', payload)}
                   onToggleSankrantiOffer={
                     actualRole === 'superadmin'
                       ? async (enabled) => {
@@ -803,6 +813,19 @@ export default function App() {
                   activeRole={effectiveRole}
                   actualRole={actualRole}
                   onSaveBeat={(payload) => authedCall('/api/beats', 'POST', payload)}
+                  onUploadRepBeatShops={
+                    actualRole === 'superadmin' && effectiveRole === 'superadmin'
+                      ? (payload) => authedCall('/api/beats/shop-list', 'POST', payload)
+                      : undefined
+                  }
+                  onClearRepBeatShops={
+                    actualRole === 'superadmin' && effectiveRole === 'superadmin'
+                      ? (salesRepId, beatDate) => {
+                          const qs = new URLSearchParams({ salesRepId, beatDate });
+                          return authedCall(`/api/beats/shop-list?${qs.toString()}`, 'DELETE');
+                        }
+                      : undefined
+                  }
                   onApproveOrder={(orderId) => authedCall(`/api/orders/${orderId}/approve`, 'PATCH', {})}
                   onEditOrder={(orderId, payload) =>
                     authedCall(`/api/orders/${orderId}`, 'PATCH', payload)
@@ -971,6 +994,17 @@ export default function App() {
                   onCreateUser={(payload) => authedCall('/api/users', 'POST', payload)}
                   onUpdateUserRole={(userId, payload) =>
                     authedCall(`/api/users/${userId}`, 'PATCH', payload)
+                  }
+                  onUploadUserAvatar={
+                    actualRole === 'superadmin' && effectiveRole === 'superadmin'
+                      ? (userId, avatarDataUrl) =>
+                          authedCall(`/api/users/${userId}/avatar`, 'POST', { avatarDataUrl })
+                      : undefined
+                  }
+                  onRemoveUserAvatar={
+                    actualRole === 'superadmin' && effectiveRole === 'superadmin'
+                      ? (userId) => authedCall(`/api/users/${userId}/avatar`, 'DELETE')
+                      : undefined
                   }
                   onCreateSampleProduct={(payload) =>
                     authedCall('/api/sample-products', 'POST', payload)

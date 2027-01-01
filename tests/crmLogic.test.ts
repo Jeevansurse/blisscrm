@@ -30,6 +30,7 @@ import {
 } from '../src/utils/istDate';
 import { isValidNumericDraft } from '../src/components/NumInput';
 import { buildInvoicePrintHtml } from '../src/utils/printInvoice';
+import { toMarathiText, translateDeliveryStatusMr } from '../src/utils/deliveryMarathi';
 
 describe('Bliss CRM Core Business Logic', () => {
   it('uses base tier outer rate cleanly under the active 1 Outer = 24+6 scheme', () => {
@@ -747,26 +748,26 @@ describe('Bliss CRM Core Business Logic', () => {
     expect(eod).toContain('*Achieved:* ₹180 (18%)');
   });
 
-  it('computes uniform 11.5% Wholesaler and 15.35% Distributor decimal margins across all SKUs', () => {
+  it('computes uniform 11.5% Wholesaler and 16% Distributor decimal margins across all SKUs', () => {
     expect(calculateUniformMarginRates(840)).toEqual({
       retailer: 840,
       wholesaler: 743.4,
-      distributor: 711.1,
+      distributor: 705.6,
     });
     expect(calculateUniformMarginRates(180)).toEqual({
       retailer: 180,
       wholesaler: 159.3,
-      distributor: 152.4,
+      distributor: 151.2,
     });
     expect(calculateUniformMarginRates(200)).toEqual({
       retailer: 200,
       wholesaler: 177.0,
-      distributor: 169.3,
+      distributor: 168.0,
     });
     expect(calculateUniformMarginRates(780)).toEqual({
       retailer: 780,
       wholesaler: 690.3,
-      distributor: 660.3,
+      distributor: 655.2,
     });
   });
 
@@ -992,5 +993,15 @@ describe('Bliss CRM Core Business Logic', () => {
     expect(getAccountSegment('retailer')).toBe('B2C');
     expect(getAccountSegment('wholesaler')).toBe('B2B');
     expect(getAccountSegment('distributor')).toBe('B2B');
+  });
+
+  it('transliterates shop names, zones, SKUs, and delivery statuses into Marathi Devanagari offline', () => {
+    expect(toMarathiText('Balaji Super Market', true)).toContain('बालाजी सुपर मार्केट');
+    expect(toMarathiText('Warad Kirana (Phulambri)', true)).toContain('वरद किराणा');
+    expect(toMarathiText('Warad Kirana (Phulambri)', true)).toContain('फुलंब्री');
+    expect(toMarathiText('Mixed 20gm Latkan', true)).toBe('मिक्स २० ग्रॅम लटकन');
+    expect(translateDeliveryStatusMr('Delivered', true)).toBe('डिलिव्हर झाले');
+    expect(translateDeliveryStatusMr('Cancelled', true)).toBe('रद्द');
+    expect(toMarathiText('Balaji Kirana', false)).toBe('Balaji Kirana');
   });
 });

@@ -144,6 +144,7 @@ function format_user(array $u): array
         'phone' => (string)$u['phone'],
         'role' => (string)$u['role'],
         'assignedZone' => $u['assigned_zone'] !== null ? (string)$u['assigned_zone'] : null,
+        'avatarUrl' => !empty($u['avatar_url']) ? (string)$u['avatar_url'] : null,
         'isActive' => (bool)$u['is_active'],
     ];
 }
@@ -550,6 +551,7 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
     $canSeeMap = in_array($role, ['superadmin', 'owner', 'admin', 'marketing_coordinator', 'marketing_manager', 'marketing_manager_2', 'sales_manager'], true);
     $canSeeMarketingManagerLocs = can_view_marketing_manager_locations($role);
 
+    ensure_users_avatar_column($pdo);
     // Role-scoped user directory (low-privilege roles do not receive admin PII)
     $usersRows = $pdo->query('SELECT * FROM users ORDER BY full_name ASC')->fetchAll();
     $userMap = [];
@@ -575,6 +577,7 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
                 'phone' => '',
                 'role' => (string)$u['role'],
                 'assignedZone' => $u['assigned_zone'] !== null ? (string)$u['assigned_zone'] : null,
+                'avatarUrl' => !empty($u['avatar_url']) ? (string)$u['avatar_url'] : null,
                 'isActive' => (bool)$u['is_active'],
             ];
         }
@@ -1190,6 +1193,75 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
         }
     }
 
+    $formattedFieldFeedbacks = [];
+    if (in_array($role, ['superadmin', 'owner'], true)) {
+        ensure_field_feedbacks_table($pdo);
+        try {
+            $ffRows = $pdo->query(
+                'SELECT ff.*, u.full_name AS author_name, u.role AS author_role, u.avatar_url AS author_avatar, a.business_name AS account_name
+                 FROM field_feedbacks ff
+                 INNER JOIN users u ON u.id = ff.submitted_by
+                 LEFT JOIN accounts a ON a.id = ff.account_id
+                 ORDER BY ff.created_at DESC
+                 LIMIT 200'
+            )->fetchAll();
+            foreach ($ffRows as $ff) {
+                $photos = json_decode((string)($ff['photo_urls'] ?? '[]'), true);
+                $formattedFieldFeedbacks[] = [
+                    'id' => (string)$ff['id'],
+                    'feedbackDate' => (string)$ff['feedback_date'],
+                    'submittedBy' => (string)$ff['submitted_by'],
+                    'submittedByName' => (string)$ff['author_name'],
+                    'submittedByRole' => (string)$ff['author_role'],
+                    'submittedByAvatarUrl' => !empty($ff['author_avatar']) ? (string)$ff['author_avatar'] : null,
+                    'accountId' => !empty($ff['account_id']) ? (string)$ff['account_id'] : null,
+                    'accountName' => !empty($ff['account_name']) ? (string)$ff['account_name'] : null,
+                    'zoneName' => !empty($ff['zone_name']) ? (string)$ff['zone_name'] : null,
+                    'category' => (string)$ff['category'],
+                    'otherSpecify' => !empty($ff['other_specify']) ? (string)$ff['other_specify'] : null,
+                    'reviewText' => (string)$ff['review_text'],
+                    'photoUrls' => is_array($photos) ? array_values($photos) : [],
+                    'createdAt' => iso_ist((string)$ff['created_at']) ?? '',
+                ];
+            }
+        } catch (Throwable $e) {
+            $formattedFieldFeedbacks = [];
+        }
+    }
+
+    $formattedRepBeatShops = [];
+    if ($isAdminOrManager || $isMarketingManager || $isRep) {
+        ensure_rep_beat_shops_table($pdo);
+        try {
+            if ($isRep) {
+                $bsStmt = $pdo->prepare('SELECT * FROM rep_beat_shops WHERE beat_date = :d AND sales_rep_id = :uid ORDER BY sort_order ASC, id ASC');
+                $bsStmt->execute([':d' => $dateIST, ':uid' => $userId]);
+            } else {
+                $bsStmt = $pdo->prepare('SELECT * FROM rep_beat_shops WHERE beat_date = :d ORDER BY sales_rep_id ASC, sort_order ASC, id ASC');
+                $bsStmt->execute([':d' => $dateIST]);
+            }
+            foreach ($bsStmt->fetchAll() as $bs) {
+                $rUser = $userMap[(string)$bs['sales_rep_id']] ?? null;
+                $formattedRepBeatShops[] = [
+                    'id' => (int)$bs['id'],
+                    'beatDate' => (string)$bs['beat_date'],
+                    'salesRepId' => (string)$bs['sales_rep_id'],
+                    'repName' => $rUser ? (string)$rUser['full_name'] : 'Field Rep',
+                    'sortOrder' => (int)$bs['sort_order'],
+                    'shopName' => (string)$bs['shop_name'],
+                    'phone' => $bs['phone'] !== null ? (string)$bs['phone'] : null,
+                    'zoneName' => $bs['zone_name'] !== null ? (string)$bs['zone_name'] : null,
+                    'accountTier' => $bs['account_tier'] !== null ? (string)$bs['account_tier'] : null,
+                    'notes' => $bs['notes'] !== null ? (string)$bs['notes'] : null,
+                    'matchedAccountId' => $bs['matched_account_id'] !== null ? (string)$bs['matched_account_id'] : null,
+                    'createdAt' => iso_ist((string)$bs['created_at']) ?? '',
+                ];
+            }
+        } catch (Throwable $e) {
+            $formattedRepBeatShops = [];
+        }
+    }
+
     return [
         'currentUser' => format_user($currentUser),
         'dateIST' => $dateIST,
@@ -1202,6 +1274,8 @@ function get_bootstrap_data(PDO $pdo, array $currentUser, string $dateIST): arra
         'accounts' => $formattedAccounts,
         'b2bApplications' => $formattedB2bApps,
         'deliveryTrips' => $formattedDeliveryTrips,
+        'fieldFeedbacks' => $formattedFieldFeedbacks,
+        'repBeatShops' => $formattedRepBeatShops,
         'orders' => $formattedOrders,
         'pendingDispatchOrders' => $formattedPendingDispatchOrders,
         'deliveryOrders' => $formattedDeliveryOrders,

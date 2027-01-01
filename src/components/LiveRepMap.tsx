@@ -5,6 +5,7 @@ import { Compass, MapPin, Navigation, RefreshCw, Route } from 'lucide-react';
 import { BootstrapPayload, UserRole } from '../types';
 import { canViewMarketingManagerLocations, isMarketingManagerRole } from '../utils/crmLogic';
 import { formatINR, formatTimeIST } from '../utils/istDate';
+import { UserAvatar } from './UserAvatar';
 
 interface LiveRepMapProps {
   data: BootstrapPayload;
@@ -26,7 +27,8 @@ interface TrailPoint {
 
 interface RoadRouteData {
   sig: string;
-  path: [number, number][];
+  segments: [number, number][][];
+  unroutedGaps: [[number, number], [number, number]][];
   roadKm: number;
 }
 
@@ -89,71 +91,145 @@ function formatAgeLabel(isoStr: string | null): { text: string; isLive: boolean 
 }
 
 /**
- * Downsamples dense heartbeat breadcrumbs cleanly while always keeping real stops (orders, check-ins, new shops, samples)
- * and collapsing stationary GPS jitter (<30m).
+ * Filters coarse GPS drift/glitches and collapses tiny <35m clusters into clean routing waypoints,
+ * while preserving every turn and stop along the rep's route.
  */
 function buildRouteWaypoints(points: TrailPoint[]): TrailPoint[] {
-  if (points.length <= 2) return points;
+  if (points.length <= 1) return points;
   const deduped: TrailPoint[] = [];
   for (const pt of points) {
-    if (pt.kind === 'heartbeat' && pt.accuracyM !== null && pt.accuracyM !== undefined && pt.accuracyM > 150) {
+    const accLimit = pt.kind === 'heartbeat' ? 120 : 250;
+    if (pt.accuracyM !== null && pt.accuracyM !== undefined && pt.accuracyM > accLimit) {
       continue;
     }
     const prev = deduped[deduped.length - 1];
     if (prev) {
       const distKm = haversineKm(prev.lat, prev.lng, pt.lat, pt.lng);
-      if (pt.kind === 'heartbeat' && distKm < 0.03) continue;
-      if (pt.kind === 'heartbeat' && distKm > 40) continue; // Ignore stray coarse cell-tower glitch
+      const dtHours =
+        prev.timestampMs > 0 && pt.timestampMs > prev.timestampMs
+          ? (pt.timestampMs - prev.timestampMs) / 3600000
+          : 0;
+      const impliedKmh = dtHours > 0.002 ? distKm / dtHours : 0;
+      if (distKm > 40 || (dtHours > 0.002 && impliedKmh > 130 && distKm > 2)) {
+        continue;
+      }
+      if (distKm < 0.035) {
+        if (pt.kind !== 'heartbeat' && prev.kind === 'heartbeat') {
+          deduped[deduped.length - 1] = pt;
+        }
+        continue;
+      }
     }
     deduped.push(pt);
   }
-  if (deduped.length <= 24) return deduped;
+  if (deduped.length <= 60) return deduped;
 
-  // Keep important events and evenly sample intermediate heartbeats up to 24 waypoints per leg batch
-  const important = deduped.filter((p, idx) => idx === 0 || idx === deduped.length - 1 || p.kind !== 'heartbeat');
-  if (important.length >= 2) return important;
-  const step = Math.ceil(deduped.length / 22);
-  return deduped.filter((_, i) => i === 0 || i === deduped.length - 1 || i % step === 0);
+  const kept: TrailPoint[] = [];
+  const step = Math.ceil(deduped.length / 55);
+  for (let i = 0; i < deduped.length; i++) {
+    const p = deduped[i];
+    if (i === 0 || i === deduped.length - 1 || p.kind !== 'heartbeat' || i % step === 0) {
+      kept.push(p);
+    }
+  }
+  return kept;
 }
 
-async function fetchOsrmRoadPath(waypoints: TrailPoint[]): Promise<{ path: [number, number][]; roadKm: number } | null> {
-  if (waypoints.length < 2) return null;
+async function fetchOsrmSlice(
+  slice: TrailPoint[]
+): Promise<{ path: [number, number][]; roadMeters: number } | null> {
+  if (slice.length < 2) return null;
+  const coordsStr = slice.map((w) => `${w.lng.toFixed(6)},${w.lat.toFixed(6)}`).join(';');
+  const url = `https://router.project-osrm.org/route/v1/driving/${coordsStr}?overview=full&geometries=geojson&continue_straight=false`;
 
-  const fullPath: [number, number][] = [];
-  let totalMeters = 0;
-
-  // Query OSRM in batches of <=25 waypoints overlapping at batch boundaries
-  for (let start = 0; start < waypoints.length - 1; start += 24) {
-    const slice = waypoints.slice(start, start + 25);
-    if (slice.length < 2) break;
-    const coordsStr = slice.map((w) => `${w.lng.toFixed(6)},${w.lat.toFixed(6)}`).join(';');
+  for (let attempt = 0; attempt < 2; attempt++) {
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 7000);
+    const timer = window.setTimeout(() => controller.abort(), 9500);
     try {
-      const res = await fetch(
-        `https://router.project-osrm.org/route/v1/driving/${coordsStr}?overview=full&geometries=geojson`,
-        { signal: controller.signal }
-      );
+      const res = await fetch(url, { signal: controller.signal });
+      if (res.status === 429 && attempt === 0) {
+        await new Promise((r) => window.setTimeout(r, 450));
+        continue;
+      }
       if (!res.ok) return null;
       const json = await res.json();
       const route = json?.routes?.[0];
       const rawCoords: [number, number][] | undefined = route?.geometry?.coordinates;
-      if (!rawCoords || rawCoords.length === 0) return null;
-      totalMeters += Number(route.distance || 0);
-      const latLngs: [number, number][] = rawCoords.map(([lng, lat]) => [lat, lng]);
-      if (fullPath.length > 0) {
-        fullPath.push(...latLngs.slice(1));
-      } else {
-        fullPath.push(...latLngs);
-      }
+      if (!rawCoords || rawCoords.length < 2) return null;
+      return {
+        path: rawCoords.map(([lng, lat]) => [lat, lng] as [number, number]),
+        roadMeters: Number(route.distance || 0),
+      };
     } catch {
+      if (attempt === 0) {
+        await new Promise((r) => window.setTimeout(r, 250));
+        continue;
+      }
       return null;
     } finally {
       window.clearTimeout(timer);
     }
   }
+  return null;
+}
 
-  return fullPath.length >= 2 ? { path: fullPath, roadKm: totalMeters / 1000 } : null;
+async function resolveSliceWithBisect(
+  slice: TrailPoint[],
+  segments: [number, number][][],
+  unroutedGaps: [[number, number], [number, number]][],
+  acc: { meters: number }
+): Promise<void> {
+  if (slice.length < 2) return;
+  const hit = await fetchOsrmSlice(slice);
+  if (hit) {
+    acc.meters += hit.roadMeters;
+    const prevSeg = segments[segments.length - 1];
+    if (prevSeg && prevSeg.length > 0) {
+      const lastPt = prevSeg[prevSeg.length - 1];
+      const firstPt = hit.path[0];
+      if (haversineKm(lastPt[0], lastPt[1], firstPt[0], firstPt[1]) < 0.08) {
+        prevSeg.push(...hit.path.slice(1));
+        return;
+      }
+    }
+    segments.push([...hit.path]);
+    return;
+  }
+
+  if (slice.length === 2) {
+    unroutedGaps.push([
+      [slice[0].lat, slice[0].lng],
+      [slice[1].lat, slice[1].lng],
+    ]);
+    return;
+  }
+
+  const mid = Math.floor(slice.length / 2);
+  await resolveSliceWithBisect(slice.slice(0, mid + 1), segments, unroutedGaps, acc);
+  await resolveSliceWithBisect(slice.slice(mid), segments, unroutedGaps, acc);
+}
+
+async function fetchOsrmRoadPathSegmented(
+  waypoints: TrailPoint[]
+): Promise<Omit<RoadRouteData, 'sig'> | null> {
+  if (waypoints.length < 2) return null;
+  const segments: [number, number][][] = [];
+  const unroutedGaps: [[number, number], [number, number]][] = [];
+  const acc = { meters: 0 };
+
+  for (let start = 0; start < waypoints.length - 1; start += 19) {
+    const slice = waypoints.slice(start, start + 20);
+    if (slice.length < 2) break;
+    await resolveSliceWithBisect(slice, segments, unroutedGaps, acc);
+  }
+
+  let gapKm = 0;
+  for (const [a, b] of unroutedGaps) {
+    gapKm += haversineKm(a[0], a[1], b[0], b[1]);
+  }
+  const roadKm = acc.meters / 1000 + gapKm;
+  if (segments.length === 0 && unroutedGaps.length === 0) return null;
+  return { segments, unroutedGaps, roadKm };
 }
 
 export const LiveRepMap: React.FC<LiveRepMapProps> = ({
@@ -292,9 +368,23 @@ export const LiveRepMap: React.FC<LiveRepMapProps> = ({
       const sig = routeWaypoints
         .map((p) => `${p.lat.toFixed(4)},${p.lng.toFixed(4)}`)
         .join('|');
-      const cachedRoad = roadCacheRef.current.get(rep.id);
-      const roadPath = cachedRoad && cachedRoad.sig === sig ? cachedRoad.path : null;
-      const distanceKm = cachedRoad && cachedRoad.sig === sig ? cachedRoad.roadKm : fallbackKm;
+      let cachedRoad = roadCacheRef.current.get(rep.id);
+      if (!cachedRoad || cachedRoad.sig !== sig) {
+        try {
+          const rawSaved = sessionStorage.getItem(`bliss_osrm_v2_${data.dateIST}_${rep.id}`);
+          if (rawSaved) {
+            const parsed = JSON.parse(rawSaved) as RoadRouteData;
+            if (parsed?.sig === sig && Array.isArray(parsed.segments)) {
+              roadCacheRef.current.set(rep.id, parsed);
+              cachedRoad = parsed;
+            }
+          }
+        } catch {
+          // Ignore storage read errors
+        }
+      }
+      const roadRoute = cachedRoad && cachedRoad.sig === sig ? cachedRoad : null;
+      const distanceKm = roadRoute ? roadRoute.roadKm : fallbackKm;
 
       const latestPoint = points.length > 0 ? points[points.length - 1] : null;
       const bookedOrders = repOrders.filter((o) => o.visitOutcome === 'Order Booked');
@@ -306,7 +396,7 @@ export const LiveRepMap: React.FC<LiveRepMapProps> = ({
         initials: initials || 'SR',
         points,
         routeWaypoints,
-        roadPath,
+        roadRoute,
         sig,
         latestPoint,
         distanceKm,
@@ -320,7 +410,7 @@ export const LiveRepMap: React.FC<LiveRepMapProps> = ({
     });
   }, [salesReps, data.repLocations, data.dailyBeats, data.orders, data.accounts, data.dateIST, roadVersion]);
 
-  // Fetch road-snapped polylines from OSRM whenever a rep's waypoint signature updates
+  // Fetch road-snapped polylines sequentially (avoids OSRM rate-limit bursts & preserves valid legs)
   useEffect(() => {
     if (!showRouteLines) return;
     const pending = repTrails.filter((t) => {
@@ -332,29 +422,43 @@ export const LiveRepMap: React.FC<LiveRepMapProps> = ({
 
     let cancelled = false;
     setRoutingBusy(true);
-    Promise.all(
-      pending.map(async (t) => {
-        const res = await fetchOsrmRoadPath(t.routeWaypoints);
+    (async () => {
+      let updatedAny = false;
+      for (let i = 0; i < pending.length; i++) {
+        if (cancelled) break;
+        const t = pending[i];
+        const res = await fetchOsrmRoadPathSegmented(t.routeWaypoints);
         if (res && !cancelled) {
-          roadCacheRef.current.set(t.rep.id, { sig: t.sig, path: res.path, roadKm: res.roadKm });
-          return true;
-        }
-        return false;
-      })
-    )
-      .then((results) => {
-        if (!cancelled && results.some(Boolean)) {
+          const entry: RoadRouteData = { sig: t.sig, ...res };
+          roadCacheRef.current.set(t.rep.id, entry);
+          if (res.unroutedGaps.length === 0) {
+            try {
+              sessionStorage.setItem(
+                `bliss_osrm_v2_${data.dateIST}_${t.rep.id}`,
+                JSON.stringify(entry)
+              );
+            } catch {
+              // Ignore quota errors
+            }
+          }
+          updatedAny = true;
           setRoadVersion((v) => v + 1);
         }
-      })
-      .finally(() => {
-        if (!cancelled) setRoutingBusy(false);
-      });
+        if (i < pending.length - 1 && !cancelled) {
+          await new Promise((r) => window.setTimeout(r, 150));
+        }
+      }
+      if (!cancelled && !updatedAny) {
+        setRoutingBusy(false);
+      }
+    })().finally(() => {
+      if (!cancelled) setRoutingBusy(false);
+    });
 
     return () => {
       cancelled = true;
     };
-  }, [repTrails, showRouteLines]);
+  }, [repTrails, showRouteLines, data.dateIST]);
 
   const visibleTrails = useMemo(
     () =>
@@ -400,45 +504,63 @@ export const LiveRepMap: React.FC<LiveRepMapProps> = ({
       if (trail.points.length === 0) continue;
 
       if (showRouteLines && trail.routeWaypoints.length >= 2) {
-        const polyCoords =
-          trail.roadPath && trail.roadPath.length >= 2
-            ? trail.roadPath
-            : trail.routeWaypoints.map((p) => [p.lat, p.lng] as [number, number]);
+        const segments = trail.roadRoute?.segments || [];
+        const gaps =
+          trail.roadRoute?.unroutedGaps ||
+          (segments.length === 0
+            ? trail.routeWaypoints
+                .slice(0, -1)
+                .map((p, idx) => [
+                  [p.lat, p.lng],
+                  [trail.routeWaypoints[idx + 1].lat, trail.routeWaypoints[idx + 1].lng],
+                ] as [[number, number], [number, number]])
+            : []);
 
-        L.polyline(polyCoords, {
-          color: trail.color,
-          weight: 4,
-          opacity: 0.85,
-          lineJoin: 'round',
-          lineCap: 'round',
-        }).addTo(group);
+        for (const segCoords of segments) {
+          if (segCoords.length < 2) continue;
+          L.polyline(segCoords, {
+            color: trail.color,
+            weight: 4,
+            opacity: 0.88,
+            lineJoin: 'round',
+            lineCap: 'round',
+          }).addTo(group);
 
-        // Place clean directional travel chevrons spaced along the actual road path
-        let accumKm = 0;
-        let lastArrowKm = -0.5;
-        for (let i = 1; i < polyCoords.length; i++) {
-          const [lat1, lng1] = polyCoords[i - 1];
-          const [lat2, lng2] = polyCoords[i];
-          const segKm = haversineKm(lat1, lng1, lat2, lng2);
-          accumKm += segKm;
-          if (segKm >= 0.025 && accumKm - lastArrowKm >= 0.45) {
-            lastArrowKm = accumKm;
-            const deg = bearingDegrees(lat1, lng1, lat2, lng2);
-            const arrowIcon = L.divIcon({
-              className: 'bliss-route-arrow',
-              html: `<div style="width:18px;height:18px;display:flex;align-items:center;justify-content:center;transform:rotate(${deg.toFixed(1)}deg);filter:drop-shadow(0 1px 2px rgba(255,255,255,0.95));" title="Moving ${compassLabel(deg)}">
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="${trail.color}" stroke="#ffffff" stroke-width="2">
-                  <path d="M12 2L19 20L12 16L5 20L12 2Z" />
-                </svg>
-              </div>`,
-              iconSize: [18, 18],
-              iconAnchor: [9, 9],
-            });
-            L.marker([(lat1 + lat2) / 2, (lng1 + lng2) / 2], {
-              icon: arrowIcon,
-              interactive: false,
-            }).addTo(group);
+          let accumKm = 0;
+          let lastArrowKm = -0.5;
+          for (let i = 1; i < segCoords.length; i++) {
+            const [lat1, lng1] = segCoords[i - 1];
+            const [lat2, lng2] = segCoords[i];
+            const segKm = haversineKm(lat1, lng1, lat2, lng2);
+            accumKm += segKm;
+            if (segKm >= 0.025 && accumKm - lastArrowKm >= 0.45) {
+              lastArrowKm = accumKm;
+              const deg = bearingDegrees(lat1, lng1, lat2, lng2);
+              const arrowIcon = L.divIcon({
+                className: 'bliss-route-arrow',
+                html: `<div style="width:18px;height:18px;display:flex;align-items:center;justify-content:center;transform:rotate(${deg.toFixed(1)}deg);filter:drop-shadow(0 1px 2px rgba(255,255,255,0.95));" title="Moving ${compassLabel(deg)}">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="${trail.color}" stroke="#ffffff" stroke-width="2">
+                    <path d="M12 2L19 20L12 16L5 20L12 2Z" />
+                  </svg>
+                </div>`,
+                iconSize: [18, 18],
+                iconAnchor: [9, 9],
+              });
+              L.marker([(lat1 + lat2) / 2, (lng1 + lng2) / 2], {
+                icon: arrowIcon,
+                interactive: false,
+              }).addTo(group);
+            }
           }
+        }
+
+        for (const gapPair of gaps) {
+          L.polyline(gapPair, {
+            color: trail.color,
+            weight: 2.5,
+            opacity: 0.45,
+            dashArray: '4 8',
+          }).addTo(group);
         }
       }
 
@@ -512,22 +634,33 @@ export const LiveRepMap: React.FC<LiveRepMapProps> = ({
         const pulseRing = trail.age.isLive
           ? `<span style="position:absolute;inset:-4px;border-radius:9999px;border:2px solid ${trail.color};opacity:0.45;"></span>`
           : '';
+        const avatarInner = trail.rep.avatarUrl
+          ? `<img src="${escapeHtml(trail.rep.avatarUrl)}" alt="${escapeHtml(trail.initials)}" style="width:24px;height:24px;border-radius:9999px;object-fit:cover;border:1.5px solid #fff;background:#fff;flex-shrink:0;" />`
+          : `<span style="width:22px;height:22px;border-radius:9999px;background:rgba(255,255,255,0.22);display:inline-flex;align-items:center;justify-content:center;font-size:10px;flex-shrink:0;">${escapeHtml(trail.initials)}</span>`;
         const repIcon = L.divIcon({
           className: 'bliss-rep-marker',
-          html: `<div style="position:relative;display:flex;align-items:center;gap:4px;padding:3px 8px 3px 4px;border-radius:9999px;background:${trail.color};color:#fff;font-weight:700;font-size:11px;border:2px solid #fff;box-shadow:0 3px 10px rgba(0,0,0,0.3);white-space:nowrap;">
+          html: `<div style="position:relative;display:flex;align-items:center;gap:5px;padding:2px 8px 2px 3px;border-radius:9999px;background:${trail.color};color:#fff;font-weight:700;font-size:11px;border:2px solid #fff;box-shadow:0 3px 10px rgba(0,0,0,0.3);white-space:nowrap;">
             ${pulseRing}
-            <span style="width:18px;height:18px;border-radius:9999px;background:rgba(255,255,255,0.22);display:inline-flex;align-items:center;justify-content:center;font-size:10px;">${escapeHtml(trail.initials)}</span>
+            ${avatarInner}
             <span>${escapeHtml(trail.rep.fullName.split(' ')[0] || 'Rep')}</span>
             ${headingArrowHtml}
           </div>`,
-          iconSize: [110, 28],
-          iconAnchor: [55, 14],
+          iconSize: [120, 32],
+          iconAnchor: [60, 16],
         });
+        const popupAvatarHtml = trail.rep.avatarUrl
+          ? `<img src="${escapeHtml(trail.rep.avatarUrl)}" alt="" style="width:32px;height:32px;border-radius:9999px;object-fit:cover;border:1px solid #e4e4e7;" />`
+          : '';
         L.marker([lp.lat, lp.lng], { icon: repIcon, zIndexOffset: 500 })
           .bindPopup(
-            `<div style="font-size:12px;line-height:1.5;min-width:205px">
-              <strong style="font-size:13px;color:#18181b">${escapeHtml(trail.rep.fullName)}</strong><br/>
-              <span style="color:#71717a">${escapeHtml(trail.zone)}</span><br/>
+            `<div style="font-size:12px;line-height:1.5;min-width:215px">
+              <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
+                ${popupAvatarHtml}
+                <div>
+                  <strong style="font-size:13px;color:#18181b">${escapeHtml(trail.rep.fullName)}</strong><br/>
+                  <span style="color:#71717a">${escapeHtml(trail.zone)}</span>
+                </div>
+              </div>
               <span style="color:${trail.age.isLive ? '#047857' : '#b45309'};font-weight:600">${escapeHtml(trail.age.text)}</span> · ${escapeHtml(lp.label)}<br/>
               <span>Visits: <strong>${trail.totalVisits}</strong> · Orders: <strong>${trail.bookedCount}</strong> (${escapeHtml(formatINR(trail.bookingValue))})</span><br/>
               <span>New Shops Added: <strong>${trail.newShopsCount}</strong> · Road Est.: <strong>${trail.distanceKm.toFixed(1)} km</strong>${
@@ -583,6 +716,25 @@ export const LiveRepMap: React.FC<LiveRepMapProps> = ({
           >
             <Route className="w-3.5 h-3.5" />
             {showRouteLines ? 'Road Lines On' : 'Road Lines Off'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              roadCacheRef.current.clear();
+              repTrails.forEach((t) => {
+                try {
+                  sessionStorage.removeItem(`bliss_osrm_v2_${data.dateIST}_${t.rep.id}`);
+                } catch {
+                  // Ignore storage errors
+                }
+              });
+              setRoadVersion((v) => v + 1);
+            }}
+            disabled={routingBusy}
+            className="px-3 py-1.5 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-50 text-xs font-semibold text-zinc-700 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+          >
+            <Route className="w-3.5 h-3.5 text-emerald-700" />
+            Retry Road Route
           </button>
           {onRefresh && (
             <button
@@ -673,12 +825,12 @@ export const LiveRepMap: React.FC<LiveRepMapProps> = ({
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
-                    <span
-                      className="w-7 h-7 rounded-full text-white text-[11px] font-bold inline-flex items-center justify-center shrink-0"
-                      style={{ backgroundColor: t.color }}
-                    >
-                      {t.initials}
-                    </span>
+                    <UserAvatar
+                      name={t.rep.fullName}
+                      avatarUrl={t.rep.avatarUrl}
+                      size="sm"
+                      bgColor={t.color}
+                    />
                     <div className="min-w-0">
                       <p className="text-xs font-semibold text-zinc-900 truncate">
                         {t.rep.fullName}

@@ -484,6 +484,58 @@ function handle_catalog_routes(PDO $pdo, string $method, string $route): bool
         json_response(201, format_user($sel->fetch()));
     }
 
+    // POST /api/users/:id/avatar (Super Admin ONLY — upload or replace a user's profile picture)
+    if ($method === 'POST' && preg_match('#^/users/([^/]+)/avatar$#', $route, $m)) {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin']);
+        ensure_users_avatar_column($pdo);
+
+        $targetId = $m[1];
+        if (!preg_match(UUID_RE, $targetId)) {
+            json_response(400, ['error' => 'Valid user ID is required.']);
+        }
+        $sel = $pdo->prepare('SELECT * FROM users WHERE id = :id LIMIT 1');
+        $sel->execute([':id' => $targetId]);
+        $target = $sel->fetch();
+        if (!$target) {
+            json_response(404, ['error' => 'User not found.']);
+        }
+
+        $body = read_json_body();
+        $newPath = save_user_avatar($targetId, $body['avatarDataUrl'] ?? null);
+        remove_user_avatar_file($target['avatar_url'] ?? null);
+
+        $pdo->prepare('UPDATE users SET avatar_url = :av WHERE id = :id')
+            ->execute([':av' => $newPath, ':id' => $targetId]);
+
+        $sel->execute([':id' => $targetId]);
+        json_response(200, format_user($sel->fetch()));
+    }
+
+    // DELETE /api/users/:id/avatar (Super Admin ONLY — remove profile picture)
+    if ($method === 'DELETE' && preg_match('#^/users/([^/]+)/avatar$#', $route, $m)) {
+        $user = require_auth($pdo);
+        require_roles($user, ['superadmin']);
+        ensure_users_avatar_column($pdo);
+
+        $targetId = $m[1];
+        if (!preg_match(UUID_RE, $targetId)) {
+            json_response(400, ['error' => 'Valid user ID is required.']);
+        }
+        $sel = $pdo->prepare('SELECT * FROM users WHERE id = :id LIMIT 1');
+        $sel->execute([':id' => $targetId]);
+        $target = $sel->fetch();
+        if (!$target) {
+            json_response(404, ['error' => 'User not found.']);
+        }
+        remove_user_avatar_file($target['avatar_url'] ?? null);
+        $pdo->prepare('UPDATE users SET avatar_url = NULL WHERE id = :id')
+            ->execute([':id' => $targetId]);
+
+        $sel->execute([':id' => $targetId]);
+        json_response(200, format_user($sel->fetch()));
+    }
+
     // PATCH /api/users/:id
     if ($method === 'PATCH' && preg_match('#^/users/([^/]+)$#', $route, $m)) {
         $user = require_auth($pdo);

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Camera,
   Check,
   Edit3,
   Factory,
@@ -22,7 +23,9 @@ import {
   UserRole,
 } from '../types';
 import { formatINR } from '../utils/istDate';
+import { compressAvatarToSquareJpeg } from '../utils/imageCompress';
 import { isValidNumericDraft, NumInput } from './NumInput';
+import { UserAvatar } from './UserAvatar';
 
 interface ProductionAndPricingViewProps {
   data: BootstrapPayload;
@@ -65,6 +68,8 @@ interface ProductionAndPricingViewProps {
       isActive?: boolean;
     }
   ) => Promise<void>;
+  onUploadUserAvatar?: (userId: string, avatarDataUrl: string) => Promise<void>;
+  onRemoveUserAvatar?: (userId: string) => Promise<void>;
   onCreateSampleProduct: (payload: {
     productName: string;
     weightLabel: string;
@@ -100,6 +105,8 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
   onSearchAccounts,
   onCreateUser,
   onUpdateUserRole,
+  onUploadUserAvatar,
+  onRemoveUserAvatar,
   onCreateSampleProduct,
   onUpdateSampleProduct,
   onDeleteSampleProduct,
@@ -200,6 +207,7 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
   });
   const [creatingUser, setCreatingUser] = useState(false);
   const [teamError, setTeamError] = useState<string | null>(null);
+  const [avatarBusyUserId, setAvatarBusyUserId] = useState<string | null>(null);
 
   // Shops Data Management
   const [shopSearch, setShopSearch] = useState('');
@@ -1925,34 +1933,104 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
                   return (
                     <tr key={u.id} className="hover:bg-zinc-50/70 align-top">
                       <td className="py-3 pr-4">
-                        {canEditThisUser && canManageData ? (
-                          <div className="space-y-1">
-                            <input
-                              value={draft.fullName}
-                              onChange={(e) =>
-                                setUserDrafts((prev) => ({
-                                  ...prev,
-                                  [u.id]: { ...draft, fullName: e.target.value },
-                                }))
-                              }
-                              className="border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs font-semibold w-40"
-                            />
-                            {u.id === data.currentUser.id && (
-                              <span className="block text-[10px] font-semibold text-amber-800">
-                                Currently signed-in account
-                              </span>
+                        <div className="flex items-start gap-2.5">
+                          <div className="flex flex-col items-center gap-1 shrink-0">
+                            <UserAvatar name={u.fullName} avatarUrl={u.avatarUrl} size="md" />
+                            {isSuperAdmin && activeRole === 'superadmin' && onUploadUserAvatar && (
+                              <div className="flex items-center gap-1">
+                                <label
+                                  className={`px-1.5 py-0.5 rounded border border-zinc-200 bg-white hover:bg-zinc-100 text-[10px] font-semibold text-zinc-700 inline-flex items-center gap-1 cursor-pointer ${
+                                    avatarBusyUserId === u.id ? 'opacity-50 pointer-events-none' : ''
+                                  }`}
+                                  title="Upload / Change Profile Photo (Super Admin only)"
+                                >
+                                  <Camera className="w-2.5 h-2.5" />
+                                  {avatarBusyUserId === u.id ? '...' : u.avatarUrl ? 'Change' : 'Photo'}
+                                  <input
+                                    type="file"
+                                    accept="image/*"
+                                    className="hidden"
+                                    disabled={avatarBusyUserId === u.id}
+                                    onChange={async (e) => {
+                                      const file = e.target.files?.[0];
+                                      e.target.value = '';
+                                      if (!file) return;
+                                      setAvatarBusyUserId(u.id);
+                                      setTeamError(null);
+                                      setNotice(null);
+                                      try {
+                                        const compressed = await compressAvatarToSquareJpeg(file);
+                                        await onUploadUserAvatar(u.id, compressed.dataUrl);
+                                        setNotice(
+                                          `Updated profile photo for ${u.fullName} (${compressed.compressedKB} KB).`
+                                        );
+                                      } catch (err: any) {
+                                        setTeamError(
+                                          err?.message || 'Could not upload profile photo.'
+                                        );
+                                      } finally {
+                                        setAvatarBusyUserId(null);
+                                      }
+                                    }}
+                                  />
+                                </label>
+                                {u.avatarUrl && onRemoveUserAvatar && (
+                                  <button
+                                    type="button"
+                                    disabled={avatarBusyUserId === u.id}
+                                    onClick={async () => {
+                                      setAvatarBusyUserId(u.id);
+                                      setTeamError(null);
+                                      setNotice(null);
+                                      try {
+                                        await onRemoveUserAvatar(u.id);
+                                        setNotice(`Removed profile photo for ${u.fullName}.`);
+                                      } catch (err: any) {
+                                        setTeamError(
+                                          err?.message || 'Could not remove profile photo.'
+                                        );
+                                      } finally {
+                                        setAvatarBusyUserId(null);
+                                      }
+                                    }}
+                                    className="p-0.5 rounded border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 cursor-pointer disabled:opacity-50"
+                                    title="Remove profile photo"
+                                  >
+                                    <X className="w-2.5 h-2.5" />
+                                  </button>
+                                )}
+                              </div>
                             )}
                           </div>
-                        ) : (
-                          <span className="font-semibold text-zinc-900">
-                            {u.fullName}
-                            {!u.isActive && (
-                              <span className="ml-2 px-1.5 py-0.5 rounded bg-red-100 text-red-700 text-[10px]">
-                                Inactive
-                              </span>
-                            )}
-                          </span>
-                        )}
+                          {canEditThisUser && canManageData ? (
+                            <div className="space-y-1">
+                              <input
+                                value={draft.fullName}
+                                onChange={(e) =>
+                                  setUserDrafts((prev) => ({
+                                    ...prev,
+                                    [u.id]: { ...draft, fullName: e.target.value },
+                                  }))
+                                }
+                                className="border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs font-semibold w-36"
+                              />
+                              {u.id === data.currentUser.id && (
+                                <span className="block text-[10px] font-semibold text-amber-800">
+                                  Currently signed-in account
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="font-semibold text-zinc-900">
+                              {u.fullName}
+                              {!u.isActive && (
+                                <span className="ml-2 px-1.5 py-0.5 rounded bg-red-100 text-red-700 text-[10px]">
+                                  Inactive
+                                </span>
+                              )}
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="py-3 pr-4 font-mono-num text-zinc-600">
                         {canEditThisUser && canManageData ? (

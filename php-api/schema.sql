@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash VARCHAR(255) NOT NULL,
   role VARCHAR(40) NOT NULL DEFAULT 'sales_rep',
   assigned_zone VARCHAR(191) NULL,
+  avatar_url VARCHAR(255) NULL,
   is_active TINYINT(1) NOT NULL DEFAULT 1,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -473,4 +474,40 @@ CREATE TABLE IF NOT EXISTS delivery_trips (
   CONSTRAINT fk_delivery_trips_driver FOREIGN KEY (driver_id) REFERENCES users(id) ON DELETE SET NULL,
   CONSTRAINT fk_delivery_trips_disp FOREIGN KEY (dispatched_by) REFERENCES users(id) ON DELETE SET NULL,
   CONSTRAINT fk_delivery_trips_ver FOREIGN KEY (verified_by) REFERENCES users(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS field_feedbacks (
+  id CHAR(36) PRIMARY KEY,
+  feedback_date DATE NOT NULL,
+  submitted_by CHAR(36) NOT NULL,
+  account_id CHAR(36) NULL,
+  zone_name VARCHAR(120) NULL,
+  category VARCHAR(80) NOT NULL,
+  other_specify VARCHAR(191) NULL,
+  review_text TEXT NOT NULL,
+  photo_urls JSON NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_field_feedbacks_date (feedback_date),
+  INDEX idx_field_feedbacks_user (submitted_by),
+  CONSTRAINT fk_ff_user FOREIGN KEY (submitted_by) REFERENCES users(id) ON DELETE CASCADE,
+  CONSTRAINT fk_ff_account FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS rep_beat_shops (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  beat_date DATE NOT NULL,
+  sales_rep_id CHAR(36) NOT NULL,
+  sort_order INT NOT NULL DEFAULT 1,
+  shop_name VARCHAR(191) NOT NULL,
+  phone VARCHAR(64) NULL,
+  zone_name VARCHAR(120) NULL,
+  account_tier VARCHAR(32) NULL,
+  notes VARCHAR(255) NULL,
+  matched_account_id CHAR(36) NULL,
+  assigned_by CHAR(36) NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_rbs_rep_date (sales_rep_id, beat_date),
+  CONSTRAINT fk_rbs_rep FOREIGN KEY (sales_rep_id) REFERENCES users(id) ON DELETE CASCADE,
+  CONSTRAINT fk_rbs_account FOREIGN KEY (matched_account_id) REFERENCES accounts(id) ON DELETE SET NULL,
+  CONSTRAINT fk_rbs_assigner FOREIGN KEY (assigned_by) REFERENCES users(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

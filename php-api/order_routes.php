@@ -120,9 +120,11 @@ function handle_order_routes(PDO $pdo, string $method, string $route): bool
                 ? ($requestedOffer ? 1 : 0)
                 : null;
             $sankrantiEnabled = resolve_order_sankranti_enabled($orderOfferOverride, $sankrantiGlobalEnabled);
-            $sankranti = calculate_sankranti_offer($tier, $orderDate, $validatedItems, $sankrantiEnabled);
+            $sankranti = calculate_sankranti_same_day_offer($pdo, $accountId, $tier, $orderDate, $validatedItems, $sankrantiEnabled);
             if ($sankranti['totalFreeLatkanPcs'] > 0) {
                 $sankrantiTag = $sankranti['summaryLabel'];
+            } elseif (!empty($sankranti['splitCapApplied'])) {
+                $sankrantiTag = 'Sankranti Offer: Same-day shop slab cap reached (0 extra Free Pcs)';
             }
         } else {
             $orderOfferOverride = null;
@@ -430,10 +432,27 @@ function handle_order_routes(PDO $pdo, string $method, string $route): bool
                 $orderOfferVal = is_bool($body['applySankrantiOffer']) ? ($body['applySankrantiOffer'] ? 1 : 0) : null;
             }
             $sankrantiEnabled = resolve_order_sankranti_enabled($orderOfferVal, $sankrantiGlobalEnabled);
-            $sankranti = calculate_sankranti_offer($tier, (string)$existing['order_date'], $validatedItems, $sankrantiEnabled);
+            $hasRateCutBelowCatalog = ($tier === 'retailer') && order_has_discounted_sankranti_items($pdo, $validatedItems);
+            $effectiveOfferForOrder = $sankrantiEnabled && (!$hasRateCutBelowCatalog || $orderOfferVal === 1);
+            $sankranti = calculate_sankranti_same_day_offer(
+                $pdo,
+                (string)$existing['account_id'],
+                $tier,
+                (string)$existing['order_date'],
+                $validatedItems,
+                $effectiveOfferForOrder,
+                $orderId
+            );
             if ($sankranti['totalFreeLatkanPcs'] > 0) {
                 $remarks = append_unique_remark_tag($remarks, 'Sankranti Offer:', $sankranti['summaryLabel']);
+            } elseif ($hasRateCutBelowCatalog && $orderOfferVal !== 1) {
+                $remarks = append_unique_remark_tag(
+                    $remarks,
+                    'Sankranti Offer:',
+                    'Sankranti Offer: Removed (Rate reduced below standard scheme rate)'
+                );
             } else {
+                $remarks = trim((string)preg_replace('/\[Sankranti Offer:[^\]]*\]/i', '', $remarks));
                 $remarks = trim((string)preg_replace('/\s*\|\s*Sankranti Offer:[^|]*|^Sankranti Offer:[^|]*(?:\|\s*)?/i', '', $remarks));
             }
             $remarks = substr($remarks, 0, 500);
