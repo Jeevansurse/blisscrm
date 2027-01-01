@@ -294,7 +294,7 @@ function classify_sankranti_product(?string $productName): ?string
     if ($n === '') {
         return null;
     }
-    if (in_array($n, ['zipper 115g', 'mixed 115 gm zipper'], true)) {
+    if (in_array($n, ['zipper 100g', 'mixed 100 gm zipper', 'zipper 115g', 'mixed 115 gm zipper'], true)) {
         return 'zipper_115g';
     }
     if (in_array($n, ['latkan 20g (regular)', 'latkan 20g (premium)', 'mixed 20gm latkan', 'mix 20g outer'], true)) {
@@ -368,7 +368,7 @@ function calculate_sankranti_offer(string $accountTier, ?string $orderDate, arra
 
     $parts = [];
     if ($zipper115gFree > 0) {
-        $parts[] = "{$zipper115gOuters}x 115g Zipper -> {$zipper115gFree} Free";
+        $parts[] = "{$zipper115gOuters}x 100g Zipper -> {$zipper115gFree} Free";
     }
     if ($latkan20gFree > 0) {
         $parts[] = "{$latkan20gOuters}x 20g Latkan/Mix -> {$latkan20gFree} Free";
@@ -502,7 +502,7 @@ function calculate_sankranti_same_day_offer(
 
     $parts = [];
     if ($netZFree > 0) {
-        $parts[] = "{$currentOnly['zipper115gOuters']}x 115g Zipper -> {$netZFree} Free";
+        $parts[] = "{$currentOnly['zipper115gOuters']}x 100g Zipper -> {$netZFree} Free";
     }
     if ($netLFree > 0) {
         $parts[] = "{$currentOnly['latkan20gOuters']}x 20g Latkan/Mix -> {$netLFree} Free";

@@ -1066,7 +1066,7 @@ export const OwnerVitalsView: React.FC<OwnerVitalsViewProps> = ({
         { value: '9822000002', type: String },
         { value: beatForm.zoneName || 'Badnapur', type: String },
         { value: 'retailer', type: String },
-        { value: 'Collect pending bill / repeat 115g Zipper', type: String },
+        { value: 'Collect pending bill / repeat 100g Zipper', type: String },
       ],
     ];
     const sheets: Sheet<File>[] = [

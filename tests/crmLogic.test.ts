@@ -798,21 +798,26 @@ describe('Bliss CRM Core Business Logic', () => {
   });
 
   it('calculates Makar Sankranti Retailer Offer across 115g Zipper & 20g Latkan/MIX SKUs within dates', () => {
-    // 115g slabs (Zipper 115g + Mixed 115 gm Zipper): 1->6, 2->18, 4->40
+    // 100g slabs (Zipper 100g + Mixed 100 gm Zipper + legacy 115g): 1->6, 2->18, 4->40; 120g excluded
     const z1 = calculateSankrantiOffer('retailer', '2026-12-06', [
-      { productName: 'Zipper 115g', qtyOuters: 1 },
+      { productName: 'Zipper 100g', qtyOuters: 1 },
     ]);
     expect(z1.totalFreeLatkanPcs).toBe(6);
 
+    const z120Excluded = calculateSankrantiOffer('retailer', '2026-12-24', [
+      { productName: 'Zipper 120g', qtyOuters: 4 },
+    ]);
+    expect(z120Excluded.totalFreeLatkanPcs).toBe(0);
+
     const z2Combo = calculateSankrantiOffer('retailer', '2026-12-24', [
-      { productName: 'Zipper 115g', qtyOuters: 1 },
-      { productName: 'Mixed 115 gm Zipper', qtyOuters: 1 },
+      { productName: 'Zipper 100g', qtyOuters: 1 },
+      { productName: 'Mixed 100 gm Zipper', qtyOuters: 1 },
     ]);
     expect(z2Combo.zipper115gOuters).toBe(2);
     expect(z2Combo.totalFreeLatkanPcs).toBe(18);
 
     const z4 = calculateSankrantiOffer('retailer', '2027-01-14', [
-      { productName: 'Mixed 115 gm Zipper', qtyOuters: 4 },
+      { productName: 'Mixed 100 gm Zipper', qtyOuters: 4 },
     ]);
     expect(z4.totalFreeLatkanPcs).toBe(40);
 
@@ -1000,6 +1005,13 @@ describe('Bliss CRM Core Business Logic', () => {
     expect(toMarathiText('Warad Kirana (Phulambri)', true)).toContain('वरद किराणा');
     expect(toMarathiText('Warad Kirana (Phulambri)', true)).toContain('फुलंब्री');
     expect(toMarathiText('Mixed 20gm Latkan', true)).toBe('मिक्स २० ग्रॅम लटकन');
+    expect(toMarathiText('Zipper 100g', true)).toBe('झिपर १०० ग्रॅम');
+    expect(toMarathiText('Zipper 120g', true)).toBe('झिपर १२० ग्रॅम');
+    expect(calculateUniformMarginRates(1080)).toEqual({
+      retailer: 1080,
+      wholesaler: 955.8,
+      distributor: 907.2,
+    });
     expect(translateDeliveryStatusMr('Delivered', true)).toBe('डिलिव्हर झाले');
     expect(translateDeliveryStatusMr('Cancelled', true)).toBe('रद्द');
     expect(toMarathiText('Balaji Kirana', false)).toBe('Balaji Kirana');

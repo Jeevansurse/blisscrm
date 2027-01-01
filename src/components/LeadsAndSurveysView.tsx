@@ -308,7 +308,7 @@ export const LeadsAndSurveysView: React.FC<LeadsAndSurveysViewProps> = ({
   const handleDownloadSampleCsv = () => {
     const csv = [
       'business_name,contact_person,phone,city_zone,lead_type,source,notes',
-      'Example Wholesale Mart,Ramesh Sharma,9876543210,Jalna,wholesaler,IndiaMART,Interested in 115g Zipper',
+      'Example Wholesale Mart,Ramesh Sharma,9876543210,Jalna,wholesaler,IndiaMART,Interested in 100g Zipper',
     ].join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);

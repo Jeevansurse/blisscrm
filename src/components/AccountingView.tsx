@@ -362,7 +362,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
       items: [
         {
           productId: firstProd?.id ?? null,
-          itemName: firstProd?.productName || 'Zipper 115g',
+          itemName: firstProd?.productName || 'Zipper 100g',
           hsnCode: settings?.defaultHsn || '33074100',
           fragrance: firstProd?.fragrances?.[0] || 'Standard',
           qty: 1,

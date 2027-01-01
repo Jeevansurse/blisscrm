@@ -1146,7 +1146,7 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
               <p className={`text-[11px] mt-0.5 ${sankrantiOfferEnabled ? 'text-amber-900' : 'text-zinc-600'}`}>
                 {sankrantiOfferEnabled ? (
                   <>
-                    <strong>115g Zipper / Mixed 115g:</strong> 1→6, 2→18, 4→40 Free Latkan Pcs ·{' '}
+                    <strong>100g Zipper / Mixed 100g:</strong> 1→6, 2→18, 4→40 Free Latkan Pcs ·{' '}
                     <strong>20g Latkan Reg/Prem &amp; Mixed 20gm Latkan:</strong> 1→6, 3→12, 6→18 Free Latkan Pcs.
                   </>
                 ) : (
@@ -1185,7 +1185,7 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
                 onChange={(e) =>
                   setNewProductForm({ ...newProductForm, weightLabel: e.target.value })
                 }
-                placeholder="Weight / Pack (e.g. 115 Gm) *"
+                placeholder="Weight / Pack (e.g. 100 Gm) *"
                 className="min-h-[40px] border border-zinc-200 rounded-lg px-3 text-xs bg-white"
               />
               <input
@@ -1538,7 +1538,7 @@ export const ProductionAndPricingView: React.FC<ProductionAndPricingViewProps> =
                 onChange={(e) =>
                   setNewSampleSku({ ...newSampleSku, productName: e.target.value })
                 }
-                placeholder="e.g. Zipper 115g Sample"
+                placeholder="e.g. Zipper 100g Sample"
                 className="w-full min-h-[40px] border border-zinc-200 rounded-lg px-3 text-xs bg-white"
               />
             </div>

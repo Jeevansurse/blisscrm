@@ -456,14 +456,17 @@ export function evaluateWholesalerMoq(
 export type SankrantiOfferRange = 'zipper_115g' | 'latkan_20g' | null;
 
 /**
- * Identifies whether a product belongs to the Makar Sankranti Retailer Offer ranges:
- * - 115g Zipper Pouch Range: Zipper 115g, Mixed 115 gm Zipper
- * - 20g Latkan Range: Latkan 20g (Regular), Latkan 20g (Premium), Mixed 20gm Latkan
+ * Matches 100g/legacy 115g Zipper (not 120g) and 20g Latkan/MIX SKUs safely.
  */
 export function classifySankrantiProduct(productName?: string | null): SankrantiOfferRange {
   const n = (productName || '').trim().toLowerCase().replace(/\s+/g, ' ');
   if (!n) return null;
-  if (n === 'zipper 115g' || n === 'mixed 115 gm zipper') {
+  if (
+    n === 'zipper 100g' ||
+    n === 'mixed 100 gm zipper' ||
+    n === 'zipper 115g' ||
+    n === 'mixed 115 gm zipper'
+  ) {
     return 'zipper_115g';
   }
   if (
@@ -574,7 +577,7 @@ export function calculateSankrantiOffer(
 
   const parts: string[] = [];
   if (zipper115gFreePcs > 0) {
-    parts.push(`${zipper115gOuters}x 115g Zipper → ${zipper115gFreePcs} Free`);
+    parts.push(`${zipper115gOuters}x 100g Zipper → ${zipper115gFreePcs} Free`);
   }
   if (latkan20gFreePcs > 0) {
     parts.push(`${latkan20gOuters}x 20g Latkan/Mix → ${latkan20gFreePcs} Free`);
@@ -590,10 +593,10 @@ export function calculateSankrantiOffer(
     const nudges: string[] = [];
     const rem115 = zipper115gOuters % 4;
     if (zipper115gOuters > 0 && rem115 === 1) {
-      nudges.push('Add +1 Outer 115g Zipper (Total 2) for 18 FREE Latkan Pcs (+12 bonus)');
+      nudges.push('Add +1 Outer 100g Zipper (Total 2) for 18 FREE Latkan Pcs (+12 bonus)');
     } else if (zipper115gOuters > 0 && (rem115 === 2 || rem115 === 3)) {
       const need = 4 - rem115;
-      nudges.push(`Add +${need} Outer 115g Zipper for 40 FREE Latkan Pcs`);
+      nudges.push(`Add +${need} Outer 100g Zipper for 40 FREE Latkan Pcs`);
     }
     const rem20 = latkan20gOuters % 6;
     if (latkan20gOuters > 0 && rem20 >= 1 && rem20 < 3) {
